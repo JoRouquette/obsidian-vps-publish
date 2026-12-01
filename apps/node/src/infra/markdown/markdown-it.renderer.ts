@@ -22,6 +22,7 @@ import { CalloutRendererService } from './callout-renderer.service';
 import { HeadingSlugger } from './heading-slugger';
 import { sanitizeRenderedHtml } from './html-sanitizer';
 import { registerKatexRenderer } from './katex-renderer.plugin';
+import { stripObsidianComments } from './obsidian-comment.util';
 import { TagFilterService } from './tag-filter.service';
 
 export class MarkdownItRenderer implements MarkdownRendererPort {
@@ -181,7 +182,9 @@ export class MarkdownItRenderer implements MarkdownRendererPort {
   async render(note: PublishableNote, context?: RenderContext): Promise<string> {
     const contentAssets = (note.assets ?? []).filter((a) => a.origin !== 'frontmatter');
     const contentLinks = (note.resolvedWikilinks ?? []).filter((l) => l.origin !== 'frontmatter');
-    const contentWithBlockAnchors = prepareBlockAnchors(note.content, this.blockIdCommentPrefix);
+    // Obsidian comments (%% ... %%) are private: drop them before anything is injected or rendered.
+    const content = stripObsidianComments(note.content);
+    const contentWithBlockAnchors = prepareBlockAnchors(content, this.blockIdCommentPrefix);
     const withAssets = this.injectAssets(contentWithBlockAnchors, contentAssets);
     const withLinks = this.injectWikilinks(withAssets, contentLinks);
     const contentWithHandledMdLinks = this.handleMarkdownLinks(withLinks);
