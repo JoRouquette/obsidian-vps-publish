@@ -4,6 +4,7 @@ import { type SessionRepository } from '@core-application';
 import { type Session, SessionNotFoundError } from '@core-domain';
 
 import { resolveWithinRoot } from '../utils/path-utils.util';
+import { assertSafeId, isSafeId } from '../utils/safe-id.util';
 
 export class FileSystemSessionRepository implements SessionRepository {
   constructor(private readonly sessionRoot: string) {}
@@ -24,6 +25,7 @@ export class FileSystemSessionRepository implements SessionRepository {
    * dans le répertoire racine (via resolveWithinRoot).
    */
   private getSessionFilePath(sessionId: string): string {
+    assertSafeId(sessionId, 'session id');
     return resolveWithinRoot(this.sessionRoot, `${sessionId}.json`);
   }
 
@@ -77,6 +79,9 @@ export class FileSystemSessionRepository implements SessionRepository {
    * - relance l'erreur pour tout autre problème (IO, JSON, etc.)
    */
   async findById(id: string): Promise<Session | null> {
+    if (!isSafeId(id)) {
+      return null;
+    }
     const filePath = this.getSessionFilePath(id);
 
     try {

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { SAFE_ID_MAX_LENGTH, SAFE_ID_PATTERN } from '../../../utils/safe-id.util';
+
 // LeafletMarker
 export const LeafletMarkerDto = z.object({
   type: z.string().optional(),
@@ -117,9 +119,12 @@ export const DomainFrontmatterDto = z.object({
   tags: z.array(z.string()).default([]),
 });
 
+// Identifier of a note: used as a file name by the staging storage, so it is bounded and inert.
+export const NoteIdSchema = z.string().min(1).max(SAFE_ID_MAX_LENGTH).regex(SAFE_ID_PATTERN);
+
 // NoteCore
 export const NoteCoreDto = z.object({
-  noteId: z.string(),
+  noteId: NoteIdSchema,
   title: z.string(),
   vaultPath: z.string(),
   relativePath: z.string(),
