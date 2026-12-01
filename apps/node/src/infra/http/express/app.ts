@@ -21,6 +21,7 @@ import { EnvConfig } from '../../config/env-config';
 import { ContentVersionService } from '../../content-version/content-version.service';
 import { AssetsFileSystemStorage } from '../../filesystem/assets-file-system.storage';
 import { FileSystemSessionRepository } from '../../filesystem/file-system-session.repository';
+import { removeLegacySessionFiles } from '../../filesystem/legacy-session-cleanup';
 import { ManifestFileSystem } from '../../filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../../filesystem/notes-file-system.storage';
 import { SessionNotesFileStorage } from '../../filesystem/session-notes-file.storage';
@@ -140,6 +141,7 @@ export function createApp(rootLogger?: LoggerPort) {
   app.use(
     '/content',
     express.static(EnvConfig.contentRoot(), {
+      dotfiles: 'ignore', // Never serve .staging (raw notes, cleanup rules) or any other dot entry
       etag: true, // Enable ETag for conditional requests (If-None-Match)
       lastModified: true, // Enable Last-Modified for conditional requests (If-Modified-Since)
       maxAge: '5m', // Cache for 5 minutes, then revalidate
@@ -186,6 +188,7 @@ export function createApp(rootLogger?: LoggerPort) {
   rootLogger?.debug('Initializing Express app', {
     assetsRoot: EnvConfig.assetsRoot(),
     contentRoot: EnvConfig.contentRoot(),
+    sessionsRoot: EnvConfig.sessionsRoot(),
     uiRoot: EnvConfig.uiRoot(),
     loggerLevel: EnvConfig.loggerLevel(),
     allowedOrigins: EnvConfig.allowedOrigins(),
@@ -197,8 +200,23 @@ export function createApp(rootLogger?: LoggerPort) {
   const stagingManager = new StagingManager(
     EnvConfig.contentRoot(),
     EnvConfig.assetsRoot(),
-    rootLogger
+    rootLogger,
+    EnvConfig.sessionsRoot()
   );
+  // Older versions kept session files in the served content folder: drop them (never throws)
+  // Skipped when the sessions root overlaps the content root: live sessions would be deleted.
+  const contentRootAbs = path.resolve(EnvConfig.contentRoot());
+  const sessionsRootAbs = path.resolve(EnvConfig.sessionsRoot());
+  const sessionsOverlapContent =
+    sessionsRootAbs === contentRootAbs || sessionsRootAbs.startsWith(contentRootAbs + path.sep);
+  if (sessionsOverlapContent) {
+    rootLogger?.error('SESSIONS_ROOT must be outside CONTENT_ROOT (served publicly)', {
+      contentRoot: contentRootAbs,
+      sessionsRoot: sessionsRootAbs,
+    });
+  } else {
+    void removeLegacySessionFiles(EnvConfig.contentRoot(), rootLogger);
+  }
   const sessionNotesStorage = new SessionNotesFileStorage(EnvConfig.contentRoot(), rootLogger);
   const noteStorage = (sessionId: string) =>
     new NotesFileSystemStorage(stagingManager.contentStagingPath(sessionId), rootLogger);
@@ -208,7 +226,7 @@ export function createApp(rootLogger?: LoggerPort) {
   const productionManifest = new ManifestFileSystem(EnvConfig.contentRoot(), rootLogger);
   const assetStorage = (sessionId: string) =>
     new AssetsFileSystemStorage(stagingManager.assetsStagingPath(sessionId), rootLogger);
-  const sessionRepository = new FileSystemSessionRepository(EnvConfig.contentRoot());
+  const sessionRepository = new FileSystemSessionRepository(EnvConfig.sessionsRoot());
   const idGenerator = new UuidIdGenerator();
   const noteHashService = new NoteHashService();
   const uploadNotesHandler = new UploadNotesHandler(

@@ -78,6 +78,13 @@ export class EnvConfig {
   static contentRoot(): string {
     return this.resolvePath(process.env.CONTENT_ROOT, './tmp/site-content');
   }
+  /**
+   * Where session JSON files are stored. It must stay outside CONTENT_ROOT, which is served
+   * statically on /content: a session file would otherwise be downloadable.
+   */
+  static sessionsRoot(): string {
+    return this.resolvePath(process.env.SESSIONS_ROOT, './tmp/sessions');
+  }
 
   static port(): number {
     const p = Number(this.norm(process.env.PORT ?? '3000'));

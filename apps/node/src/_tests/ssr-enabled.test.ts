@@ -98,6 +98,7 @@ jest.mock('../infra/config/env-config', () => ({
     apiKey: jest.fn(() => 'secret'),
     assetsRoot: jest.fn(() => assetsDir),
     contentRoot: jest.fn(() => contentDir),
+    sessionsRoot: jest.fn(() => `${contentDir}-sessions`),
     uiRoot: jest.fn(() => uiDir),
     uiServerRoot: jest.fn(() => uiServerDir),
     ssrEnabled: jest.fn(() => SSR_ENABLED),

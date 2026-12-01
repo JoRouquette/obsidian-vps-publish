@@ -31,6 +31,7 @@ describe('maintenanceController', () => {
     const app = buildApp();
     const res = await request(app).post('/maintenance/cleanup').send({ targetName: 'ProdVPS' });
     expect(res.status).toBe(200);
+    expect(res.body.cleared).toEqual(['content', 'assets', 'sessions']);
     expect(stagingManager.purgeAll).toHaveBeenCalled();
   });
 

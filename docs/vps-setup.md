@@ -73,6 +73,7 @@ services:
       PORT: '3000'
       CONTENT_ROOT: /content
       ASSETS_ROOT: /assets
+      SESSIONS_ROOT: /sessions
       UI_ROOT: /ui
       API_KEY: 'REMPLACER_PAR_LA_CLE_GENEREE'
       BASE_URL: https://publish.example.com
@@ -83,6 +84,7 @@ services:
     volumes:
       - ./content:/content
       - ./assets:/assets
+      - ./sessions:/sessions # hors de /content, qui est servi publiquement
 ```
 
 > `BASE_URL` doit être une URL absolue valide : c'est l'origine de confiance du rendu SSR (sans elle, l'origine vient de l'en-tête `Host`, qui est forgeable).

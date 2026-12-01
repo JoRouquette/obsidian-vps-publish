@@ -26,7 +26,7 @@ export function createMaintenanceController(
       try {
         routeLogger?.warn('Executing VPS cleanup', { targetName: parsed.data.targetName });
         await stagingManager.purgeAll();
-        return res.status(200).json({ status: 'ok', cleared: ['content', 'assets'] });
+        return res.status(200).json({ status: 'ok', cleared: ['content', 'assets', 'sessions'] });
       } catch (err) {
         routeLogger?.error('Error while cleaning VPS', { err });
         return res.status(500).json({ status: 'error' });

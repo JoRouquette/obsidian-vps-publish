@@ -7,6 +7,9 @@ services:
       NODE_ENV: 'production'
       PORT: '3000'
       CONTENT_ROOT: /content
+      # Session files live outside CONTENT_ROOT (which is served on /content). Mount a dedicated
+      # persistent volume on /sessions, for example:  sessions:/sessions
+      SESSIONS_ROOT: /sessions
       ASSETS_ROOT: /assets
       UI_ROOT: /ui
       UI_SERVER_ROOT: /ui-server

@@ -23,7 +23,8 @@ export class StagingManager {
   constructor(
     private readonly contentRoot: string,
     private readonly assetsRoot: string,
-    private readonly logger?: LoggerPort
+    private readonly logger?: LoggerPort,
+    private readonly sessionsRoot?: string
   ) {}
 
   /** Getter pour accéder au contentRoot (utile pour slug change detection) */
@@ -329,7 +330,10 @@ export class StagingManager {
     this.logger?.warn('Purging all content and assets from VPS');
     await this.clearRootExcept(this.contentRoot, []);
     await this.clearRootExcept(this.assetsRoot, []);
-    this.logger?.debug('Content and assets purged');
+    if (this.sessionsRoot) {
+      await this.clearRootExcept(this.sessionsRoot, []);
+    }
+    this.logger?.debug('Content, assets and sessions purged');
   }
 
   private async cleanupStaging(sessionId: string) {
