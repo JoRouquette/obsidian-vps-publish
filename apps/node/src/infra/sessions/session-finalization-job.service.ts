@@ -15,6 +15,7 @@ import {
   type FinalizationPhase,
   type LoggerPort,
   type PromotionStats,
+  type SessionFinalizationState,
 } from '@core-domain';
 
 import { ManifestFileSystem } from '../filesystem/manifest-file-system';
@@ -97,8 +98,20 @@ export class SessionFinalizationJobService {
    * Queue a session finalization job
    * Returns job ID immediately for status polling
    */
-  async queueFinalization(sessionId: string): Promise<string> {
-    const jobId = randomUUID();
+  async queueFinalization(sessionId: string, existingJobId?: string): Promise<string> {
+    // One active job per session: a second finish arriving while the first one is queued or
+    // running gets that job back. This check and the registration below run without awaiting,
+    // so two simultaneous calls cannot both pass it.
+    const activeJob = this.getActiveJob(existingJobId) ?? this.findActiveJobBySessionId(sessionId);
+    if (activeJob) {
+      this.logger?.info('[JOB] Finalization already active for the session, nothing queued', {
+        sessionId,
+        jobId: activeJob.jobId,
+      });
+      return activeJob.jobId;
+    }
+
+    const jobId = existingJobId ?? randomUUID();
 
     const job: FinalizationJob = {
       jobId,
@@ -111,6 +124,7 @@ export class SessionFinalizationJobService {
     };
 
     this.jobs.set(jobId, job);
+    await this.persistFinalization(sessionId, jobId, 'queued');
     this.processingQueue.push(jobId);
     this.notifyListeners(job);
 
@@ -124,6 +138,62 @@ export class SessionFinalizationJobService {
     void this.processQueue();
 
     return jobId;
+  }
+
+  /**
+   * Reconciles what the session file says about a finalization with the jobs held in memory,
+   * for a finish that is replayed: the in-memory job wins, a job lost by a restart is queued
+   * again under the same id, and a settled finalization is reported as stored.
+   */
+  async reconcileFinalization(
+    sessionId: string,
+    persisted: { jobId: string; state: SessionFinalizationState }
+  ): Promise<{ jobId: string; state: SessionFinalizationState }> {
+    const job = this.jobs.get(persisted.jobId);
+    const unsettledOnDisk = persisted.state === 'queued' || persisted.state === 'processing';
+
+    if (job) {
+      // The job failed in memory but the failure never reached the disk (the session file still
+      // says queued or processing): it gets another chance instead of a failed answer for good.
+      if (job.status !== 'failed' || !unsettledOnDisk) {
+        return { jobId: job.jobId, state: job.status === 'pending' ? 'queued' : job.status };
+      }
+    } else if (!unsettledOnDisk) {
+      return persisted;
+    }
+
+    const jobId = await this.queueFinalization(sessionId, persisted.jobId);
+    return { jobId, state: 'queued' };
+  }
+
+  /**
+   * Re-queues the finalizations that a restart interrupted (state queued or processing in the
+   * session file), keeping their job id so a client polling that id still finds its job.
+   * The rebuild starts again from the stored raw notes.
+   */
+  async resumeInterruptedFinalizations(): Promise<number> {
+    let resumed = 0;
+    try {
+      const sessions = (await this.sessionRepository.listFinalizing?.()) ?? [];
+      for (const session of sessions) {
+        const jobId = session.finalization?.jobId;
+        if (!jobId || this.jobs.has(jobId)) {
+          continue;
+        }
+        this.logger?.warn('[JOB] Resuming an interrupted finalization', {
+          sessionId: session.id,
+          jobId,
+          previousState: session.finalization?.state,
+        });
+        await this.queueFinalization(session.id, jobId);
+        resumed++;
+      }
+    } catch (error) {
+      this.logger?.error('[JOB] Could not resume interrupted finalizations', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return resumed;
   }
 
   /**
@@ -156,11 +226,31 @@ export class SessionFinalizationJobService {
   }
 
   /**
-   * Get job by session ID (for backwards compatibility)
+   * Get the most recent job of a session: a finish retried after a failure creates a newer job
+   * that must win over the failed one. Jobs are kept in creation order, so on equal dates the
+   * later one wins.
    */
   getJobBySessionId(sessionId: string): FinalizationJob | undefined {
+    let latest: FinalizationJob | undefined;
     for (const job of this.jobs.values()) {
-      if (job.sessionId === sessionId) {
+      if (
+        job.sessionId === sessionId &&
+        (!latest || job.createdAt.getTime() >= latest.createdAt.getTime())
+      ) {
+        latest = job;
+      }
+    }
+    return latest;
+  }
+
+  private getActiveJob(jobId: string | undefined): FinalizationJob | undefined {
+    const job = jobId ? this.jobs.get(jobId) : undefined;
+    return job && (job.status === 'pending' || job.status === 'processing') ? job : undefined;
+  }
+
+  private findActiveJobBySessionId(sessionId: string): FinalizationJob | undefined {
+    for (const job of this.jobs.values()) {
+      if (job.sessionId === sessionId && this.getActiveJob(job.jobId)) {
         return job;
       }
     }
@@ -296,6 +386,7 @@ export class SessionFinalizationJobService {
     job.status = 'processing';
     job.startedAt = new Date();
     job.contentRevision = contentRevision;
+    await this.persistFinalization(job.sessionId, job.jobId, 'processing');
 
     this.logger?.info('[JOB] Starting finalization job', {
       jobId: job.jobId,
@@ -366,7 +457,9 @@ export class SessionFinalizationJobService {
         allCollectedRoutes,
         pipelineSignature,
         session?.locale,
-        contentRevision
+        contentRevision,
+        // The staging stays until `completed` is recorded: a replay needs its assets.
+        { keepStaging: true }
       );
 
       // STEP 2.5: Rebuild HTML indexes from PRODUCTION manifest (after merge)
@@ -399,12 +492,29 @@ export class SessionFinalizationJobService {
         finalizationTimings: { ...(job.phaseTimings ?? {}) },
       };
 
+      // Record the state before telling anyone: a client that reacts to the notification (a
+      // retried finish, a status read) must find the same state on disk. The terminal fields of
+      // the job become visible together with its status, in one synchronous block.
+      const completedRecorded = await this.persistFinalization(
+        job.sessionId,
+        job.jobId,
+        'completed'
+      );
       job.progress = FINALIZATION_PHASE_PROGRESS.completed;
       job.phase = 'completed';
       job.result = result;
       job.completedAt = completedAt;
       job.status = 'completed';
       this.notifyListeners(job);
+      if (completedRecorded) {
+        // Only now is nothing left to replay: the raw notes and the staging can go.
+        await this.releaseSessionResources(job.sessionId);
+      } else {
+        this.logger?.warn('[JOB] Completed state not recorded, raw notes and staging kept', {
+          jobId: job.jobId,
+          sessionId: job.sessionId,
+        });
+      }
       await this.appendHistory(job);
 
       const totalDuration = Date.now() - startTime;
@@ -417,14 +527,25 @@ export class SessionFinalizationJobService {
         activeJobs: this.activeJobs,
       });
     } catch (error) {
-      if (job.status !== 'completed') {
-        flushActivePhaseTiming();
+      if (job.status === 'completed') {
+        // The publication is done and recorded: a late error must not turn it into a failure.
+        this.logger?.error('[JOB] Error after the finalization completed', {
+          jobId: job.jobId,
+          sessionId: job.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
       }
-      job.error = error instanceof Error ? error.message : 'Unknown error';
-      job.completedAt = new Date();
-      job.status = 'failed';
+      flushActivePhaseTiming();
+      const failureMessage = error instanceof Error ? error.message : 'Unknown error';
+      const failedAt = new Date();
+      // Same rule as for completed: disk first, then the job fields and the listeners.
+      await this.persistFinalization(job.sessionId, job.jobId, 'failed');
+      job.error = failureMessage;
+      job.completedAt = failedAt;
       job.phase = 'failed';
       job.progress = FINALIZATION_PHASE_PROGRESS.failed;
+      job.status = 'failed';
       this.notifyListeners(job);
       await this.appendHistory(job);
 
@@ -437,6 +558,37 @@ export class SessionFinalizationJobService {
         durationMs: totalDuration,
         phaseTimings: job.phaseTimings,
       });
+    }
+  }
+
+  /**
+   * Records the job state in the session file. Never throws: the job itself must go on.
+   * Returns false only when the write failed; a session that no longer exists has nothing to
+   * resume, so there is nothing to record and nothing to protect either.
+   */
+  private async persistFinalization(
+    sessionId: string,
+    jobId: string,
+    state: SessionFinalizationState
+  ): Promise<boolean> {
+    try {
+      const session = await this.sessionRepository.findById(sessionId);
+      if (!session) {
+        return true;
+      }
+      await this.sessionRepository.save({
+        ...session,
+        finalization: { jobId, state, updatedAt: new Date().toISOString() },
+      });
+      return true;
+    } catch (error) {
+      this.logger?.warn('[JOB] Could not persist the finalization state', {
+        sessionId,
+        jobId,
+        state,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
     }
   }
 
@@ -488,7 +640,40 @@ export class SessionFinalizationJobService {
     }
   }
 
+  /** Raw notes and staging are only needed to replay an unfinished job. Never throws. */
+  private async releaseSessionResources(sessionId: string): Promise<void> {
+    try {
+      await this.sessionFinalizer.clearStoredNotes(sessionId);
+    } catch (error) {
+      this.logger?.warn('[JOB] Could not clear the stored raw notes', {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    try {
+      await this.stagingManager.releaseStaging(sessionId);
+    } catch (error) {
+      this.logger?.warn('[JOB] Could not release the staging', {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** The history is a trace of the job, never a step that can make it fail. Never throws. */
   private async appendHistory(job: FinalizationJob): Promise<void> {
+    try {
+      await this.writeHistoryEntry(job);
+    } catch (error) {
+      this.logger?.warn('[JOB] Could not write the finalization history', {
+        jobId: job.jobId,
+        sessionId: job.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async writeHistoryEntry(job: FinalizationJob): Promise<void> {
     const entry: FinalizationJobHistoryEntry = {
       jobId: job.jobId,
       sessionId: job.sessionId,

@@ -6,6 +6,19 @@ import type { SanitizationRules } from './sanitization-rules';
 
 export type SessionStatus = 'pending' | 'active' | 'finished' | 'aborted';
 
+export type SessionFinalizationState = 'queued' | 'processing' | 'completed' | 'failed';
+
+/**
+ * Durable trace of the background finalization of a finished session, so that a restart
+ * can resume it and a replayed `finish` returns the same job instead of promoting twice.
+ */
+export interface SessionFinalization {
+  jobId: string;
+  state: SessionFinalizationState;
+  /** ISO date of the last state change. */
+  updatedAt: string;
+}
+
 export interface Session {
   id: string;
   notesPlanned: number;
@@ -41,4 +54,6 @@ export interface Session {
    */
   assetPathMappings?: Record<string, string>;
   deduplicationEnabled?: boolean;
+  /** Set once the session is finished and its finalization job is queued. */
+  finalization?: SessionFinalization;
 }

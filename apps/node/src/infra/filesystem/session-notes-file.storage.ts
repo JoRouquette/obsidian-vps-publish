@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
@@ -8,20 +9,31 @@ import { type PublishableNote, type SanitizationRules } from '@core-domain';
 import { resolveWithinRoot } from '../utils/path-utils.util';
 import { assertSafeId } from '../utils/safe-id.util';
 
+/**
+ * Folder holding the raw notes and cleanup rules of a session.
+ * It lives next to the staging (not inside it): the finalization wipes the staging while it
+ * rebuilds the content, and an interrupted finalization must still find its notes on restart.
+ * The session id is a single inert segment, and the folder is confined to `.session-notes`.
+ */
+export function sessionNotesRoot(contentRoot: string, sessionId: string): string {
+  assertSafeId(sessionId, 'session id');
+  return resolveWithinRoot(path.join(contentRoot, '.session-notes'), sessionId);
+}
+
 export class SessionNotesFileStorage implements SessionNotesStoragePort {
   constructor(
     private readonly contentRoot: string,
     private readonly logger?: LoggerPort
   ) {}
 
-  private stagingRoot(): string {
-    return path.join(this.contentRoot, '.staging');
+  private sessionDir(sessionId: string): string {
+    return sessionNotesRoot(this.contentRoot, sessionId);
   }
 
-  /** Session folder, confined to the staging root: the session id is a single inert segment. */
-  private sessionDir(sessionId: string): string {
+  /** Where earlier versions kept the raw notes: inside the staging, wiped by the finalization. */
+  private legacySessionDir(sessionId: string): string {
     assertSafeId(sessionId, 'session id');
-    return resolveWithinRoot(this.stagingRoot(), sessionId);
+    return resolveWithinRoot(path.join(this.contentRoot, '.staging'), sessionId);
   }
 
   private notesDir(sessionId: string): string {
@@ -37,6 +49,13 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
     return resolveWithinRoot(this.sessionDir(sessionId), '_cleanup-rules.json');
   }
 
+  private legacyNotesDir(sessionId: string): string {
+    return resolveWithinRoot(this.legacySessionDir(sessionId), '_raw-notes');
+  }
+
+  private legacyCleanupRulesPath(sessionId: string): string {
+    return resolveWithinRoot(this.legacySessionDir(sessionId), '_cleanup-rules.json');
+  }
   async append(sessionId: string, notes: PublishableNote[]): Promise<void> {
     if (!notes.length) return;
 
@@ -64,27 +83,11 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
   async loadAll(sessionId: string): Promise<PublishableNote[]> {
     const dir = this.notesDir(sessionId);
 
+    // A session that started before the notes moved out of the staging may still have some there.
+    await this.migrateLegacyFiles(sessionId);
+
     try {
-      const entries = await fs.readdir(dir);
-      const notes: PublishableNote[] = [];
-
-      for (const entry of entries) {
-        if (!entry.endsWith('.json')) continue;
-        const raw = await fs.readFile(path.join(dir, entry), 'utf8');
-        const parsed = JSON.parse(raw);
-        notes.push({
-          ...parsed,
-          publishedAt: parsed.publishedAt ? new Date(parsed.publishedAt) : new Date(),
-        });
-      }
-
-      this.logger?.debug('Loaded raw notes for session', {
-        sessionId,
-        count: notes.length,
-        dir,
-      });
-
-      return notes;
+      return await this.readNotes(sessionId, dir);
     } catch (err: unknown) {
       const code = (err as { code?: string } | undefined)?.code;
       if (code === 'ENOENT') {
@@ -97,9 +100,95 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
     }
   }
 
+  /**
+   * Copies the notes and the cleanup rules of the older location into the new one, so that they
+   * survive the wipe of the staging. A file already present in the new location wins: it is the
+   * more recent upload.
+   */
+  private async migrateLegacyFiles(sessionId: string): Promise<void> {
+    const legacyDir = this.legacyNotesDir(sessionId);
+    let entries: string[];
+    try {
+      entries = (await fs.readdir(legacyDir)).filter((entry) => entry.endsWith('.json'));
+    } catch (err: unknown) {
+      if ((err as { code?: string } | undefined)?.code === 'ENOENT') {
+        entries = [];
+      } else {
+        throw err;
+      }
+    }
+
+    if (entries.length > 0) {
+      const dir = this.notesDir(sessionId);
+      await fs.mkdir(dir, { recursive: true });
+      for (const entry of entries) {
+        await this.copyIfMissing(path.join(legacyDir, entry), path.join(dir, entry));
+      }
+    }
+
+    const legacyRules = this.legacyCleanupRulesPath(sessionId);
+    try {
+      await fs.access(legacyRules);
+    } catch (err: unknown) {
+      if ((err as { code?: string } | undefined)?.code === 'ENOENT') {
+        return;
+      }
+      throw err;
+    }
+    const rules = this.cleanupRulesPath(sessionId);
+    await fs.mkdir(path.dirname(rules), { recursive: true });
+    await this.copyIfMissing(legacyRules, rules);
+  }
+
+  /**
+   * Copies a file without ever leaving a partial one at the destination: the copy goes to a
+   * temporary name first, then is linked into place. The link fails when the destination exists,
+   * so a newer file is never overwritten.
+   */
+  private async copyIfMissing(from: string, to: string): Promise<void> {
+    const temporary = `${to}.${randomUUID()}.tmp`;
+    try {
+      await fs.copyFile(from, temporary);
+      await fs.link(temporary, to);
+    } catch (err: unknown) {
+      const code = (err as { code?: string } | undefined)?.code;
+      if (code !== 'EEXIST') {
+        throw err;
+      }
+    } finally {
+      // Best effort: a leftover temporary file is harmless (not a .json) and removed by clear().
+      await fs.rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private async readNotes(sessionId: string, dir: string): Promise<PublishableNote[]> {
+    const entries = await fs.readdir(dir);
+    const notes: PublishableNote[] = [];
+
+    for (const entry of entries) {
+      if (!entry.endsWith('.json')) continue;
+      const raw = await fs.readFile(path.join(dir, entry), 'utf8');
+      const parsed = JSON.parse(raw);
+      notes.push({
+        ...parsed,
+        publishedAt: parsed.publishedAt ? new Date(parsed.publishedAt) : new Date(),
+      });
+    }
+
+    this.logger?.debug('Loaded raw notes for session', {
+      sessionId,
+      count: notes.length,
+      dir,
+    });
+
+    return notes;
+  }
+
   async clear(sessionId: string): Promise<void> {
-    const dir = this.notesDir(sessionId);
+    const dir = sessionNotesRoot(this.contentRoot, sessionId);
     await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(this.legacyNotesDir(sessionId), { recursive: true, force: true });
+    await fs.rm(this.legacyCleanupRulesPath(sessionId), { force: true });
     this.logger?.debug('Cleared raw notes storage', { sessionId, dir });
   }
 
@@ -118,6 +207,7 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
   async loadCleanupRules(sessionId: string): Promise<SanitizationRules[]> {
     const filePath = this.cleanupRulesPath(sessionId);
     try {
+      await this.migrateLegacyFiles(sessionId);
       const raw = await fs.readFile(filePath, 'utf8');
       const rules = JSON.parse(raw) as SanitizationRules[];
       this.logger?.debug('Loaded cleanup rules for session', {

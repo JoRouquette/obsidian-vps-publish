@@ -6,6 +6,9 @@ import {
   type NoteHashPort,
   type PublishableNote,
   type ResolvedWikilink,
+  SessionInvalidError,
+  SessionNotesStorageError,
+  SessionNotFoundError,
   Slug,
   type SourcePackageNote,
   UNAVAILABLE_INTERNAL_PAGE_MESSAGE,
@@ -22,6 +25,7 @@ import {
 
 import { type CommandHandler } from '../../common/command-handler';
 import type { MarkdownRendererPort } from '../../ports/markdown-renderer.port';
+import { type SessionRepository } from '../../sessions/ports/session.repository';
 import {
   type UploadNotesCommand,
   type UploadNotesResult,
@@ -50,13 +54,15 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
     private readonly notesStorage?: SessionNotesStoragePort,
     private readonly ignoredTags?: string[],
     private readonly noteHashService?: NoteHashPort,
-    private readonly ignoredFrontmatterKeys?: readonly string[]
+    private readonly ignoredFrontmatterKeys?: readonly string[],
+    private readonly sessionRepository?: SessionRepository
   ) {
     this.logger = logger?.child({ handler: 'UploadNotesHandler' });
   }
 
   async handle(command: UploadNotesCommand): Promise<UploadNotesResult> {
     const { sessionId, notes: uploadedNotes, cleanupRules, folderDisplayNames } = command;
+    await this.assertSessionAcceptsUploads(sessionId);
     const notes = this.normalizeUploadedNotes(uploadedNotes);
     const manifestStorage = this.resolveManifestStorage(sessionId);
     const logger = this.logger?.child({ method: 'handle', sessionId });
@@ -72,7 +78,9 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
           logger?.debug('Session cleanup rules persisted', { count: cleanupRules.length });
         }
       } catch (err) {
-        logger?.warn('Failed to persist raw notes for session', { error: err });
+        logger?.error('Failed to persist raw notes for session', { error: err });
+        // Never report a success for notes that were not written: the caller must see the failure.
+        throw new SessionNotesStorageError(sessionId, err);
       }
 
       await this.updateManifestForSession(
@@ -261,6 +269,28 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
     }
 
     return { sessionId, published, errors };
+  }
+
+  /**
+   * Notes are only accepted for an existing session that is still receiving uploads.
+   * Skipped when no repository is wired (the finalizer renders notes of a finished session).
+   */
+  private async assertSessionAcceptsUploads(sessionId: string): Promise<void> {
+    if (!this.sessionRepository) {
+      return;
+    }
+
+    const session = await this.sessionRepository.findById(sessionId);
+    if (!session) {
+      throw new SessionNotFoundError(sessionId);
+    }
+
+    if (session.status !== 'pending' && session.status !== 'active') {
+      throw new SessionInvalidError(
+        `Cannot upload notes to a session with status ${session.status}`,
+        sessionId
+      );
+    }
   }
 
   private normalizeUploadedNotes(notes: UploadSessionNote[]): PublishableNote[] {

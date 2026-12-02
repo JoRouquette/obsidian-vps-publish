@@ -9,12 +9,17 @@ import {
   type UploadNotesCommand,
   type UploadNotesHandler,
 } from '@core-application';
-import { type LoggerPort } from '@core-domain';
-import { SessionInvalidError, SessionNotFoundError } from '@core-domain';
+import {
+  FINALIZATION_PHASE_PROGRESS,
+  type LoggerPort,
+  type SessionFinalization,
+} from '@core-domain';
+import { SessionInvalidError, SessionNotesStorageError, SessionNotFoundError } from '@core-domain';
 import { type Request, type Response, Router } from 'express';
 
 import { type StagingManager } from '../../../filesystem/staging-manager';
 import { type CalloutRendererService } from '../../../markdown/callout-renderer.service';
+import { KeyedMutex } from '../../../sessions/keyed-mutex';
 import { type SessionFinalizationJobService } from '../../../sessions/session-finalization-job.service';
 import { BYTES_LIMIT } from '../app';
 import { CreateSessionBodyDto } from '../dto/create-session-body.dto';
@@ -109,6 +114,11 @@ export class SessionControllerBuilder {
   }
 }
 
+/** A session accepts notes and assets until it is finished or aborted. */
+function acceptsUploads(session: { status?: string }): boolean {
+  return session.status === 'pending' || session.status === 'active';
+}
+
 export function createSessionController({
   createSessionHandler,
   finishSessionHandler,
@@ -126,6 +136,11 @@ export function createSessionController({
   const router = Router();
   const log = logger?.child({ module: 'sessionController' });
   const serverBytesLimit = parseBytesLimit(BYTES_LIMIT);
+  // Finish, abort, notes uploads and the assets mapping bookkeeping of one session never overlap:
+  // a finish cannot slip between the state check of an upload and its write, nor start twice.
+  // The assets file upload itself is not under the lock (it can be long); only the final
+  // re-check and save of the mappings are. The lock is in-process: one API instance.
+  const sessionLocks = new KeyedMutex();
 
   // Création de session
   router.post(
@@ -244,7 +259,9 @@ export function createSessionController({
           count: command.notes.length,
         });
 
-        const result = await notePublicationHandler.handle(command);
+        const result = await sessionLocks.run(req.params.sessionId, () =>
+          notePublicationHandler.handle(command)
+        );
 
         routeLogger?.debug('Notes published for session', {
           sessionId: result.sessionId,
@@ -258,9 +275,24 @@ export function createSessionController({
           errors: result.errors ?? [],
         });
       } catch (err) {
+        if (err instanceof SessionNotFoundError) {
+          routeLogger?.warn('Session not found', { error: err.message });
+          return res.status(404).json({ status: 'session_not_found' });
+        }
+
+        if (err instanceof SessionInvalidError) {
+          routeLogger?.warn('Invalid session state for notes upload', { error: err.message });
+          return res.status(409).json({ status: 'invalid_session_state' });
+        }
+
         routeLogger?.error('Error while publishing notes', {
           error: err instanceof Error ? err : new Error(String(err)),
         });
+        if (err instanceof SessionNotesStorageError) {
+          return err.diskFull
+            ? res.status(507).json({ status: 'insufficient_storage' })
+            : res.status(500).json({ status: 'notes_storage_failed' });
+        }
         return res.status(500).json({ status: 'error' });
       }
     })
@@ -284,6 +316,15 @@ export function createSessionController({
 
       try {
         const session = await sessionRepository.findById(req.params.sessionId);
+        if (!session) {
+          routeLogger?.warn('Session not found for assets upload');
+          return res.status(404).json({ status: 'session_not_found' });
+        }
+        if (!acceptsUploads(session)) {
+          routeLogger?.warn('Invalid session state for assets upload', { status: session.status });
+          return res.status(409).json({ status: 'invalid_session_state' });
+        }
+
         const command: UploadAssetsCommand = {
           sessionId: req.params.sessionId,
           assets: parsed.data.assets,
@@ -308,19 +349,34 @@ export function createSessionController({
 
         // If any assets were renamed (e.g., .png → .webp), save mappings to session
         if (result.renamedAssets && Object.keys(result.renamedAssets).length > 0) {
-          if (session) {
+          const renamedAssets = result.renamedAssets;
+          // The copy read before the upload is stale by now (an upload can take a while): read
+          // the session again under the lock so the save cannot erase a finish or a finalization
+          // record written in the meantime, and refuse to save once the session is closed.
+          await sessionLocks.run(req.params.sessionId, async () => {
+            const fresh = await sessionRepository.findById(req.params.sessionId);
+            if (!fresh) {
+              throw new SessionNotFoundError(req.params.sessionId);
+            }
+            if (!acceptsUploads(fresh)) {
+              throw new SessionInvalidError(
+                'Session no longer accepts assets',
+                req.params.sessionId
+              );
+            }
+
             // Merge with existing mappings (multiple batches may add more)
-            const existingMappings = session.assetPathMappings ?? {};
+            const existingMappings = fresh.assetPathMappings ?? {};
             await sessionRepository.save({
-              ...session,
-              assetPathMappings: { ...existingMappings, ...result.renamedAssets },
+              ...fresh,
+              assetPathMappings: { ...existingMappings, ...renamedAssets },
             });
             routeLogger?.debug('Saved asset path mappings to session', {
-              newMappings: Object.keys(result.renamedAssets).length,
+              newMappings: Object.keys(renamedAssets).length,
               totalMappings:
-                Object.keys(existingMappings).length + Object.keys(result.renamedAssets).length,
+                Object.keys(existingMappings).length + Object.keys(renamedAssets).length,
             });
-          }
+          });
         }
 
         return res.status(200).json({
@@ -329,6 +385,16 @@ export function createSessionController({
           errors: result.errors ?? [],
         });
       } catch (err) {
+        if (err instanceof SessionNotFoundError) {
+          routeLogger?.warn('Session not found', { error: err.message });
+          return res.status(404).json({ status: 'session_not_found' });
+        }
+
+        if (err instanceof SessionInvalidError) {
+          routeLogger?.warn('Invalid session state for assets upload', { error: err.message });
+          return res.status(409).json({ status: 'invalid_session_state' });
+        }
+
         routeLogger?.error('Error while publishing assets', {
           error: err instanceof Error ? err : new Error(String(err)),
         });
@@ -359,12 +425,59 @@ export function createSessionController({
       };
 
       try {
-        // Update session status (fast)
-        const result = await finishSessionHandler.handle(command);
-        routeLogger?.debug('Session finished', { sessionId: result.sessionId });
+        // One finish at a time per session: the second one sees what the first recorded.
+        const outcome = await sessionLocks.run(req.params.sessionId, async () => {
+          // Update session status (fast)
+          const result = await finishSessionHandler.handle(command);
+          routeLogger?.debug('Session finished', { sessionId: result.sessionId });
 
-        // Queue heavy finalization work
-        const jobId = await finalizationJobService.queueFinalization(req.params.sessionId);
+          // Replayed finish: report the known job, never queue a second finalization.
+          if (result.replayedFinalization) {
+            const replay = await finalizationJobService.reconcileFinalization(
+              result.sessionId,
+              result.replayedFinalization
+            );
+            return { kind: 'replay', result, replay } as const;
+          }
+
+          // Queue heavy finalization work
+          const jobId = await finalizationJobService.queueFinalization(
+            req.params.sessionId,
+            result.finalizationJobId
+          );
+          return { kind: 'queued', result, jobId } as const;
+        });
+        const { result } = outcome;
+
+        if (outcome.kind === 'replay') {
+          const { jobId, state } = outcome.replay;
+          routeLogger?.info('Finish replayed, returning the existing finalization job', {
+            sessionId: result.sessionId,
+            jobId,
+            state,
+          });
+          const replayBody: Record<string, unknown> = {
+            sessionId: result.sessionId,
+            success: true,
+            jobId,
+            status: state,
+          };
+          if (finalizationRealtimeEnabled && state !== 'completed' && state !== 'failed') {
+            const realtimeToken = finalizationStreamTokenService.createToken(
+              req.params.sessionId,
+              jobId
+            );
+            replayBody.realtime = {
+              transport: 'sse',
+              streamUrl: `/events/session/${encodeURIComponent(req.params.sessionId)}/finalization?jobId=${encodeURIComponent(jobId)}`,
+              token: realtimeToken.token,
+              expiresAt: realtimeToken.expiresAt,
+            };
+          }
+          return res.status(state === 'completed' ? 200 : 202).json(replayBody);
+        }
+
+        const { jobId } = outcome;
         const realtimeToken = finalizationRealtimeEnabled
           ? finalizationStreamTokenService.createToken(req.params.sessionId, jobId)
           : null;
@@ -425,6 +538,17 @@ export function createSessionController({
       const job = finalizationJobService.getJobBySessionId(req.params.sessionId);
 
       if (!job) {
+        // The job may be gone from memory (restart): the session file still knows its outcome.
+        const persisted = (await sessionRepository.findById(req.params.sessionId))?.finalization;
+        if (persisted) {
+          routeLogger?.debug('Finalization status answered from the session file', {
+            sessionId: req.params.sessionId,
+            jobId: persisted.jobId,
+            state: persisted.state,
+          });
+          return res.status(200).json(persistedFinalizationStatus(req.params.sessionId, persisted));
+        }
+
         routeLogger?.warn('No finalization job found for session', {
           sessionId: req.params.sessionId,
         });
@@ -471,15 +595,19 @@ export function createSessionController({
       const command = { sessionId: req.params.sessionId };
 
       try {
-        const result = await abortSessionHandler.handle(command);
-        routeLogger?.debug('Session aborted', { sessionId: result.sessionId });
-        try {
-          await stagingManager.discardSession(req.params.sessionId);
-        } catch (cleanupError) {
-          routeLogger?.warn('Session aborted but staging cleanup failed', {
-            error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-          });
-        }
+        // Under the session lock: an abort must not interleave with a finish or an upload.
+        const result = await sessionLocks.run(req.params.sessionId, async () => {
+          const aborted = await abortSessionHandler.handle(command);
+          routeLogger?.debug('Session aborted', { sessionId: aborted.sessionId });
+          try {
+            await stagingManager.discardSession(req.params.sessionId);
+          } catch (cleanupError) {
+            routeLogger?.warn('Session aborted but staging cleanup failed', {
+              error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+            });
+          }
+          return aborted;
+        });
 
         return res.status(200).json(result);
       } catch (err) {
@@ -502,6 +630,28 @@ export function createSessionController({
   );
 
   return router;
+}
+
+function persistedFinalizationStatus(sessionId: string, finalization: SessionFinalization) {
+  const { jobId, state, updatedAt } = finalization;
+  if (state === 'completed' || state === 'failed') {
+    return {
+      jobId,
+      sessionId,
+      status: state,
+      progress: FINALIZATION_PHASE_PROGRESS[state],
+      phase: state,
+      completedAt: updatedAt,
+    };
+  }
+
+  return {
+    jobId,
+    sessionId,
+    status: state === 'queued' ? 'pending' : 'processing',
+    progress: 0,
+    phase: state === 'queued' ? 'queued' : undefined,
+  };
 }
 
 function ensureDependencies(

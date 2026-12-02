@@ -322,10 +322,9 @@ export class SessionFinalizerService {
     // This ensures the index includes ALL pages (staging + unchanged production pages)
     // See: session-finalization-job.service.ts executeJob() STEP 3
 
-    // STEP 11: Clear session storage
-    stepStart = performance.now();
-    await this.notesStorage.clear(sessionId);
-    timings.clearSessionStorage = performance.now() - stepStart;
+    // The raw notes stay on disk: they are the only input of this rebuild, and a rebuild that is
+    // interrupted or failed must be able to start over. SessionFinalizationJobService clears
+    // them through clearStoredNotes() once the publication is recorded as completed.
 
     // Calculate total duration
     const totalDuration = performance.now() - startTime;
@@ -644,6 +643,11 @@ export class SessionFinalizerService {
       // Convert to wikilink: [[target|text]]
       return `[[${target}|${text}]]`;
     });
+  }
+
+  /** Drops the raw notes of a session once its publication is completed. */
+  async clearStoredNotes(sessionId: string): Promise<void> {
+    await this.notesStorage.clear(sessionId);
   }
 
   private async resetContentStage(contentStage: string, log: LoggerPort) {

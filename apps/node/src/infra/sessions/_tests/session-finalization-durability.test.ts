@@ -1,0 +1,523 @@
+import type { LoggerPort, Session } from '@core-domain';
+
+import type { StagingManager } from '../../filesystem/staging-manager';
+import { SessionFinalizationJobService } from '../session-finalization-job.service';
+import type { SessionFinalizerService } from '../session-finalizer.service';
+
+describe('SessionFinalizationJobService - durable state', () => {
+  const baseSession = (id: string, extra: Partial<Session> = {}): Session => ({
+    id,
+    notesPlanned: 1,
+    assetsPlanned: 0,
+    notesProcessed: 1,
+    assetsProcessed: 0,
+    status: 'finished',
+    createdAt: new Date('2026-12-01T10:00:00Z'),
+    updatedAt: new Date('2026-12-01T10:00:00Z'),
+    ...extra,
+  });
+
+  let stored: Map<string, Session>;
+  let repository: {
+    findById: jest.Mock;
+    save: jest.Mock;
+    create: jest.Mock;
+    listFinalizing: jest.Mock;
+  };
+  let finalizer: jest.Mocked<SessionFinalizerService>;
+  let staging: jest.Mocked<StagingManager>;
+  let logger: jest.Mocked<LoggerPort>;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** Retries an assertion until it holds, instead of sleeping for a fixed delay. */
+  const eventually = async (assertion: () => void, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      try {
+        assertion();
+        return;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+  };
+
+  const stateOf = (sessionId: string) => stored.get(sessionId)?.finalization?.state;
+
+  const buildService = () =>
+    new SessionFinalizationJobService(finalizer, staging, repository as any, logger, 2);
+
+  beforeEach(() => {
+    stored = new Map([['s1', baseSession('s1')]]);
+    repository = {
+      findById: jest.fn(async (id: string) => stored.get(id) ?? null),
+      save: jest.fn(async (session: Session) => {
+        stored.set(session.id, structuredClone(session));
+      }),
+      create: jest.fn(),
+      listFinalizing: jest.fn(async () => []),
+    };
+    finalizer = {
+      rebuildFromStored: jest.fn().mockResolvedValue(undefined),
+      clearStoredNotes: jest.fn().mockResolvedValue(undefined),
+    } as unknown as jest.Mocked<SessionFinalizerService>;
+    staging = {
+      promoteSession: jest.fn().mockResolvedValue(undefined),
+      releaseStaging: jest.fn().mockResolvedValue(undefined),
+      contentRootPath: '/tmp/test-content-durability',
+      contentStagingPath: jest.fn().mockReturnValue('/tmp/test-content-durability/.staging/s1'),
+    } as unknown as jest.Mocked<StagingManager>;
+    logger = {
+      child: jest.fn().mockReturnThis(),
+      debug: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    } as unknown as jest.Mocked<LoggerPort>;
+  });
+
+  it('records the job in the session when it is queued', async () => {
+    finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+    const service = buildService();
+
+    const jobId = await service.queueFinalization('s1');
+
+    const firstRecord = repository.save.mock.calls[0][0] as Session;
+    expect(firstRecord.finalization).toMatchObject({ jobId, state: 'queued' });
+  });
+
+  it('records completed once the job succeeds', async () => {
+    jest
+      .spyOn(SessionFinalizationJobService.prototype as any, 'validatePostPromotion')
+      .mockResolvedValue(undefined);
+    jest
+      .spyOn(SessionFinalizationJobService.prototype as any, 'rebuildProductionHtmlIndexes')
+      .mockResolvedValue(undefined);
+    jest
+      .spyOn(SessionFinalizationJobService.prototype as any, 'rebuildProductionSearchIndex')
+      .mockResolvedValue(undefined);
+    jest
+      .spyOn(SessionFinalizationJobService.prototype as any, 'loadStagingRoutes')
+      .mockResolvedValue([]);
+    jest
+      .spyOn(SessionFinalizationJobService.prototype as any, 'appendHistory')
+      .mockResolvedValue(undefined);
+    const service = buildService();
+
+    const jobId = await service.queueFinalization('s1');
+    await service.waitForJob(jobId, 5000);
+
+    expect(stored.get('s1')?.finalization).toMatchObject({ jobId, state: 'completed' });
+  });
+
+  it('records failed when the job fails', async () => {
+    jest
+      .spyOn(SessionFinalizationJobService.prototype as any, 'appendHistory')
+      .mockResolvedValue(undefined);
+    finalizer.rebuildFromStored.mockRejectedValue(new Error('boom'));
+    const service = buildService();
+
+    const jobId = await service.queueFinalization('s1');
+    await expect(service.waitForJob(jobId, 5000)).rejects.toThrow('boom');
+
+    expect(stateOf('s1')).toBe('failed');
+  });
+
+  it('does not fail the job when the session cannot be saved', async () => {
+    repository.save.mockRejectedValue(new Error('disk'));
+    finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+    const service = buildService();
+
+    await expect(service.queueFinalization('s1')).resolves.toEqual(expect.any(String));
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  describe('resumeInterruptedFinalizations', () => {
+    it('re-queues interrupted sessions with their original job id', async () => {
+      repository.listFinalizing.mockResolvedValue([
+        baseSession('s-queued', {
+          finalization: { jobId: 'job-q', state: 'queued', updatedAt: '2026-12-01T10:00:00.000Z' },
+        }),
+        baseSession('s-running', {
+          finalization: {
+            jobId: 'job-r',
+            state: 'processing',
+            updatedAt: '2026-12-01T10:00:00.000Z',
+          },
+        }),
+      ]);
+      finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+      const service = buildService();
+
+      const resumed = await service.resumeInterruptedFinalizations();
+
+      expect(resumed).toBe(2);
+      expect(service.getJobStatus('job-q')?.sessionId).toBe('s-queued');
+      expect(service.getJobStatus('job-r')?.sessionId).toBe('s-running');
+
+      await eventually(() => {
+        expect(finalizer.rebuildFromStored).toHaveBeenCalledWith('s-queued', expect.any(Function));
+        expect(finalizer.rebuildFromStored).toHaveBeenCalledWith('s-running', expect.any(Function));
+      });
+    });
+
+    it('does nothing when the repository cannot list finalizations', async () => {
+      delete (repository as any).listFinalizing;
+
+      expect(await buildService().resumeInterruptedFinalizations()).toBe(0);
+    });
+
+    it('never throws when listing fails', async () => {
+      repository.listFinalizing.mockRejectedValue(new Error('io'));
+
+      expect(await buildService().resumeInterruptedFinalizations()).toBe(0);
+      expect(logger.error).toHaveBeenCalled();
+    });
+  });
+
+  describe('most recent job of a session', () => {
+    it('returns the latest job and not an older failed one', async () => {
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'appendHistory')
+        .mockResolvedValue(undefined);
+      finalizer.rebuildFromStored.mockRejectedValueOnce(new Error('boom'));
+      const service = buildService();
+
+      const failedJobId = await service.queueFinalization('s1');
+      await expect(service.waitForJob(failedJobId, 5000)).rejects.toThrow('boom');
+      finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+      const retryJobId = await service.queueFinalization('s1');
+
+      expect(retryJobId).not.toBe(failedJobId);
+      expect(service.getJobBySessionId('s1')?.jobId).toBe(retryJobId);
+    });
+  });
+
+  describe('queueFinalization idempotence', () => {
+    it('returns the active job instead of creating a second one', async () => {
+      finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+      const service = buildService();
+
+      const [first, second] = await Promise.all([
+        service.queueFinalization('s1'),
+        service.queueFinalization('s1'),
+      ]);
+
+      expect(second).toBe(first);
+      expect(service.getQueueStats().totalJobs).toBe(1);
+    });
+
+    it('keeps the given job id when it is queued again with that id', async () => {
+      finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+      const service = buildService();
+
+      const first = await service.queueFinalization('s1', 'job-fixed');
+      const second = await service.queueFinalization('s1', 'job-fixed');
+
+      expect(first).toBe('job-fixed');
+      expect(second).toBe('job-fixed');
+      expect(service.getQueueStats().totalJobs).toBe(1);
+    });
+  });
+
+  describe('reconcileFinalization', () => {
+    it('reports the in-memory job state when the job is known', async () => {
+      finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+      const service = buildService();
+      await service.queueFinalization('s1', 'job-1');
+
+      const reconciled = await service.reconcileFinalization('s1', {
+        jobId: 'job-1',
+        state: 'completed',
+      });
+
+      const job = service.getJobStatus('job-1');
+      expect(reconciled.jobId).toBe('job-1');
+      expect(job).toBeDefined();
+      expect(['queued', 'processing']).toContain(reconciled.state);
+      expect(reconciled.state).not.toBe('completed');
+    });
+
+    it.each(['queued', 'processing'] as const)(
+      'requeues with the same job id when the job is lost and the disk says %s',
+      async (state) => {
+        finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+        const service = buildService();
+
+        const reconciled = await service.reconcileFinalization('s1', { jobId: 'job-1', state });
+
+        expect(reconciled).toEqual({ jobId: 'job-1', state: 'queued' });
+        expect(service.getJobStatus('job-1')?.sessionId).toBe('s1');
+      }
+    );
+
+    it('answers from the disk when the job is gone and the finalization completed', async () => {
+      const service = buildService();
+
+      const reconciled = await service.reconcileFinalization('s1', {
+        jobId: 'job-1',
+        state: 'completed',
+      });
+
+      expect(reconciled).toEqual({ jobId: 'job-1', state: 'completed' });
+      expect(service.getQueueStats().totalJobs).toBe(0);
+    });
+  });
+
+  describe('order of the terminal state', () => {
+    const stubSteps = () => {
+      for (const name of [
+        'validatePostPromotion',
+        'rebuildProductionHtmlIndexes',
+        'rebuildProductionSearchIndex',
+        'appendHistory',
+      ]) {
+        jest
+          .spyOn(SessionFinalizationJobService.prototype as any, name)
+          .mockResolvedValue(undefined);
+      }
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'loadStagingRoutes')
+        .mockResolvedValue([]);
+    };
+
+    it('records completed before the listeners are told that the job is completed', async () => {
+      stubSteps();
+      const service = buildService();
+      const seen: Array<{ status: string; recorded?: string }> = [];
+      service.subscribe('job-order', (job) => {
+        seen.push({ status: job.status, recorded: stateOf('s1') });
+      });
+
+      await service.queueFinalization('s1', 'job-order');
+      await service.waitForJob('job-order', 5000);
+
+      const terminal = seen.find((entry) => entry.status === 'completed');
+      expect(terminal?.recorded).toBe('completed');
+    });
+
+    it('records failed before the listeners are told that the job failed', async () => {
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'appendHistory')
+        .mockResolvedValue(undefined);
+      finalizer.rebuildFromStored.mockRejectedValue(new Error('boom'));
+      const service = buildService();
+      const seen: Array<{ status: string; recorded?: string }> = [];
+      service.subscribe('job-order-f', (job) => {
+        seen.push({ status: job.status, recorded: stateOf('s1') });
+      });
+
+      await service.queueFinalization('s1', 'job-order-f');
+      await expect(service.waitForJob('job-order-f', 5000)).rejects.toThrow('boom');
+
+      const terminal = seen.find((entry) => entry.status === 'failed');
+      expect(terminal?.recorded).toBe('failed');
+    });
+  });
+
+  describe('lifetime of the stored raw notes', () => {
+    const stubSuccessfulSteps = () => {
+      for (const name of [
+        'validatePostPromotion',
+        'rebuildProductionHtmlIndexes',
+        'rebuildProductionSearchIndex',
+        'appendHistory',
+      ]) {
+        jest
+          .spyOn(SessionFinalizationJobService.prototype as any, name)
+          .mockResolvedValue(undefined);
+      }
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'loadStagingRoutes')
+        .mockResolvedValue([]);
+    };
+
+    it('keeps the raw notes when the job fails, so that a replayed finish can rebuild', async () => {
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'appendHistory')
+        .mockResolvedValue(undefined);
+      finalizer.rebuildFromStored.mockRejectedValue(new Error('boom'));
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await expect(service.waitForJob(jobId, 5000)).rejects.toThrow('boom');
+
+      expect(finalizer.clearStoredNotes).not.toHaveBeenCalled();
+    });
+
+    it('clears the raw notes only once the completed state is recorded', async () => {
+      stubSuccessfulSteps();
+      let stateWhenCleared: string | undefined;
+      finalizer.clearStoredNotes.mockImplementation(async () => {
+        stateWhenCleared = stateOf('s1');
+      });
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await service.waitForJob(jobId, 5000);
+
+      expect(finalizer.clearStoredNotes).toHaveBeenCalledWith('s1');
+      expect(stateWhenCleared).toBe('completed');
+    });
+
+    it('does not fail the job when the raw notes cannot be cleared', async () => {
+      stubSuccessfulSteps();
+      finalizer.clearStoredNotes.mockRejectedValue(new Error('EBUSY'));
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await service.waitForJob(jobId, 5000);
+
+      expect(stateOf('s1')).toBe('completed');
+      expect(logger.warn).toHaveBeenCalled();
+    });
+    it('keeps the staging until the completed state is recorded, then releases it', async () => {
+      stubSuccessfulSteps();
+      let stateWhenReleased: string | undefined;
+      staging.releaseStaging.mockImplementation(async () => {
+        stateWhenReleased = stateOf('s1');
+      });
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await service.waitForJob(jobId, 5000);
+
+      expect(staging.promoteSession).toHaveBeenCalledWith(
+        's1',
+        [],
+        undefined,
+        undefined,
+        expect.any(String),
+        { keepStaging: true }
+      );
+      expect(staging.releaseStaging).toHaveBeenCalledWith('s1');
+      expect(stateWhenReleased).toBe('completed');
+    });
+
+    it('keeps the staging when the job fails, so that a replay can promote again', async () => {
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'appendHistory')
+        .mockResolvedValue(undefined);
+      finalizer.rebuildFromStored.mockRejectedValue(new Error('boom'));
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await expect(service.waitForJob(jobId, 5000)).rejects.toThrow('boom');
+
+      expect(staging.releaseStaging).not.toHaveBeenCalled();
+    });
+
+    it('keeps the raw notes and the staging when the completed state cannot be recorded', async () => {
+      stubSuccessfulSteps();
+      repository.save.mockImplementation(async (session: Session) => {
+        if (session.finalization?.state === 'completed') {
+          throw new Error('EIO');
+        }
+        stored.set(session.id, structuredClone(session));
+      });
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await service.waitForJob(jobId, 5000);
+
+      expect(stateOf('s1')).not.toBe('completed');
+      expect(finalizer.clearStoredNotes).not.toHaveBeenCalled();
+      expect(staging.releaseStaging).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalled();
+    });
+
+    it('does not fail the job when the staging cannot be released', async () => {
+      stubSuccessfulSteps();
+      staging.releaseStaging.mockRejectedValue(new Error('EBUSY'));
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await service.waitForJob(jobId, 5000);
+
+      expect(stateOf('s1')).toBe('completed');
+      expect(logger.warn).toHaveBeenCalled();
+    });
+  });
+
+  describe('history write failures', () => {
+    it('keeps a completed job completed when the history cannot be written', async () => {
+      for (const name of [
+        'validatePostPromotion',
+        'rebuildProductionHtmlIndexes',
+        'rebuildProductionSearchIndex',
+      ]) {
+        jest
+          .spyOn(SessionFinalizationJobService.prototype as any, name)
+          .mockResolvedValue(undefined);
+      }
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'loadStagingRoutes')
+        .mockResolvedValue([]);
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'writeHistoryEntry')
+        .mockRejectedValue(new Error('ENOSPC'));
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await service.waitForJob(jobId, 5000);
+
+      expect(stateOf('s1')).toBe('completed');
+      expect(service.getJobStatus(jobId)?.status).toBe('completed');
+      expect(finalizer.clearStoredNotes).toHaveBeenCalledWith('s1');
+    });
+
+    it('still records a failed job when the history cannot be written', async () => {
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'writeHistoryEntry')
+        .mockRejectedValue(new Error('ENOSPC'));
+      finalizer.rebuildFromStored.mockRejectedValue(new Error('boom'));
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await expect(service.waitForJob(jobId, 5000)).rejects.toThrow('boom');
+
+      expect(stateOf('s1')).toBe('failed');
+    });
+  });
+
+  describe('reconcileFinalization with a failed in-memory job', () => {
+    const failJob = async (service: SessionFinalizationJobService) => {
+      jest
+        .spyOn(SessionFinalizationJobService.prototype as any, 'appendHistory')
+        .mockResolvedValue(undefined);
+      finalizer.rebuildFromStored.mockRejectedValueOnce(new Error('boom'));
+      const jobId = await service.queueFinalization('s1', 'job-1');
+      await expect(service.waitForJob(jobId, 5000)).rejects.toThrow('boom');
+    };
+
+    it.each(['queued', 'processing'] as const)(
+      'requeues the job when the disk still says %s because the failure could not be recorded',
+      async (state) => {
+        const service = buildService();
+        await failJob(service);
+        finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+
+        const reconciled = await service.reconcileFinalization('s1', { jobId: 'job-1', state });
+
+        expect(reconciled).toEqual({ jobId: 'job-1', state: 'queued' });
+        expect(['pending', 'processing']).toContain(service.getJobStatus('job-1')?.status);
+      }
+    );
+
+    it('keeps reporting failed when the disk agrees', async () => {
+      const service = buildService();
+      await failJob(service);
+
+      const reconciled = await service.reconcileFinalization('s1', {
+        jobId: 'job-1',
+        state: 'failed',
+      });
+
+      expect(reconciled).toEqual({ jobId: 'job-1', state: 'failed' });
+    });
+  });
+});

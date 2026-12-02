@@ -1,5 +1,6 @@
 import { type Session } from '@core-domain';
 
+import { type IdGeneratorPort } from '../../../../lib/ports/id-generator.port';
 import { type FinishSessionCommand } from '../../../../lib/sessions/commands/finish-session.command';
 import { FinishSessionHandler } from '../../../../lib/sessions/handlers/finish-session.handler';
 import { type SessionRepository } from '../../../../lib/sessions/ports/session.repository';
@@ -9,6 +10,7 @@ describe('FinishSessionHandler', () => {
   let sessionRepository: jest.Mocked<SessionRepository>;
   let logger: FakeLogger;
   let handler: FinishSessionHandler;
+  let idGenerator: jest.Mocked<IdGeneratorPort>;
 
   const baseSession: Session = {
     id: 'session-1',
@@ -29,7 +31,64 @@ describe('FinishSessionHandler', () => {
 
     logger = new FakeLogger();
 
-    handler = new FinishSessionHandler(sessionRepository, logger);
+    idGenerator = { generateId: jest.fn().mockReturnValue('job-new') } as any;
+
+    handler = new FinishSessionHandler(sessionRepository, logger, idGenerator);
+  });
+
+  describe('replaying finish', () => {
+    const command: FinishSessionCommand = {
+      sessionId: 'session-1',
+      notesProcessed: 5,
+      assetsProcessed: 2,
+    };
+    const finished = (state: 'queued' | 'processing' | 'completed' | 'failed'): Session => ({
+      ...baseSession,
+      status: 'finished',
+      finalization: { jobId: 'job-1', state, updatedAt: '2026-12-02T10:00:00.000Z' },
+    });
+
+    it.each(['queued', 'processing', 'completed'] as const)(
+      'returns the existing job and saves nothing when finalization is %s',
+      async (state) => {
+        sessionRepository.findById.mockResolvedValue(finished(state));
+
+        const result = await handler.handle(command);
+
+        expect(result).toEqual({
+          sessionId: 'session-1',
+          success: true,
+          replayedFinalization: { jobId: 'job-1', state },
+        });
+        expect(sessionRepository.save).not.toHaveBeenCalled();
+      }
+    );
+
+    it('records a new queued job in the session when a failed finalization is retried', async () => {
+      sessionRepository.findById.mockResolvedValue(finished('failed'));
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      const result = await handler.handle(command);
+
+      expect(result).toEqual({
+        sessionId: 'session-1',
+        success: true,
+        finalizationJobId: 'job-new',
+      });
+      expect(sessionRepository.save).toHaveBeenCalledTimes(1);
+      expect(sessionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'finished',
+          finalization: { jobId: 'job-new', state: 'queued', updatedAt: expect.any(String) },
+        })
+      );
+    });
+
+    it('still refuses a finished session that has no finalization record', async () => {
+      sessionRepository.findById.mockResolvedValue({ ...baseSession, status: 'finished' });
+
+      await expect(handler.handle(command)).rejects.toThrow('Cannot finish session');
+    });
   });
 
   it('should finish a valid session', async () => {
@@ -53,10 +112,29 @@ describe('FinishSessionHandler', () => {
         assetsProcessed: 2,
       })
     );
-    expect(result).toEqual({ sessionId: 'session-1', success: true });
+    expect(result).toEqual({
+      sessionId: 'session-1',
+      success: true,
+      finalizationJobId: 'job-new',
+    });
     const infoLogs = logger.getByLevel('info');
     expect(infoLogs).toHaveLength(1);
     expect(infoLogs[0].message).toBe('Session finished successfully');
+  });
+
+  it('writes the queued finalization in the same save as the finished status', async () => {
+    sessionRepository.findById.mockResolvedValue({ ...baseSession });
+    sessionRepository.save.mockResolvedValue(undefined);
+
+    await handler.handle({ sessionId: 'session-1', notesProcessed: 5, assetsProcessed: 2 });
+
+    expect(sessionRepository.save).toHaveBeenCalledTimes(1);
+    expect(sessionRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'finished',
+        finalization: { jobId: 'job-new', state: 'queued', updatedAt: expect.any(String) },
+      })
+    );
   });
 
   it('should throw SessionNotFoundError if session does not exist', async () => {

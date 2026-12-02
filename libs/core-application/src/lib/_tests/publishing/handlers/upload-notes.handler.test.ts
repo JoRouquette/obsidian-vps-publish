@@ -1,4 +1,9 @@
-import { type PublishableNote } from '@core-domain';
+import {
+  type PublishableNote,
+  SessionInvalidError,
+  SessionNotesStorageError,
+  SessionNotFoundError,
+} from '@core-domain';
 
 import { type UploadNotesCommand } from '../../../publishing/commands/upload-notes.command';
 import { UploadNotesHandler } from '../../../publishing/handlers/upload-notes.handler';
@@ -310,6 +315,112 @@ describe('UploadNotesHandler', () => {
     expect(result.published).toBe(0);
     expect(result.errors).toHaveLength(0);
     expect(manifestStorage.save).not.toHaveBeenCalled();
+  });
+
+  describe('when the raw notes cannot be persisted', () => {
+    const buildHandler = (notesStorage: unknown) =>
+      new UploadNotesHandler(
+        markdownRenderer,
+        contentStorage,
+        manifestStorage,
+        logger,
+        notesStorage as any
+      );
+    const command = (): UploadNotesCommand => ({
+      sessionId: 's-fail',
+      notes: [createNote()],
+    });
+
+    it('rejects instead of reporting a success when append fails', async () => {
+      const cause = Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      const notesStorage = {
+        append: jest.fn(async () => {
+          throw cause;
+        }),
+        saveCleanupRules: jest.fn(async () => {}),
+      };
+
+      const failure = buildHandler(notesStorage).handle(command());
+
+      await expect(failure).rejects.toBeInstanceOf(SessionNotesStorageError);
+      await expect(failure).rejects.toMatchObject({ diskFull: true, originalError: cause });
+      expect(manifestStorage.atomicUpdate).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the cleanup rules cannot be saved', async () => {
+      const notesStorage = {
+        append: jest.fn(async () => {}),
+        saveCleanupRules: jest.fn(async () => {
+          throw new Error('write failed');
+        }),
+      };
+
+      const failure = buildHandler(notesStorage).handle({
+        ...command(),
+        cleanupRules: [{ id: 'r1' } as any],
+      });
+
+      await expect(failure).rejects.toBeInstanceOf(SessionNotesStorageError);
+      await expect(failure).rejects.toMatchObject({ diskFull: false });
+      expect(manifestStorage.atomicUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('session check', () => {
+    const buildHandler = (session: unknown) => {
+      const notesStorage = {
+        append: jest.fn(async () => {}),
+        saveCleanupRules: jest.fn(async () => {}),
+      };
+      const sessionRepository = { findById: jest.fn(async () => session) };
+      const handler = new UploadNotesHandler(
+        markdownRenderer,
+        contentStorage,
+        manifestStorage,
+        logger,
+        notesStorage as any,
+        undefined,
+        undefined,
+        undefined,
+        sessionRepository as any
+      );
+      return { handler, notesStorage, sessionRepository };
+    };
+    const command = (): UploadNotesCommand => ({ sessionId: 's-check', notes: [createNote()] });
+
+    it('refuses a session that does not exist and writes nothing', async () => {
+      const { handler, notesStorage } = buildHandler(null);
+
+      await expect(handler.handle(command())).rejects.toBeInstanceOf(SessionNotFoundError);
+
+      expect(notesStorage.append).not.toHaveBeenCalled();
+      expect(manifestStorage.atomicUpdate).not.toHaveBeenCalled();
+    });
+
+    it.each(['finished', 'aborted'] as const)(
+      'refuses a %s session and writes nothing',
+      async (status) => {
+        const { handler, notesStorage } = buildHandler({ id: 's-check', status });
+
+        await expect(handler.handle(command())).rejects.toBeInstanceOf(SessionInvalidError);
+
+        expect(notesStorage.append).not.toHaveBeenCalled();
+        expect(manifestStorage.atomicUpdate).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['pending', 'active'] as const)('accepts a %s session', async (status) => {
+      const { handler, notesStorage, sessionRepository } = buildHandler({
+        id: 's-check',
+        status,
+      });
+
+      const result = await handler.handle(command());
+
+      expect(sessionRepository.findById).toHaveBeenCalledWith('s-check');
+      expect(notesStorage.append).toHaveBeenCalledTimes(1);
+      expect(result.published).toBe(1);
+    });
   });
 
   it('persists raw notes when a storage adapter is provided', async () => {
