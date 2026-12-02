@@ -153,6 +153,15 @@ describe('createApp', () => {
       const staging = path.join(EnvConfig.contentRoot(), '.staging', 'leak-session', '_raw-notes');
       await fs.mkdir(staging, { recursive: true });
       await fs.writeFile(path.join(staging, 'note.json'), '{"content":"raw note"}');
+
+      const sessionNotes = path.join(
+        EnvConfig.contentRoot(),
+        '.session-notes',
+        'leak-session',
+        '_raw-notes'
+      );
+      await fs.mkdir(sessionNotes, { recursive: true });
+      await fs.writeFile(path.join(sessionNotes, 'note.json'), '{"content":"stored raw note"}');
     });
 
     it('stores sessions in a root that is neither the content root nor inside it', () => {
@@ -181,6 +190,20 @@ describe('createApp', () => {
 
       expect(res.status).not.toBe(200);
       expect(res.text).not.toContain('raw note');
+    });
+
+    it('does not serve the stored raw notes of a session on /content', async () => {
+      const { app } = createApp();
+
+      const witness = await request(app).get('/content/witness.json');
+      expect(witness.status).toBe(200);
+
+      const res = await request(app).get(
+        '/content/.session-notes/leak-session/_raw-notes/note.json'
+      );
+
+      expect(res.status).not.toBe(200);
+      expect(res.text).not.toContain('stored raw note');
     });
   });
 

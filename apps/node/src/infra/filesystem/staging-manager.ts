@@ -12,6 +12,9 @@ import {
 } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
+import { assertSafeId } from '../utils/safe-id.util';
+import { sessionNotesRoot } from './session-notes-file.storage';
+
 /**
  * Gère le cycle de vie du répertoire de staging pour une session.
  * - Chaque session écrit dans /content/.staging/<sessionId> et /assets/.staging/<sessionId>.
@@ -106,6 +109,10 @@ export class StagingManager {
    * @param allCollectedRoutes - All routes collected from the vault, used to detect deleted pages
    * @param pipelineSignature - Pipeline signature from session (PHASE 7 fix)
    * @param locale - Site locale from plugin settings (en/fr)
+   * @param contentRevision - Revision stamped on the promoted content
+   * @param options.keepStaging - Leave the content and assets staging in place. The caller then
+   *   owns the release (`releaseStaging`): a promotion that is replayed after an interruption
+   *   needs the assets staging, or the asset sync would treat every production asset as obsolete.
    * @returns PromotionStats with deduplication metrics
    */
   async promoteSession(
@@ -113,7 +120,8 @@ export class StagingManager {
     allCollectedRoutes?: string[],
     pipelineSignature?: unknown,
     locale?: SiteLocale,
-    contentRevision?: string
+    contentRevision?: string,
+    options?: { keepStaging?: boolean }
   ): Promise<PromotionStats> {
     const stagingContent = this.contentStagingPath(sessionId);
     const stagingAssets = this.assetsStagingPath(sessionId);
@@ -307,18 +315,30 @@ export class StagingManager {
       return promotionStats;
     });
 
-    await this.cleanupStaging(sessionId);
+    if (!options?.keepStaging) {
+      await this.cleanupStaging(sessionId);
+    }
 
     this.logger?.debug('Staging promoted to production roots', { sessionId, promotionStats });
 
     return promotionStats;
   }
 
+  /** Removes the content and assets staging of a session whose promotion is recorded as done. */
+  async releaseStaging(sessionId: string): Promise<void> {
+    await this.cleanupStaging(sessionId);
+    this.logger?.debug('Staging released', { sessionId });
+  }
+
   async discardSession(sessionId: string): Promise<void> {
+    // Resolved first: it refuses an unsafe id before anything is deleted.
+    const notesRoot = sessionNotesRoot(this.contentRoot, sessionId);
     const contentStage = this.contentStagingPath(sessionId);
     const assetsStage = this.assetsStagingPath(sessionId);
     await fs.rm(contentStage, { recursive: true, force: true });
     await fs.rm(assetsStage, { recursive: true, force: true });
+    // An aborted session will never be finalized: its raw notes are of no use any more.
+    await fs.rm(notesRoot, { recursive: true, force: true });
     this.logger?.debug('Discarded staging session', { sessionId });
   }
 
@@ -337,6 +357,7 @@ export class StagingManager {
   }
 
   private async cleanupStaging(sessionId: string) {
+    assertSafeId(sessionId, 'session id');
     const contentStage = this.contentStagingPath(sessionId);
     const assetsStage = this.assetsStagingPath(sessionId);
     await fs.rm(contentStage, { recursive: true, force: true });

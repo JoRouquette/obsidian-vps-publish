@@ -23,6 +23,22 @@ export class SessionExpiredError extends SessionError {
   }
 }
 
+/**
+ * The notes of an upload batch could not be written to the session storage.
+ * Nothing of the batch must be reported as published.
+ */
+export class SessionNotesStorageError extends SessionError {
+  readonly originalError: unknown;
+  readonly diskFull: boolean;
+
+  constructor(sessionId: string, originalError: unknown) {
+    super(`Could not persist the notes of session ${sessionId}`, { sessionId });
+    this.name = 'SessionNotesStorageError';
+    this.originalError = originalError;
+    this.diskFull = (originalError as { code?: string } | null | undefined)?.code === 'ENOSPC';
+  }
+}
+
 export class SessionInvalidError extends SessionError {
   constructor(reason: string, sessionId?: string) {
     super(`Session is invalid: ${reason}`, { sessionId: sessionId });

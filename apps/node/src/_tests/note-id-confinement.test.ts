@@ -48,10 +48,10 @@ describe('SessionNotesFileStorage confinement', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('stores a regular note under the staging folder of the session', async () => {
+  it('stores a regular note under the session notes folder, outside the staging', async () => {
     await storage.append('s1', [note('abc-123')]);
 
-    const file = path.join(root, 'content', '.staging', 's1', '_raw-notes', 'abc-123.json');
+    const file = path.join(root, 'content', '.session-notes', 's1', '_raw-notes', 'abc-123.json');
     expect(fs.existsSync(file)).toBe(true);
   });
 
@@ -64,7 +64,7 @@ describe('SessionNotesFileStorage confinement', () => {
     expect(fs.existsSync(path.join(root, 'content', 'evil.json'))).toBe(false);
   });
 
-  it('refuses a sessionId that escapes the staging folder', async () => {
+  it('refuses a sessionId that escapes the session notes folder', async () => {
     await expect(storage.append('../../outside', [note('abc')])).rejects.toThrow(
       /Path traversal|Invalid/
     );

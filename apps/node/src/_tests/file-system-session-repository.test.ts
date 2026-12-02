@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { type Session, SessionNotFoundError, type SessionStatus } from '@core-domain';
+import {
+  type LoggerPort,
+  type Session,
+  SessionNotFoundError,
+  type SessionStatus,
+} from '@core-domain';
 
 import { FileSystemSessionRepository } from '../infra/filesystem/file-system-session.repository';
 
@@ -35,8 +40,66 @@ describe('FileSystemSessionRepository', () => {
       'Invalid session id'
     );
   });
+
+  it('persists the finalization state and lists the unfinished ones', async () => {
+    const finished = (id: string, state: 'queued' | 'processing' | 'completed' | 'failed') => ({
+      ...baseSession,
+      id,
+      status: 'finished' as SessionStatus,
+      finalization: { jobId: `job-${id}`, state, updatedAt: '2026-12-02T10:00:00.000Z' },
+    });
+    await repository.create(finished('q', 'queued'));
+    await repository.create(finished('p', 'processing'));
+    await repository.create(finished('c', 'completed'));
+    await repository.create(finished('f', 'failed'));
+    await repository.create({ ...baseSession, id: 'active-one' });
+
+    const unfinished = await repository.listFinalizing();
+
+    expect(unfinished.map((s) => s.id).sort()).toEqual(['p', 'q']);
+    expect(unfinished.find((s) => s.id === 'q')?.finalization).toEqual({
+      jobId: 'job-q',
+      state: 'queued',
+      updatedAt: '2026-12-02T10:00:00.000Z',
+    });
+  });
   afterEach(() => {
+    jest.restoreAllMocks();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('keeps the previous version readable when the process dies while a save is written', async () => {
+    await repository.create({ ...baseSession, notesProcessed: 3 });
+    const write = fs.promises.writeFile.bind(fs.promises);
+    // The write gets as far as the first bytes, then the process is killed.
+    jest.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (target, data) => {
+      await write(target, String(data).slice(0, 12));
+      throw new Error('killed');
+    });
+
+    await expect(repository.save({ ...baseSession, notesProcessed: 9 })).rejects.toThrow('killed');
+    jest.restoreAllMocks();
+
+    expect((await repository.findById(baseSession.id))?.notesProcessed).toBe(3);
+    expect(fs.readdirSync(tmpDir)).toEqual(['session-1.json']);
+  });
+
+  it('reports a session file it cannot read and still lists the others', async () => {
+    const logger = { warn: jest.fn() } as unknown as jest.Mocked<LoggerPort>;
+    const reporting = new FileSystemSessionRepository(tmpDir, logger);
+    await reporting.create({
+      ...baseSession,
+      id: 'ok',
+      status: 'finished' as SessionStatus,
+      finalization: { jobId: 'job-ok', state: 'processing', updatedAt: '2026-12-02T10:00:00.000Z' },
+    });
+    fs.writeFileSync(path.join(tmpDir, 'torn.json'), '{"id": "torn", "status": "fini', 'utf8');
+
+    const unfinished = await reporting.listFinalizing();
+
+    expect(unfinished.map((s) => s.id)).toEqual(['ok']);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify((logger.warn as jest.Mock).mock.calls[0])).toContain('torn.json');
   });
 
   it('creates and finds a session round-trip with dates', async () => {

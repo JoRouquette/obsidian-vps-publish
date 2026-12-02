@@ -1,13 +1,17 @@
 import { promises as fs } from 'node:fs';
 
 import { type SessionRepository } from '@core-application';
-import { type Session, SessionNotFoundError } from '@core-domain';
+import { type LoggerPort, type Session, SessionNotFoundError } from '@core-domain';
 
+import { writeFileAtomic } from '../utils/atomic-write.util';
 import { resolveWithinRoot } from '../utils/path-utils.util';
 import { assertSafeId, isSafeId } from '../utils/safe-id.util';
 
 export class FileSystemSessionRepository implements SessionRepository {
-  constructor(private readonly sessionRoot: string) {}
+  constructor(
+    private readonly sessionRoot: string,
+    private readonly logger?: LoggerPort
+  ) {}
 
   private toPersist(session: Session): Omit<Session, 'createdAt' | 'updatedAt'> & {
     createdAt: string;
@@ -118,7 +122,19 @@ export class FileSystemSessionRepository implements SessionRepository {
     }
 
     const payload = JSON.stringify(this.serialize(session), null, 2);
-    await fs.writeFile(filePath, payload, { flag: 'w' });
+    // The session file is the journal that a restart resumes from: a kill during the write must
+    // leave the previous version readable, not a truncated file.
+    await writeFileAtomic(filePath, payload);
+  }
+
+  /** Finished sessions whose finalization was queued or running when the process stopped. */
+  async listFinalizing(): Promise<Session[]> {
+    const sessions = await this.listRecent(Number.MAX_SAFE_INTEGER);
+    return sessions.filter(
+      (session) =>
+        session.status === 'finished' &&
+        (session.finalization?.state === 'queued' || session.finalization?.state === 'processing')
+    );
   }
 
   async listRecent(limit = 20): Promise<Session[]> {
@@ -138,7 +154,13 @@ export class FileSystemSessionRepository implements SessionRepository {
             );
             const parsed = JSON.parse(raw) as Session & { createdAt: string; updatedAt: string };
             return this.deserialize(parsed);
-          } catch {
+          } catch (error) {
+            // A torn or unreadable file must not hide the other sessions, but it must be visible:
+            // a session whose finalization was interrupted would otherwise never be resumed.
+            this.logger?.warn('Unreadable session file ignored', {
+              file: entry.name,
+              error: error instanceof Error ? error.message : String(error),
+            });
             return null;
           }
         })

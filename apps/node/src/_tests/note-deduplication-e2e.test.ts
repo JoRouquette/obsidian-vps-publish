@@ -228,6 +228,26 @@ describe('E2E: Inter-publication Note Deduplication', () => {
       }, 100);
     });
 
+    // `completed` is recorded before the raw notes and the staging are released: wait for the
+    // release so that nothing still writes in the temp folder when the test cleans it up.
+    const stillThere = (target: string) =>
+      fs.access(target).then(
+        () => true,
+        () => false
+      );
+    let released = false;
+    for (let i = 0; i < 250 && !released; i++) {
+      const present = await Promise.all([
+        stillThere(path.join(contentRoot, '.staging', sessionId)),
+        stillThere(path.join(contentRoot, '.session-notes', sessionId)),
+      ]);
+      released = !present.some(Boolean);
+      if (!released) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    if (!released) {
+      throw new Error('The raw notes and the staging were not released after the job completed');
+    }
+
     // Load final session and manifest
     const session = await sessionRepository.findById(sessionId);
     const manifest = await manifestFileSystem.load();

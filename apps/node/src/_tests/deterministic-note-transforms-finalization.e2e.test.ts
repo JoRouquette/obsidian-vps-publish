@@ -27,7 +27,10 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { FileSystemSessionRepository } from '../infra/filesystem/file-system-session.repository';
 import { ManifestFileSystem } from '../infra/filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../infra/filesystem/notes-file-system.storage';
-import { SessionNotesFileStorage } from '../infra/filesystem/session-notes-file.storage';
+import {
+  SessionNotesFileStorage,
+  sessionNotesRoot,
+} from '../infra/filesystem/session-notes-file.storage';
 import { StagingManager } from '../infra/filesystem/staging-manager';
 import { UuidIdGenerator } from '../infra/id/uuid-id.generator';
 import { CalloutRendererService } from '../infra/markdown/callout-renderer.service';
@@ -111,6 +114,17 @@ describe('Deterministic note transform finalization', () => {
 
     return {
       contentRoot,
+      sessionFinalizer,
+      stagingManager,
+      sessionRepository,
+      createJobService: () =>
+        new SessionFinalizationJobService(
+          sessionFinalizer,
+          stagingManager,
+          sessionRepository,
+          undefined,
+          1
+        ),
       createSessionHandler: new CreateSessionHandler(
         new UuidIdGenerator(),
         sessionRepository,
@@ -163,6 +177,27 @@ describe('Deterministic note transform finalization', () => {
         }
       }, 50);
     });
+  }
+
+  /**
+   * `completed` is recorded before the raw notes and the staging are released: wait for the
+   * release too, so that nothing still writes in the folder when the test cleans it up.
+   */
+  async function waitForRelease(contentRoot: string, sessionId: string): Promise<void> {
+    const gone = (target: string) =>
+      fs.access(target).then(
+        () => false,
+        () => true
+      );
+    const targets = [
+      path.join(contentRoot, '.staging', sessionId),
+      sessionNotesRoot(contentRoot, sessionId),
+    ];
+    for (let i = 0; i < 250; i++) {
+      if ((await Promise.all(targets.map(gone))).every(Boolean)) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error('Timed out waiting for the release of the session resources');
   }
 
   async function readPublishedHtml(
@@ -233,6 +268,7 @@ describe('Deterministic note transform finalization', () => {
 
     const jobId = await env.finalizationJobService.queueFinalization(createResult.sessionId);
     await waitForJob(env.finalizationJobService, jobId);
+    await waitForRelease(env.contentRoot, createResult.sessionId);
 
     const manifest = await env.manifestFileSystem.load();
     return {
@@ -321,4 +357,115 @@ describe('Deterministic note transform finalization', () => {
       }
     });
   }
+
+  describe('durability of the raw notes', () => {
+    const exists = async (target: string) =>
+      fs.access(target).then(
+        () => true,
+        () => false
+      );
+
+    async function uploadFixture(envName: string) {
+      const env = await createEnvironment(envName);
+      const fixture = deterministicTransformParityFixtures[0];
+      const prepared = await buildParseHandler().handle(fixture.notes);
+      const createResult = await env.createSessionHandler.handle({
+        notesPlanned: prepared.length,
+        assetsPlanned: 0,
+        batchConfig: { maxBytesPerRequest: 1024 * 1024 },
+        ignoreRules: deterministicTransformParityIgnoreRules,
+      });
+      await env.uploadNotesHandler.handle({
+        sessionId: createResult.sessionId,
+        notes: buildUploadSessionNotes(prepared),
+      });
+      await env.finishSessionHandler.handle({
+        sessionId: createResult.sessionId,
+        notesProcessed: prepared.length,
+        assetsProcessed: 0,
+      });
+      return { env, sessionId: createResult.sessionId, count: prepared.length };
+    }
+
+    it('keeps the raw notes through a rebuild, so that an interrupted session can be replayed', async () => {
+      const { env, sessionId, count } = await uploadFixture('keeps-notes');
+      const notesRoot = sessionNotesRoot(env.contentRoot, sessionId);
+
+      await env.sessionFinalizer.rebuildFromStored(sessionId);
+
+      expect(await exists(notesRoot)).toBe(true);
+      const storage = new SessionNotesFileStorage(env.contentRoot);
+      expect(await storage.loadAll(sessionId)).toHaveLength(count);
+    });
+
+    /** Relative path and content of every file under a folder, sorted. */
+    async function snapshotTree(root: string, dir = root): Promise<Array<[string, string]>> {
+      const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+      const files: Array<[string, string]> = [];
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          files.push(...(await snapshotTree(root, full)));
+        } else {
+          files.push([path.relative(root, full), await fs.readFile(full, 'utf8')]);
+        }
+      }
+      return files.sort((left, right) => left[0].localeCompare(right[0]));
+    }
+
+    it('rebuilds the same session twice into the same staging (replay after an interruption)', async () => {
+      const { env, sessionId } = await uploadFixture('replay-twice');
+      const staged = env.stagingManager.contentStagingPath(sessionId);
+      const pages = (entries: Array<[string, string]>) =>
+        entries.filter(([name]) => name.endsWith('.html'));
+
+      await env.sessionFinalizer.rebuildFromStored(sessionId);
+      const first = await snapshotTree(staged);
+      await env.sessionFinalizer.rebuildFromStored(sessionId);
+      const second = await snapshotTree(staged);
+
+      expect(first.length).toBeGreaterThan(0);
+      expect(pages(first).length).toBeGreaterThan(0);
+      expect(second.map(([name]) => name)).toEqual(first.map(([name]) => name));
+      expect(pages(second)).toEqual(pages(first));
+    });
+
+    it('resumes a session interrupted while processing, with a new service, and publishes it', async () => {
+      const { env, sessionId } = await uploadFixture('resume-after-restart');
+      const session = await env.sessionRepository.findById(sessionId);
+      await env.sessionRepository.save({
+        ...session!,
+        finalization: {
+          jobId: 'job-before-restart',
+          state: 'processing',
+          updatedAt: new Date().toISOString(),
+        },
+      });
+
+      // A new process: a new job service that knows nothing of the previous one.
+      const restarted = env.createJobService();
+      expect(await restarted.resumeInterruptedFinalizations()).toBe(1);
+      await waitForJob(restarted, 'job-before-restart');
+      await waitForRelease(env.contentRoot, sessionId);
+
+      const manifest = await env.manifestFileSystem.load();
+      expect(manifest?.pages.length).toBeGreaterThan(0);
+      const recorded = await env.sessionRepository.findById(sessionId);
+      expect(recorded?.finalization).toMatchObject({
+        jobId: 'job-before-restart',
+        state: 'completed',
+      });
+    });
+
+    it('removes the raw notes and the staging once the session is completed', async () => {
+      const { env, sessionId } = await uploadFixture('cleans-after-completed');
+      const jobId = await env.finalizationJobService.queueFinalization(sessionId);
+
+      await waitForJob(env.finalizationJobService, jobId);
+      await waitForRelease(env.contentRoot, sessionId);
+
+      expect(await exists(sessionNotesRoot(env.contentRoot, sessionId))).toBe(false);
+      expect(await exists(path.join(env.contentRoot, '.staging', sessionId))).toBe(false);
+    });
+  });
 });

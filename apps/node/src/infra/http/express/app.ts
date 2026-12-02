@@ -226,7 +226,7 @@ export function createApp(rootLogger?: LoggerPort) {
   const productionManifest = new ManifestFileSystem(EnvConfig.contentRoot(), rootLogger);
   const assetStorage = (sessionId: string) =>
     new AssetsFileSystemStorage(stagingManager.assetsStagingPath(sessionId), rootLogger);
-  const sessionRepository = new FileSystemSessionRepository(EnvConfig.sessionsRoot());
+  const sessionRepository = new FileSystemSessionRepository(EnvConfig.sessionsRoot(), rootLogger);
   const idGenerator = new UuidIdGenerator();
   const noteHashService = new NoteHashService();
   const uploadNotesHandler = new UploadNotesHandler(
@@ -236,7 +236,9 @@ export function createApp(rootLogger?: LoggerPort) {
     rootLogger,
     sessionNotesStorage,
     undefined, // ignoredTags (set dynamically per session)
-    noteHashService
+    noteHashService,
+    undefined, // ignoredFrontmatterKeys
+    sessionRepository
   );
 
   // Initialize asset scanner (Noop by default, ClamAV if enabled)
@@ -283,7 +285,7 @@ export function createApp(rootLogger?: LoggerPort) {
     productionManifest,
     rootLogger
   );
-  const finishSessionHandler = new FinishSessionHandler(sessionRepository, rootLogger);
+  const finishSessionHandler = new FinishSessionHandler(sessionRepository, rootLogger, idGenerator);
   const abortSessionHandler = new AbortSessionHandler(sessionRepository, rootLogger);
   const sessionFinalizer = new SessionFinalizerService(
     sessionNotesStorage,
@@ -328,6 +330,9 @@ export function createApp(rootLogger?: LoggerPort) {
   finalizationJobService.onJobCompleted(async () => {
     await contentVersionService.updateVersion();
   });
+
+  // A restart must not lose a finalization that was queued or running: take it up again.
+  void finalizationJobService.resumeInterruptedFinalizations();
 
   // Cleanup old jobs every 10 minutes without keeping the process alive just for housekeeping.
   const cleanupIntervalId = setInterval(

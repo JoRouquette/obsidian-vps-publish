@@ -1,4 +1,4 @@
-import { SessionInvalidError, SessionNotFoundError } from '@core-domain';
+import { SessionInvalidError, SessionNotesStorageError, SessionNotFoundError } from '@core-domain';
 import express from 'express';
 import request from 'supertest';
 
@@ -31,8 +31,16 @@ describe('sessionController', () => {
   const sessionRepository = {
     findById: jest.fn().mockResolvedValue({
       id: 's1',
+      status: 'active',
       folderDisplayNames: { '/test': 'Test Display Name' },
     }),
+    save: jest.fn().mockResolvedValue(undefined),
+  };
+
+  let lastFinalizationJobService: {
+    queueFinalization: jest.Mock;
+    reconcileFinalization: jest.Mock;
+    getJobBySessionId: jest.Mock;
   };
 
   const buildApp = (options?: { finalizationRealtimeEnabled?: boolean }) => {
@@ -41,6 +49,7 @@ describe('sessionController', () => {
 
     const finalizationJobService = {
       queueFinalization: jest.fn().mockResolvedValue('test-job-id'),
+      reconcileFinalization: jest.fn(async (_sessionId: string, persisted: unknown) => persisted),
       getJobBySessionId: jest.fn().mockReturnValue({
         jobId: 'test-job-id',
         sessionId: 'abc',
@@ -55,6 +64,7 @@ describe('sessionController', () => {
       }),
       getJobStatus: jest.fn(),
     } as any;
+    lastFinalizationJobService = finalizationJobService;
     const finalizationStreamTokenService = {
       createToken: jest.fn().mockReturnValue({
         token: 'signed-token',
@@ -345,6 +355,7 @@ describe('sessionController', () => {
   it('propagates non-deduplicated mode to asset uploads', async () => {
     sessionRepository.findById.mockResolvedValueOnce({
       id: 'abc',
+      status: 'active',
       deduplicationEnabled: false,
     } as any);
 
@@ -478,6 +489,403 @@ describe('sessionController', () => {
       assetsProcessed: 1,
     });
     expect(res.status).toBe(500);
+  });
+
+  describe('finish replay', () => {
+    it('returns the existing job with 202 and queues nothing while it is in progress', async () => {
+      const app = buildApp();
+      finishSessionHandler.handle.mockResolvedValueOnce({
+        sessionId: 'abc',
+        success: true,
+        replayedFinalization: { jobId: 'job-1', state: 'processing' },
+      });
+
+      const res = await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 1, assetsProcessed: 0 });
+
+      expect(res.status).toBe(202);
+      expect(res.body).toMatchObject({ jobId: 'job-1', status: 'processing', success: true });
+      expect(lastFinalizationJobService.queueFinalization).not.toHaveBeenCalled();
+    });
+
+    it('returns 200 when the existing job is already completed', async () => {
+      const app = buildApp();
+      finishSessionHandler.handle.mockResolvedValueOnce({
+        sessionId: 'abc',
+        success: true,
+        replayedFinalization: { jobId: 'job-1', state: 'completed' },
+      });
+
+      const res = await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 1, assetsProcessed: 0 });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ jobId: 'job-1', status: 'completed', success: true });
+      expect(lastFinalizationJobService.queueFinalization).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('finish replay reconciliation', () => {
+    it('reports the state the job service reconciled, not the stale disk state', async () => {
+      const app = buildApp();
+      finishSessionHandler.handle.mockResolvedValueOnce({
+        sessionId: 'abc',
+        success: true,
+        replayedFinalization: { jobId: 'job-1', state: 'processing' },
+      });
+      lastFinalizationJobService.reconcileFinalization.mockResolvedValueOnce({
+        jobId: 'job-1',
+        state: 'queued',
+      });
+
+      const res = await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 1, assetsProcessed: 0 });
+
+      expect(lastFinalizationJobService.reconcileFinalization).toHaveBeenCalledWith('abc', {
+        jobId: 'job-1',
+        state: 'processing',
+      });
+      expect(res.status).toBe(202);
+      expect(res.body).toMatchObject({ jobId: 'job-1', status: 'queued' });
+    });
+
+    it('queues the job id recorded by the finish handler', async () => {
+      const app = buildApp();
+      finishSessionHandler.handle.mockResolvedValueOnce({
+        sessionId: 'abc',
+        success: true,
+        finalizationJobId: 'pre-recorded-job',
+      });
+
+      await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 1, assetsProcessed: 0 });
+
+      expect(lastFinalizationJobService.queueFinalization).toHaveBeenCalledWith(
+        'abc',
+        'pre-recorded-job'
+      );
+    });
+  });
+
+  describe('status without an in-memory job', () => {
+    it('answers from the session when the finalization completed before a restart', async () => {
+      const app = buildApp();
+      lastFinalizationJobService.getJobBySessionId.mockReturnValueOnce(undefined);
+      sessionRepository.findById.mockResolvedValueOnce({
+        id: 'abc',
+        finalization: { jobId: 'job-1', state: 'completed', updatedAt: '2026-12-02T10:00:00.000Z' },
+      });
+
+      const res = await request(app).get('/session/abc/status');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        jobId: 'job-1',
+        sessionId: 'abc',
+        status: 'completed',
+        progress: 100,
+        phase: 'completed',
+      });
+    });
+
+    it('reports a pending job when the session says the finalization is still queued', async () => {
+      const app = buildApp();
+      lastFinalizationJobService.getJobBySessionId.mockReturnValueOnce(undefined);
+      sessionRepository.findById.mockResolvedValueOnce({
+        id: 'abc',
+        finalization: { jobId: 'job-1', state: 'queued', updatedAt: '2026-12-02T10:00:00.000Z' },
+      });
+
+      const res = await request(app).get('/session/abc/status');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ jobId: 'job-1', status: 'pending', progress: 0 });
+    });
+
+    it('answers 404 when neither a job nor a finalization record exists', async () => {
+      const app = buildApp();
+      lastFinalizationJobService.getJobBySessionId.mockReturnValueOnce(undefined);
+      sessionRepository.findById.mockResolvedValueOnce({ id: 'abc' });
+
+      const res = await request(app).get('/session/abc/status');
+
+      expect(res.status).toBe(404);
+    });
+  });
+
+  describe('notes upload storage failures', () => {
+    const notesBody = {
+      notes: [
+        {
+          noteId: '1',
+          title: 'T',
+          content: 'c',
+          publishedAt: new Date().toISOString(),
+          routing: { fullPath: '/t', slug: 't', path: '/t', routeBase: '/t' },
+          eligibility: { isPublishable: true },
+          vaultPath: 'v',
+          relativePath: 'r',
+          frontmatter: { tags: [], flat: {}, nested: {} },
+          folderConfig: {
+            id: 'f',
+            vaultFolder: 'v',
+            routeBase: '/t',
+            vpsId: 'vps',
+            sanitization: [],
+          },
+        },
+      ],
+    };
+
+    it('answers 500 with a stable status when the notes cannot be written', async () => {
+      const app = buildApp();
+      uploadNotesHandler.handle.mockRejectedValueOnce(
+        new SessionNotesStorageError('abc', new Error('EIO'))
+      );
+
+      const res = await request(app).post('/session/abc/notes/upload').send(notesBody);
+
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ status: 'notes_storage_failed' });
+    });
+
+    it('answers 507 when the disk is full', async () => {
+      const app = buildApp();
+      uploadNotesHandler.handle.mockRejectedValueOnce(
+        new SessionNotesStorageError('abc', Object.assign(new Error('full'), { code: 'ENOSPC' }))
+      );
+
+      const res = await request(app).post('/session/abc/notes/upload').send(notesBody);
+
+      expect(res.status).toBe(507);
+      expect(res.body).toEqual({ status: 'insufficient_storage' });
+    });
+
+    it('answers 404 when the session does not exist', async () => {
+      const app = buildApp();
+      uploadNotesHandler.handle.mockRejectedValueOnce(new SessionNotFoundError('abc'));
+
+      const res = await request(app).post('/session/abc/notes/upload').send(notesBody);
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ status: 'session_not_found' });
+    });
+  });
+
+  describe('assets upload and the session state', () => {
+    const assetsBody = {
+      assets: [
+        {
+          fileName: 'a.png',
+          mimeType: 'image/png',
+          contentBase64: 'YQ==',
+          relativePath: 'a.png',
+          vaultPath: 'a.png',
+        },
+      ],
+    };
+
+    it('answers 404 and publishes nothing when the session does not exist', async () => {
+      const app = buildApp();
+      sessionRepository.findById.mockResolvedValueOnce(null);
+
+      const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ status: 'session_not_found' });
+      expect(uploadAssetsHandler.handle).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 and publishes nothing when the session no longer accepts uploads', async () => {
+      const app = buildApp();
+      sessionRepository.findById.mockResolvedValueOnce({ id: 'abc', status: 'finished' });
+
+      const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ status: 'invalid_session_state' });
+      expect(uploadAssetsHandler.handle).not.toHaveBeenCalled();
+    });
+
+    it('merges the renamed assets into a fresh copy of the session, not the stale one', async () => {
+      const app = buildApp();
+      uploadAssetsHandler.handle.mockResolvedValueOnce({
+        sessionId: 'abc',
+        published: 1,
+        errors: [],
+        renamedAssets: { 'a.png': 'a.webp' },
+      });
+      sessionRepository.findById
+        .mockResolvedValueOnce({ id: 'abc', status: 'active' })
+        .mockResolvedValueOnce({
+          id: 'abc',
+          status: 'active',
+          assetPathMappings: { 'b.png': 'b.webp' },
+        });
+
+      const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
+
+      expect(res.status).toBe(200);
+      expect(sessionRepository.save).toHaveBeenCalledWith({
+        id: 'abc',
+        status: 'active',
+        assetPathMappings: { 'b.png': 'b.webp', 'a.png': 'a.webp' },
+      });
+    });
+
+    it('never overwrites the finalization record when a finish came in meanwhile', async () => {
+      const app = buildApp();
+      uploadAssetsHandler.handle.mockResolvedValueOnce({
+        sessionId: 'abc',
+        published: 1,
+        errors: [],
+        renamedAssets: { 'a.png': 'a.webp' },
+      });
+      sessionRepository.findById
+        .mockResolvedValueOnce({ id: 'abc', status: 'active' })
+        .mockResolvedValueOnce({
+          id: 'abc',
+          status: 'finished',
+          finalization: { jobId: 'job-1', state: 'queued', updatedAt: '2026-12-02T10:00:00.000Z' },
+        });
+
+      const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
+
+      expect(res.status).toBe(409);
+      expect(sessionRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('serialization of the calls of one session', () => {
+    const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const finishBody = { notesProcessed: 1, assetsProcessed: 0 };
+    const notesBody = {
+      notes: [
+        {
+          noteId: '1',
+          title: 'T',
+          content: 'c',
+          publishedAt: new Date().toISOString(),
+          routing: { fullPath: '/t', slug: 't', path: '/t', routeBase: '/t' },
+          eligibility: { isPublishable: true },
+          vaultPath: 'v',
+          relativePath: 'r',
+          frontmatter: { tags: [], flat: {}, nested: {} },
+          folderConfig: {
+            id: 'f',
+            vaultFolder: 'v',
+            routeBase: '/t',
+            vpsId: 'vps',
+            sanitization: [],
+          },
+        },
+      ],
+    };
+
+    /** A finish that stays in the handler until released, and says when it got there. */
+    const holdFinish = () => {
+      let release!: () => void;
+      let entered!: () => void;
+      const hasEntered = new Promise<void>((resolve) => (entered = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      finishSessionHandler.handle.mockImplementationOnce(async () => {
+        entered();
+        await gate;
+        return { sessionId: 'abc', success: true };
+      });
+      return { hasEntered, release };
+    };
+
+    it('never runs two finish calls of the same session at the same time', async () => {
+      const app = buildApp();
+      const { hasEntered, release } = holdFinish();
+      finishSessionHandler.handle.mockResolvedValueOnce({ sessionId: 'abc', success: true });
+
+      const first = request(app)
+        .post('/session/abc/finish')
+        .send(finishBody)
+        .then((r) => r);
+      await hasEntered;
+      const second = request(app)
+        .post('/session/abc/finish')
+        .send(finishBody)
+        .then((r) => r);
+      await slow(30);
+
+      expect(finishSessionHandler.handle).toHaveBeenCalledTimes(1);
+
+      release();
+      await Promise.all([first, second]);
+      expect(finishSessionHandler.handle).toHaveBeenCalledTimes(2);
+    });
+
+    it('holds a notes upload back while the same session is being finished', async () => {
+      const app = buildApp();
+      const { hasEntered, release } = holdFinish();
+
+      const finish = request(app)
+        .post('/session/abc/finish')
+        .send(finishBody)
+        .then((r) => r);
+      await hasEntered;
+      const upload = request(app)
+        .post('/session/abc/notes/upload')
+        .send(notesBody)
+        .then((r) => r);
+      await slow(30);
+
+      expect(uploadNotesHandler.handle).not.toHaveBeenCalled();
+
+      release();
+      await Promise.all([finish, upload]);
+      expect(uploadNotesHandler.handle).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds an abort back while the same session is being finished', async () => {
+      const app = buildApp();
+      const { hasEntered, release } = holdFinish();
+
+      const finish = request(app)
+        .post('/session/abc/finish')
+        .send(finishBody)
+        .then((r) => r);
+      await hasEntered;
+      const abort = request(app)
+        .post('/session/abc/abort')
+        .send({})
+        .then((r) => r);
+      await slow(30);
+
+      expect(abortSessionHandler.handle).not.toHaveBeenCalled();
+      expect(stagingManager.discardSession).not.toHaveBeenCalled();
+
+      release();
+      await Promise.all([finish, abort]);
+      expect(abortSessionHandler.handle).toHaveBeenCalledTimes(1);
+      expect(stagingManager.discardSession).toHaveBeenCalledWith('abc');
+    });
+
+    it('does not hold back another session', async () => {
+      const app = buildApp();
+      const { hasEntered, release } = holdFinish();
+
+      const finish = request(app)
+        .post('/session/abc/finish')
+        .send(finishBody)
+        .then((r) => r);
+      await hasEntered;
+      const other = await request(app).post('/session/other/notes/upload').send(notesBody);
+
+      expect(other.status).toBe(200);
+      expect(finishSessionHandler.handle).toHaveBeenCalledTimes(1);
+
+      release();
+      await finish;
+    });
   });
 
   it('returns 500 when upload handlers throw', async () => {
