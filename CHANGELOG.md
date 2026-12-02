@@ -1,3 +1,10 @@
+## [6.26.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.26.0...6.26.1) (2026-12-02)
+
+### Bug Fixes
+
+* **node:** report failed notes writes and make the session finalization durable ([e05bc0d](https://github.com/JoRouquette/obsidian-vps-publish/commit/e05bc0de6bb11b065b86538471c6ad3266f54954))
+* **sessions:** make session writes atomic and bound finalization resumes ([9bc5f9d](https://github.com/JoRouquette/obsidian-vps-publish/commit/9bc5f9d36f790883835289aab30358aeda5c0e53))
+
 ## [6.26.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.25.3...6.26.0) (2026-12-02)
 
 ### Features
