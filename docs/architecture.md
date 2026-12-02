@@ -33,7 +33,7 @@
 - `_manifest.json` is the canonical source for internal routing and staged-to-production promotion.
 - Key environment variables:
   - `API_KEY`, `ALLOWED_ORIGINS`, `LOGGER_LEVEL`, `PORT`, `NODE_ENV`
-  - `CONTENT_ROOT`, `ASSETS_ROOT`, `UI_ROOT`
+  - `CONTENT_ROOT`, `ASSETS_ROOT`, `SESSIONS_ROOT` (outside `CONTENT_ROOT`, never served), `UI_ROOT`
   - `SSR_ENABLED`, `UI_SERVER_ROOT`
   - `SITE_NAME`, `AUTHOR`, `REPO_URL`, `REPORT_ISSUES_URL`
   - `MAX_ASSET_SIZE_BYTES`, `VIRUS_SCANNER_ENABLED`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT`

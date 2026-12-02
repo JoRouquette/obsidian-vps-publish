@@ -12,6 +12,7 @@ services:
 
     volumes:
       - content:/content
+      - sessions:/sessions
       - assets:/assets
 
     labels:
@@ -32,4 +33,5 @@ services:
 
 volumes:
   content: {}
+  sessions: {}
   assets: {}

@@ -4,7 +4,7 @@ The unified image serves the API, static content, and the Angular SPA.
 
 - Image: `jorouquette/obsidian-vps-publish` (CI also pushes to the private registry).
 - Ports: container listens on `PORT` (default `3000`) and exposes `/health`, `/api/**`, `/content/**`, `/assets/**`, and `/`.
-- Volumes: mount `CONTENT_ROOT` and `ASSETS_ROOT` to persist rendered HTML/manifest and uploaded assets.
+- Volumes: mount `CONTENT_ROOT` and `ASSETS_ROOT` to persist rendered HTML/manifest and uploaded assets, and `SESSIONS_ROOT` to persist publication sessions. `SESSIONS_ROOT` must not be inside `CONTENT_ROOT`, which is served on `/content`.
 - Healthcheck: `http://localhost:${PORT}/health`.
 
 > For a complete production walkthrough (nginx TLS front, firewall, auto-updates), see the [VPS setup guide](./vps-setup.md) ([English](./en/vps-setup.md)).
@@ -39,9 +39,11 @@ docker run -d --name obsidian-vps-publish \
   -e API_KEY=change-me \
   -e CONTENT_ROOT=/content \
   -e ASSETS_ROOT=/assets \
+  -e SESSIONS_ROOT=/sessions \
   -e UI_ROOT=/ui \
   -v $(pwd)/content:/content \
   -v $(pwd)/assets:/assets \
+  -v $(pwd)/sessions:/sessions \
   jorouquette/obsidian-vps-publish:latest
 ```
 
@@ -54,7 +56,7 @@ docker run -d --name obsidian-vps-publish \
 
 - Required: `API_KEY`.
 - Common: `PORT`, `NODE_ENV`, `ALLOWED_ORIGINS`, `LOGGER_LEVEL`.
-- Roots: `CONTENT_ROOT` (default `/content`), `ASSETS_ROOT` (default `/assets`), `UI_ROOT` (default `/ui`).
+- Roots: `CONTENT_ROOT` (default `/content`), `ASSETS_ROOT` (default `/assets`), `SESSIONS_ROOT` (default `./tmp/sessions`, set `/sessions` in the image; outside `CONTENT_ROOT`), `UI_ROOT` (default `/ui`).
 - Metadata shown in the SPA and `/public-config`: `SITE_NAME`, `AUTHOR`, `REPO_URL`, `REPORT_ISSUES_URL`.
 
 ## SSR Build Structure

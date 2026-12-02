@@ -5,28 +5,48 @@ import { type SessionNotesStoragePort } from '@core-application';
 import { type LoggerPort } from '@core-domain';
 import { type PublishableNote, type SanitizationRules } from '@core-domain';
 
+import { resolveWithinRoot } from '../utils/path-utils.util';
+import { assertSafeId } from '../utils/safe-id.util';
+
 export class SessionNotesFileStorage implements SessionNotesStoragePort {
   constructor(
     private readonly contentRoot: string,
     private readonly logger?: LoggerPort
   ) {}
 
+  private stagingRoot(): string {
+    return path.join(this.contentRoot, '.staging');
+  }
+
+  /** Session folder, confined to the staging root: the session id is a single inert segment. */
+  private sessionDir(sessionId: string): string {
+    assertSafeId(sessionId, 'session id');
+    return resolveWithinRoot(this.stagingRoot(), sessionId);
+  }
+
   private notesDir(sessionId: string): string {
-    return path.join(this.contentRoot, '.staging', sessionId, '_raw-notes');
+    return resolveWithinRoot(this.sessionDir(sessionId), '_raw-notes');
+  }
+
+  private noteFilePath(sessionId: string, noteId: string): string {
+    assertSafeId(noteId, 'note id');
+    return resolveWithinRoot(this.notesDir(sessionId), `${noteId}.json`);
   }
 
   private cleanupRulesPath(sessionId: string): string {
-    return path.join(this.contentRoot, '.staging', sessionId, '_cleanup-rules.json');
+    return resolveWithinRoot(this.sessionDir(sessionId), '_cleanup-rules.json');
   }
 
   async append(sessionId: string, notes: PublishableNote[]): Promise<void> {
     if (!notes.length) return;
 
+    // Validate every id before writing anything, so a bad note cannot leave a partial batch.
     const dir = this.notesDir(sessionId);
+    const targets = notes.map((note) => this.noteFilePath(sessionId, note.noteId));
     await fs.mkdir(dir, { recursive: true });
 
-    for (const note of notes) {
-      const filePath = path.join(dir, `${note.noteId}.json`);
+    for (const [index, note] of notes.entries()) {
+      const filePath = targets[index];
       const serializable = {
         ...note,
         publishedAt: note.publishedAt?.toISOString?.() ?? null,

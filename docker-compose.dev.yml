@@ -17,6 +17,7 @@ services:
     # The environment block takes precedence over env_file.
     environment:
       CONTENT_ROOT: /content
+      SESSIONS_ROOT: /sessions
       ASSETS_ROOT: /assets
       UI_ROOT: /ui
       UI_SERVER_ROOT: /ui-server
@@ -29,6 +30,11 @@ services:
         volume:
           nocopy: false
       - type: volume
+        source: sessions
+        target: /sessions
+        volume:
+          nocopy: false
+      - type: volume
         source: assets
         target: /assets
         volume:
@@ -36,6 +42,8 @@ services:
 
 volumes:
   content:
+    driver: local
+  sessions:
     driver: local
   assets:
     driver: local

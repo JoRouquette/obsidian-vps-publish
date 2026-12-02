@@ -16,12 +16,23 @@ jest.mock('../infra/http/express/controllers/session-controller', () => ({
   },
 }));
 
+jest.mock('../infra/filesystem/file-system-session.repository', () => {
+  const actual = jest.requireActual('../infra/filesystem/file-system-session.repository');
+  return {
+    ...actual,
+    FileSystemSessionRepository: jest.fn(
+      (root: string) => new actual.FileSystemSessionRepository(root)
+    ),
+  };
+});
+
 jest.mock('../infra/config/env-config', () => ({
   EnvConfig: {
     allowedOrigins: jest.fn(() => ['*']),
     apiKey: jest.fn(() => 'secret'),
     assetsRoot: jest.fn(() => './tmp/assets'),
     contentRoot: jest.fn(() => './tmp/content'),
+    sessionsRoot: jest.fn(() => './tmp/sessions'),
     uiRoot: jest.fn(() => './tmp/ui'),
     uiServerRoot: jest.fn(() => './tmp/ui-server'),
     ssrEnabled: jest.fn(() => false),
@@ -61,6 +72,7 @@ jest.mock('../infra/config/env-config', () => ({
 import { hashAdminSecret } from '../infra/admin/admin-credential.util';
 import { AdminSessionTokenService } from '../infra/admin/admin-session-token.service';
 import { EnvConfig } from '../infra/config/env-config';
+import { FileSystemSessionRepository } from '../infra/filesystem/file-system-session.repository';
 import { createApp } from '../infra/http/express/app';
 import { FinalizationStreamTokenService } from '../infra/http/express/finalization-stream-token.service';
 import { readFirstChunk } from './helpers/read-first-chunk';
@@ -128,6 +140,47 @@ describe('createApp', () => {
       expect(res.status).toBe(200);
       expect(res.headers['content-security-policy']).toBeUndefined();
       expect(res.headers['x-content-type-options']).toBeUndefined();
+    });
+  });
+
+  // Session JSON files carry session ids and counters: they must not live under the
+  // statically served content root.
+  describe('session data is not exposed on /content', () => {
+    beforeAll(async () => {
+      await fs.mkdir(EnvConfig.contentRoot(), { recursive: true });
+      await fs.writeFile(path.join(EnvConfig.contentRoot(), 'witness.json'), '{"witness":true}');
+
+      const staging = path.join(EnvConfig.contentRoot(), '.staging', 'leak-session', '_raw-notes');
+      await fs.mkdir(staging, { recursive: true });
+      await fs.writeFile(path.join(staging, 'note.json'), '{"content":"raw note"}');
+    });
+
+    it('stores sessions in a root that is neither the content root nor inside it', () => {
+      (FileSystemSessionRepository as unknown as jest.Mock).mockClear();
+
+      createApp();
+
+      expect(FileSystemSessionRepository).toHaveBeenCalledTimes(1);
+      const usedRoot = path.resolve(
+        (FileSystemSessionRepository as unknown as jest.Mock).mock.calls[0][0]
+      );
+      const contentRoot = path.resolve(EnvConfig.contentRoot());
+      expect(usedRoot).toBe(path.resolve(EnvConfig.sessionsRoot()));
+      expect(usedRoot).not.toBe(contentRoot);
+      expect(usedRoot.startsWith(contentRoot + path.sep)).toBe(false);
+    });
+
+    it('does not serve the raw staging notes on /content', async () => {
+      const { app } = createApp();
+
+      // Witness: a regular file of the content root is served, so the static handler is live.
+      const witness = await request(app).get('/content/witness.json');
+      expect(witness.status).toBe(200);
+
+      const res = await request(app).get('/content/.staging/leak-session/_raw-notes/note.json');
+
+      expect(res.status).not.toBe(200);
+      expect(res.text).not.toContain('raw note');
     });
   });
 

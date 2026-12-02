@@ -26,6 +26,7 @@ FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production \
     PORT=3000 \
     CONTENT_ROOT=/content \
+    SESSIONS_ROOT=/sessions \
     ASSETS_ROOT=/assets \
     LOG_FILE_PATH=/app/tmp/logs/node.log \
     UI_ROOT=/ui \
@@ -48,7 +49,7 @@ COPY --from=builder /workspace/dist/apps/node ./dist/apps/node
 COPY --from=builder /workspace/dist/apps/site ./dist/apps/site
 
 RUN set -eux; \
-    mkdir -p "${CONTENT_ROOT}" "${ASSETS_ROOT}" "${UI_ROOT}" "${UI_SERVER_ROOT}"; \
+    mkdir -p "${CONTENT_ROOT}" "${SESSIONS_ROOT}" "${ASSETS_ROOT}" "${UI_ROOT}" "${UI_SERVER_ROOT}"; \
     BDIR="$(find /app/dist/apps/site -type d -name browser -print -quit || true)"; \
     if [ -n "$BDIR" ]; then \
     cp -r "$BDIR/"* "${UI_ROOT}/"; \
@@ -85,7 +86,7 @@ RUN printf '#!/bin/sh\n\
     LOG_DIR="$(dirname "${LOG_FILE_PATH:-/app/tmp/logs/node.log}")"\n\
     mkdir -p "$LOG_DIR"\n\
     touch "${LOG_FILE_PATH:-/app/tmp/logs/node.log}"\n\
-    for dir in "${CONTENT_ROOT}" "${ASSETS_ROOT}" "${UI_ROOT}" "${UI_SERVER_ROOT}" "$LOG_DIR"; do\n\
+    for dir in "${CONTENT_ROOT}" "${SESSIONS_ROOT}" "${ASSETS_ROOT}" "${UI_ROOT}" "${UI_SERVER_ROOT}" "$LOG_DIR"; do\n\
     if [ -d "$dir" ]; then\n\
     chown -R node:node "$dir" 2>/dev/null || {\n\
     echo "Warning: Could not change ownership of $dir (may be expected on some systems)"\n\

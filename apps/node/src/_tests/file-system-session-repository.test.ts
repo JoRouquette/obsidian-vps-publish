@@ -26,6 +26,15 @@ describe('FileSystemSessionRepository', () => {
     repository = new FileSystemSessionRepository(tmpDir);
   });
 
+  it('refuses session ids that could leave the sessions root', async () => {
+    expect(await repository.findById('../escape')).toBeNull();
+    await expect(repository.create({ ...baseSession, id: '../escape' })).rejects.toThrow(
+      'Invalid session id'
+    );
+    await expect(repository.save({ ...baseSession, id: 'a/b' })).rejects.toThrow(
+      'Invalid session id'
+    );
+  });
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
