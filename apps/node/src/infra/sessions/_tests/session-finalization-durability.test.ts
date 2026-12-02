@@ -165,6 +165,75 @@ describe('SessionFinalizationJobService - durable state', () => {
       });
     });
 
+    it('counts the runs that were not settled and carries the count across a resume', async () => {
+      stored.set(
+        's1',
+        baseSession('s1', {
+          finalization: {
+            jobId: 'job-1',
+            state: 'processing',
+            updatedAt: '2026-12-01T10:00:00.000Z',
+            attempts: 1,
+          },
+        })
+      );
+      repository.listFinalizing.mockResolvedValue([stored.get('s1')!]);
+      finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+
+      await buildService().resumeInterruptedFinalizations();
+
+      await eventually(() => {
+        expect(stored.get('s1')?.finalization).toMatchObject({ state: 'processing', attempts: 2 });
+      });
+    });
+
+    it('stops resuming a finalization that keeps being interrupted', async () => {
+      stored.set(
+        's1',
+        baseSession('s1', {
+          finalization: {
+            jobId: 'job-1',
+            state: 'processing',
+            updatedAt: '2026-12-01T10:00:00.000Z',
+            attempts: 3,
+          },
+        })
+      );
+      repository.listFinalizing.mockResolvedValue([stored.get('s1')!]);
+      const service = buildService();
+
+      const resumed = await service.resumeInterruptedFinalizations();
+
+      expect(resumed).toBe(0);
+      expect(finalizer.rebuildFromStored).not.toHaveBeenCalled();
+      expect(stateOf('s1')).toBe('failed');
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('abandoned'),
+        expect.objectContaining({ sessionId: 's1', attempts: 3 })
+      );
+    });
+
+    it('starts the count again when a finish is replayed after a failure', async () => {
+      stored.set(
+        's1',
+        baseSession('s1', {
+          finalization: {
+            jobId: 'job-1',
+            state: 'failed',
+            updatedAt: '2026-12-01T10:00:00.000Z',
+            attempts: 3,
+          },
+        })
+      );
+      finalizer.rebuildFromStored.mockImplementation(() => new Promise(() => {}));
+
+      await buildService().queueFinalization('s1');
+
+      await eventually(() => {
+        expect(stored.get('s1')?.finalization).toMatchObject({ state: 'processing', attempts: 1 });
+      });
+    });
+
     it('does nothing when the repository cannot list finalizations', async () => {
       delete (repository as any).listFinalizing;
 

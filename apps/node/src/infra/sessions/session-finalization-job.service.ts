@@ -62,6 +62,9 @@ export interface FinalizationJobHistoryEntry {
 
 export type FinalizationJobListener = (job: FinalizationJob) => void;
 
+/** Total runs of a finalization (the first one included) after which a restart stops resuming it. */
+const MAX_FINALIZATION_ATTEMPTS = 3;
+
 export class SessionFinalizationJobService {
   private jobs: Map<string, FinalizationJob> = new Map();
   private processingQueue: string[] = [];
@@ -178,6 +181,18 @@ export class SessionFinalizationJobService {
       for (const session of sessions) {
         const jobId = session.finalization?.jobId;
         if (!jobId || this.jobs.has(jobId)) {
+          continue;
+        }
+        // A finalization that keeps killing the process must not be resumed at every restart: after
+        // a few unsettled runs it is recorded as failed (notes and staging are kept for a replay).
+        const attempts = session.finalization?.attempts ?? 0;
+        if (attempts >= MAX_FINALIZATION_ATTEMPTS) {
+          this.logger?.error('[JOB] Finalization abandoned after repeated interruptions', {
+            sessionId: session.id,
+            jobId,
+            attempts,
+          });
+          await this.persistFinalization(session.id, jobId, 'failed');
           continue;
         }
         this.logger?.warn('[JOB] Resuming an interrupted finalization', {
@@ -576,9 +591,19 @@ export class SessionFinalizationJobService {
       if (!session) {
         return true;
       }
+      // The count of unsettled runs follows the job across a resume (queued, processing) and starts
+      // again from zero once the previous run is settled (a replayed finish after a failure).
+      const previous = session.finalization;
+      const unsettled = previous?.state === 'queued' || previous?.state === 'processing';
+      const carried = unsettled ? (previous?.attempts ?? 0) : 0;
       await this.sessionRepository.save({
         ...session,
-        finalization: { jobId, state, updatedAt: new Date().toISOString() },
+        finalization: {
+          jobId,
+          state,
+          updatedAt: new Date().toISOString(),
+          attempts: state === 'processing' ? carried + 1 : carried,
+        },
       });
       return true;
     } catch (error) {

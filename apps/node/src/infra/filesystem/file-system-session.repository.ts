@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { type SessionRepository } from '@core-application';
 import { type LoggerPort, type Session, SessionNotFoundError } from '@core-domain';
 
+import { writeFileAtomic } from '../utils/atomic-write.util';
 import { resolveWithinRoot } from '../utils/path-utils.util';
 import { assertSafeId, isSafeId } from '../utils/safe-id.util';
 
@@ -121,7 +122,9 @@ export class FileSystemSessionRepository implements SessionRepository {
     }
 
     const payload = JSON.stringify(this.serialize(session), null, 2);
-    await fs.writeFile(filePath, payload, { flag: 'w' });
+    // The session file is the journal that a restart resumes from: a kill during the write must
+    // leave the previous version readable, not a truncated file.
+    await writeFileAtomic(filePath, payload);
   }
 
   /** Finished sessions whose finalization was queued or running when the process stopped. */

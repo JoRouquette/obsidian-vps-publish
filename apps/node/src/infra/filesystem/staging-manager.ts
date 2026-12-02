@@ -12,6 +12,7 @@ import {
 } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
+import { assertSafeId } from '../utils/safe-id.util';
 import { sessionNotesRoot } from './session-notes-file.storage';
 
 /**
@@ -330,12 +331,14 @@ export class StagingManager {
   }
 
   async discardSession(sessionId: string): Promise<void> {
+    // Resolved first: it refuses an unsafe id before anything is deleted.
+    const notesRoot = sessionNotesRoot(this.contentRoot, sessionId);
     const contentStage = this.contentStagingPath(sessionId);
     const assetsStage = this.assetsStagingPath(sessionId);
     await fs.rm(contentStage, { recursive: true, force: true });
     await fs.rm(assetsStage, { recursive: true, force: true });
     // An aborted session will never be finalized: its raw notes are of no use any more.
-    await fs.rm(sessionNotesRoot(this.contentRoot, sessionId), { recursive: true, force: true });
+    await fs.rm(notesRoot, { recursive: true, force: true });
     this.logger?.debug('Discarded staging session', { sessionId });
   }
 
@@ -354,6 +357,7 @@ export class StagingManager {
   }
 
   private async cleanupStaging(sessionId: string) {
+    assertSafeId(sessionId, 'session id');
     const contentStage = this.contentStagingPath(sessionId);
     const assetsStage = this.assetsStagingPath(sessionId);
     await fs.rm(contentStage, { recursive: true, force: true });

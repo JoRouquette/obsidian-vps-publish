@@ -17,6 +17,11 @@ export interface SessionFinalization {
   state: SessionFinalizationState;
   /** ISO date of the last state change. */
   updatedAt: string;
+  /**
+   * Number of times the job started processing without the previous run being settled. It is
+   * what stops a finalization that kills the process from being resumed at every restart.
+   */
+  attempts?: number;
 }
 
 export interface Session {

@@ -103,6 +103,24 @@ describe('SessionNotesFileStorage - lifetime of the raw notes', () => {
     expect(await exists(path.join(contentRoot, '.session-notes', 's1'))).toBe(false);
   });
 
+  it('refuses an unsafe session id before it deletes anything', async () => {
+    await fs.writeFile(path.join(contentRoot, 'marker.txt'), 'kept', 'utf8');
+
+    const contentStaging = path.join(contentRoot, '.staging');
+    const notesRoot = path.join(contentRoot, '.session-notes');
+    await fs.mkdir(path.join(contentStaging, 'other'), { recursive: true });
+    await fs.mkdir(path.join(notesRoot, 'other'), { recursive: true });
+
+    for (const unsafe of ['..', '', '.', 'a/..', 'a/b']) {
+      await expect(staging.discardSession(unsafe)).rejects.toThrow();
+      await expect(staging.releaseStaging(unsafe)).rejects.toThrow();
+    }
+
+    expect(await exists(path.join(contentRoot, 'marker.txt'))).toBe(true);
+    expect(await exists(path.join(contentStaging, 'other'))).toBe(true);
+    expect(await exists(path.join(notesRoot, 'other'))).toBe(true);
+  });
+
   describe('a session that straddles the update', () => {
     const writeLegacyNote = async (noteId: string, title: string) => {
       const legacyDir = path.join(staging.contentStagingPath('s1'), '_raw-notes');
@@ -135,9 +153,14 @@ describe('SessionNotesFileStorage - lifetime of the raw notes', () => {
       expect(names.sort()).toEqual(['fresh.json', 'old.json']);
     });
 
-    it('never leaves a partial note at its final name when the copy fails', async () => {
+    it('never leaves a partial note at its final name when the copy fails midway', async () => {
       await writeLegacyNote('old', 'old title');
-      const copy = jest.spyOn(fs, 'copyFile').mockRejectedValueOnce(new Error('disk full'));
+      // The copy writes the beginning of the file, then dies: a copy straight to the final name
+      // would leave this truncated note behind.
+      const copy = jest.spyOn(fs, 'copyFile').mockImplementationOnce(async (_from, to) => {
+        await fs.writeFile(String(to), '{"noteId": "old", "ti', 'utf8');
+        throw new Error('disk full');
+      });
 
       await expect(storage.loadAll('s1')).rejects.toThrow('disk full');
       copy.mockRestore();
@@ -145,6 +168,33 @@ describe('SessionNotesFileStorage - lifetime of the raw notes', () => {
       const dir = path.join(contentRoot, '.session-notes', 's1', '_raw-notes');
       expect(await fs.readdir(dir)).toEqual([]);
       expect((await storage.loadAll('s1')).map((n) => n.noteId)).toEqual(['old']);
+    });
+
+    it('falls back to a rename when the file system has no hard links', async () => {
+      await writeLegacyNote('old', 'old title');
+      const link = jest
+        .spyOn(fs, 'link')
+        .mockRejectedValueOnce(Object.assign(new Error('not permitted'), { code: 'EPERM' }));
+
+      const loaded = await storage.loadAll('s1');
+      link.mockRestore();
+
+      expect(loaded.map((n) => n.noteId)).toEqual(['old']);
+      const dir = path.join(contentRoot, '.session-notes', 's1', '_raw-notes');
+      expect(await fs.readdir(dir)).toEqual(['old.json']);
+    });
+
+    it('does not copy again what has already been migrated', async () => {
+      await writeLegacyNote('old', 'old title');
+      await storage.loadAll('s1');
+      const copy = jest.spyOn(fs, 'copyFile');
+
+      await storage.loadAll('s1');
+      await storage.loadCleanupRules('s1');
+      const calls = copy.mock.calls.length;
+      copy.mockRestore();
+
+      expect(calls).toBe(0);
     });
 
     it('ignores any leftover non-json file next to the notes', async () => {

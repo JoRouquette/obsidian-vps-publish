@@ -6,6 +6,7 @@ import { type SessionNotesStoragePort } from '@core-application';
 import { type LoggerPort } from '@core-domain';
 import { type PublishableNote, type SanitizationRules } from '@core-domain';
 
+import { writeFileAtomic } from '../utils/atomic-write.util';
 import { resolveWithinRoot } from '../utils/path-utils.util';
 import { assertSafeId } from '../utils/safe-id.util';
 
@@ -19,6 +20,9 @@ export function sessionNotesRoot(contentRoot: string, sessionId: string): string
   assertSafeId(sessionId, 'session id');
   return resolveWithinRoot(path.join(contentRoot, '.session-notes'), sessionId);
 }
+
+/** s.link errors that mean the file system has no hard links (not a real failure). */
+const LINK_UNSUPPORTED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK']);
 
 export class SessionNotesFileStorage implements SessionNotesStoragePort {
   constructor(
@@ -70,7 +74,7 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
         ...note,
         publishedAt: note.publishedAt?.toISOString?.() ?? null,
       };
-      await fs.writeFile(filePath, JSON.stringify(serializable, null, 2), 'utf8');
+      await writeFileAtomic(filePath, JSON.stringify(serializable, null, 2));
     }
 
     this.logger?.debug('Persisted raw notes for session', {
@@ -146,18 +150,43 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
    * so a newer file is never overwritten.
    */
   private async copyIfMissing(from: string, to: string): Promise<void> {
+    // Already migrated (or newer): nothing to copy, and no need to read the old file again.
+    if (await this.exists(to)) {
+      return;
+    }
+
     const temporary = `${to}.${randomUUID()}.tmp`;
     try {
       await fs.copyFile(from, temporary);
-      await fs.link(temporary, to);
-    } catch (err: unknown) {
-      const code = (err as { code?: string } | undefined)?.code;
-      if (code !== 'EEXIST') {
-        throw err;
+      try {
+        await fs.link(temporary, to);
+      } catch (err: unknown) {
+        const code = (err as { code?: string } | undefined)?.code;
+        if (code === 'EEXIST') {
+          return;
+        }
+        if (!code || !LINK_UNSUPPORTED.has(code)) {
+          throw err;
+        }
+        // This file system has no hard links: a rename is as atomic, and the check keeps the
+        // rule that a file already in place is never replaced.
+        if (await this.exists(to)) {
+          return;
+        }
+        await fs.rename(temporary, to);
       }
     } finally {
       // Best effort: a leftover temporary file is harmless (not a .json) and removed by clear().
       await fs.rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private async exists(target: string): Promise<boolean> {
+    try {
+      await fs.access(target);
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -196,7 +225,7 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
     const filePath = this.cleanupRulesPath(sessionId);
     const dir = path.dirname(filePath);
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(filePath, JSON.stringify(rules, null, 2), 'utf8');
+    await writeFileAtomic(filePath, JSON.stringify(rules, null, 2));
     this.logger?.debug('Saved cleanup rules for session', {
       sessionId,
       count: rules.length,

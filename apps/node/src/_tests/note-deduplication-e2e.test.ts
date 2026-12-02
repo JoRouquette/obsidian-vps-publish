@@ -235,13 +235,17 @@ describe('E2E: Inter-publication Note Deduplication', () => {
         () => true,
         () => false
       );
-    for (let i = 0; i < 250; i++) {
+    let released = false;
+    for (let i = 0; i < 250 && !released; i++) {
       const present = await Promise.all([
         stillThere(path.join(contentRoot, '.staging', sessionId)),
         stillThere(path.join(contentRoot, '.session-notes', sessionId)),
       ]);
-      if (!present.some(Boolean)) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      released = !present.some(Boolean);
+      if (!released) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    if (!released) {
+      throw new Error('The raw notes and the staging were not released after the job completed');
     }
 
     // Load final session and manifest

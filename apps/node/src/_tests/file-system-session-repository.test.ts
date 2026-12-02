@@ -64,7 +64,24 @@ describe('FileSystemSessionRepository', () => {
     });
   });
   afterEach(() => {
+    jest.restoreAllMocks();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('keeps the previous version readable when the process dies while a save is written', async () => {
+    await repository.create({ ...baseSession, notesProcessed: 3 });
+    const write = fs.promises.writeFile.bind(fs.promises);
+    // The write gets as far as the first bytes, then the process is killed.
+    jest.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (target, data) => {
+      await write(target, String(data).slice(0, 12));
+      throw new Error('killed');
+    });
+
+    await expect(repository.save({ ...baseSession, notesProcessed: 9 })).rejects.toThrow('killed');
+    jest.restoreAllMocks();
+
+    expect((await repository.findById(baseSession.id))?.notesProcessed).toBe(3);
+    expect(fs.readdirSync(tmpDir)).toEqual(['session-1.json']);
   });
 
   it('reports a session file it cannot read and still lists the others', async () => {
