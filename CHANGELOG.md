@@ -1,3 +1,14 @@
+## [6.26.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.25.3...6.26.0) (2026-12-02)
+
+### Features
+
+* **node:** ignore Obsidian %% comments when rendering notes ([b3473f3](https://github.com/JoRouquette/obsidian-vps-publish/commit/b3473f3d94f9c5dcebeeb5b7bb0918041315ac96))
+
+### Bug Fixes
+
+* **node:** bound noteId and confine note and session storage paths ([543fcc3](https://github.com/JoRouquette/obsidian-vps-publish/commit/543fcc3702eae1e1a904c627b774cbec03546d68))
+* **node:** stop serving session data and raw notes on /content ([fdc9846](https://github.com/JoRouquette/obsidian-vps-publish/commit/fdc98461111422c7826101dcf3b78cf32c31e5bb))
+
 ## [6.25.3](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.25.2...6.25.3) (2026-10-28)
 
 ### Bug Fixes
