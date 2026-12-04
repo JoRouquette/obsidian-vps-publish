@@ -6,6 +6,7 @@ import {
   ManifestPage,
   PublishableNote,
   ResolvedWikilink,
+  stripObsidianComments,
   UNAVAILABLE_INTERNAL_PAGE_MESSAGE,
 } from '@core-domain';
 import { load } from 'cheerio';
@@ -22,7 +23,6 @@ import { CalloutRendererService } from './callout-renderer.service';
 import { HeadingSlugger } from './heading-slugger';
 import { sanitizeRenderedHtml } from './html-sanitizer';
 import { registerKatexRenderer } from './katex-renderer.plugin';
-import { stripObsidianComments } from './obsidian-comment.util';
 import { TagFilterService } from './tag-filter.service';
 
 export class MarkdownItRenderer implements MarkdownRendererPort {

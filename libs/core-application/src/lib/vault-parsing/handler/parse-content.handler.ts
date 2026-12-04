@@ -5,6 +5,7 @@ import {
   type Mapper,
   type PerformanceTrackerPort,
   type PublishableNote,
+  stripObsidianComments,
 } from '@core-domain';
 
 import { type CommandHandler } from '../../common/command-handler';
@@ -46,10 +47,18 @@ export class ParseContentHandler implements CommandHandler<CollectedNote[], Publ
 
     const yieldScheduler = new YieldScheduler(15, 30); // Yield every 15 notes or 30ms (more aggressive)
 
+    // Step 0: Remove Obsidian comments first, so their text and the assets they cite
+    // never reach any later step nor the payload sent to the API.
+    const uncommentedNotes = notes.map((note) => ({
+      ...note,
+      content: stripObsidianComments(note.content),
+    }));
+
     // Step 1: Normalize frontmatter
     this.cancellation?.throwIfCancelled();
     let stepSpan = this.perfTracker?.startSpan('normalize-frontmatter');
-    let normalizedNotes: CollectedNote[] = this.normalizeFrontmatterService.process(notes);
+    let normalizedNotes: CollectedNote[] =
+      this.normalizeFrontmatterService.process(uncommentedNotes);
     this.perfTracker?.endSpan(stepSpan!, { notesProcessed: normalizedNotes.length });
 
     this.logger?.debug('Frontmatter normalized', {
