@@ -84,6 +84,33 @@ describe('FinishSessionHandler', () => {
       );
     });
 
+    it('records the vault paths sent with a retry after a failed finalization', async () => {
+      sessionRepository.findById.mockResolvedValue(finished('failed'));
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle({ ...command, vaultPaths: ['A.md', 'Dossier/B.md'] });
+
+      expect(sessionRepository.save).toHaveBeenCalledTimes(1);
+      expect(sessionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'finished', vaultPaths: ['A.md', 'Dossier/B.md'] })
+      );
+    });
+
+    it('keeps the recorded vault paths when a retry after a failed finalization has none', async () => {
+      sessionRepository.findById.mockResolvedValue({
+        ...finished('failed'),
+        vaultPaths: ['Ancien.md'],
+      });
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle(command);
+
+      expect(sessionRepository.save).toHaveBeenCalledTimes(1);
+      expect(sessionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'finished', vaultPaths: ['Ancien.md'] })
+      );
+    });
+
     it('still refuses a finished session that has no finalization record', async () => {
       sessionRepository.findById.mockResolvedValue({ ...baseSession, status: 'finished' });
 
@@ -135,6 +162,51 @@ describe('FinishSessionHandler', () => {
         finalization: { jobId: 'job-new', state: 'queued', updatedAt: expect.any(String) },
       })
     );
+  });
+
+  describe('vault paths sent with the finish', () => {
+    it('records the vault paths on the session, in the same save as the finished status', async () => {
+      sessionRepository.findById.mockResolvedValue({ ...baseSession });
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notesProcessed: 1,
+        assetsProcessed: 0,
+        vaultPaths: ['A.md', 'Dossier/B.md'],
+      });
+
+      expect(sessionRepository.save).toHaveBeenCalledTimes(1);
+      expect(sessionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'finished', vaultPaths: ['A.md', 'Dossier/B.md'] })
+      );
+    });
+
+    it('records an empty vault path list as such, not as missing vault paths', async () => {
+      sessionRepository.findById.mockResolvedValue({ ...baseSession });
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notesProcessed: 0,
+        assetsProcessed: 0,
+        vaultPaths: [],
+      });
+
+      expect(sessionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'finished', vaultPaths: [] })
+      );
+    });
+
+    it('leaves the vault paths undefined when the client sent none', async () => {
+      sessionRepository.findById.mockResolvedValue({ ...baseSession });
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle({ sessionId: 'session-1', notesProcessed: 1, assetsProcessed: 0 });
+
+      const saved = sessionRepository.save.mock.calls[0][0] as Session;
+      expect(saved.vaultPaths).toBeUndefined();
+    });
   });
 
   it('should throw SessionNotFoundError if session does not exist', async () => {

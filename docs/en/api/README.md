@@ -30,6 +30,11 @@ The Node.js/Express backend:
    - Uploads binary assets
 
 4. **`POST /api/session/:sessionId/finish`**
+   - Body: `notesProcessed`, `assetsProcessed` and optional `vaultPaths`: the vault path (e.g. `Folder/B.md`) of every publishable note, uploaded in the session or not. These are vault paths, not routes: the server translates them into routes with its manifests
+   - The promotion keeps the staging pages and the production pages whose `vaultPath` is in `vaultPaths`, so unchanged notes that were not uploaded again stay; it deletes the pages whose note left the vault
+   - A note uploaded in the session replaces its production page, even when its route changed: the old route is deleted
+   - A production page without `vaultPath` (published before it was recorded) is always kept
+   - Without `vaultPaths` (older plugin), the promotion keeps the previous behaviour: it falls back on the staging routes
    - Marks the session ready
    - Enqueues backend finalization: note rebuild, HTML rendering, promotion, index rebuilds, and validation
 
@@ -49,6 +54,8 @@ The backend exposes these stable phases over SSE and polling:
 - `completing_publication`
 - `completed`
 - `failed`
+
+At startup, the server resumes the `queued` or `processing` finalizations with their `jobId`. A `finished` session without a finalization record (finished by an earlier version) is not replayed: it goes to `failed` with an explicit message, and the plugin publishes again.
 
 ## Useful links
 

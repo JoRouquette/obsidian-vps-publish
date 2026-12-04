@@ -225,4 +225,115 @@ describe('SessionNotesFileStorage - lifetime of the raw notes', () => {
       expect(await storage.loadCleanupRules('s1')).toEqual([{ id: 'r1' }]);
     });
   });
+
+  describe('a batch that fails midway', () => {
+    const notesDir = () => path.join(contentRoot, '.session-notes', 's1', '_raw-notes');
+
+    const titled = (noteId: string, title: string): PublishableNote => ({
+      ...note(noteId),
+      title,
+    });
+
+    const listNotesDir = async () => fs.readdir(notesDir()).catch(() => [] as string[]);
+
+    const readTitle = async (noteId: string) =>
+      JSON.parse(await fs.readFile(path.join(notesDir(), `${noteId}.json`), 'utf8')).title;
+
+    /** Makes the write of the given note fail; every other write goes through. */
+    const failWriteOf = (noteId: string, failure: Error) => {
+      const realWriteFile = fs.writeFile.bind(fs);
+      return jest.spyOn(fs, 'writeFile').mockImplementation((async (
+        file: unknown,
+        data: unknown,
+        options?: unknown
+      ) => {
+        if (path.basename(String(file)).startsWith(`${noteId}.json`)) {
+          throw failure;
+        }
+        return (realWriteFile as (...args: unknown[]) => Promise<void>)(file, data, options);
+      }) as unknown as typeof fs.writeFile);
+    };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('removes the new notes already written by the batch and rethrows the original error', async () => {
+      const failure = new Error('disk full');
+      failWriteOf('b', failure);
+
+      await expect(storage.append('s1', [note('a'), note('b'), note('c')])).rejects.toBe(failure);
+      jest.restoreAllMocks();
+
+      expect(await listNotesDir()).toEqual([]);
+      expect(await storage.loadAll('s1')).toEqual([]);
+    });
+
+    it('restores the previous content of a note the batch rewrote', async () => {
+      await storage.append('s1', [titled('a', 'old title')]);
+      const failure = new Error('disk full');
+      failWriteOf('b', failure);
+
+      await expect(
+        storage.append('s1', [titled('a', 'new title'), note('b'), note('c')])
+      ).rejects.toBe(failure);
+      jest.restoreAllMocks();
+
+      expect(await listNotesDir()).toEqual(['a.json']);
+      expect(await readTitle('a')).toBe('old title');
+      expect((await storage.loadAll('s1')).map((n) => n.noteId)).toEqual(['a']);
+    });
+
+    it('never touches the notes of an earlier complete batch', async () => {
+      await storage.append('s1', [titled('x', 'x title'), titled('y', 'y title')]);
+      const failure = new Error('disk full');
+      failWriteOf('b', failure);
+
+      await expect(storage.append('s1', [note('a'), note('b')])).rejects.toBe(failure);
+      jest.restoreAllMocks();
+
+      expect((await listNotesDir()).sort()).toEqual(['x.json', 'y.json']);
+      expect(await readTitle('x')).toBe('x title');
+      expect(await readTitle('y')).toBe('y title');
+    });
+
+    it('writes every note of a successful batch and leaves no other file', async () => {
+      await storage.append('s1', [titled('a', 'old title')]);
+
+      await storage.append('s1', [titled('a', 'new title'), note('b'), note('c')]);
+
+      expect((await listNotesDir()).sort()).toEqual(['a.json', 'b.json', 'c.json']);
+      expect(await readTitle('a')).toBe('new title');
+      expect((await storage.loadAll('s1')).map((n) => n.noteId).sort()).toEqual(['a', 'b', 'c']);
+    });
+
+    it('leaves nothing when the first write fails', async () => {
+      const failure = new Error('disk full');
+      failWriteOf('a', failure);
+
+      await expect(storage.append('s1', [note('a'), note('b')])).rejects.toBe(failure);
+      jest.restoreAllMocks();
+
+      expect(await listNotesDir()).toEqual([]);
+      expect(await storage.loadAll('s1')).toEqual([]);
+    });
+
+    it('rethrows the original error when the rollback itself fails', async () => {
+      const failure = new Error('disk full');
+      failWriteOf('b', failure);
+      const rollbackFailure = new Error('cannot delete');
+      const realRm = fs.rm.bind(fs);
+      const realUnlink = fs.unlink.bind(fs);
+      jest.spyOn(fs, 'rm').mockImplementation((async (target: unknown, options?: unknown) => {
+        if (path.basename(String(target)) === 'a.json') throw rollbackFailure;
+        return (realRm as (...args: unknown[]) => Promise<void>)(target, options);
+      }) as unknown as typeof fs.rm);
+      jest.spyOn(fs, 'unlink').mockImplementation((async (target: unknown) => {
+        if (path.basename(String(target)) === 'a.json') throw rollbackFailure;
+        return realUnlink(target as string);
+      }) as unknown as typeof fs.unlink);
+
+      await expect(storage.append('s1', [note('a'), note('b'), note('c')])).rejects.toBe(failure);
+    });
+  });
 });

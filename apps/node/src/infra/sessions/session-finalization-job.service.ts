@@ -14,7 +14,9 @@ import {
   FINALIZATION_PHASE_PROGRESS,
   type FinalizationPhase,
   type LoggerPort,
-  type PromotionStats,
+  type ManifestPage,
+  type Session,
+  type SessionFinalizationResult,
   type SessionFinalizationState,
 } from '@core-domain';
 
@@ -35,14 +37,7 @@ export interface FinalizationJob {
   startedAt?: Date;
   completedAt?: Date;
   error?: string;
-  result?: {
-    notesProcessed: number;
-    assetsProcessed: number;
-    promotionStats?: PromotionStats;
-    /** Unique revision identifier for this publication. */
-    contentRevision?: string;
-    finalizationTimings?: Partial<Record<FinalizationPhase, number>>;
-  };
+  result?: SessionFinalizationResult;
 }
 
 export interface FinalizationJobHistoryEntry {
@@ -64,6 +59,10 @@ export type FinalizationJobListener = (job: FinalizationJob) => void;
 
 /** Total runs of a finalization (the first one included) after which a restart stops resuming it. */
 const MAX_FINALIZATION_ATTEMPTS = 3;
+
+/** Recorded for a session finished by an older version, which left no finalization record. */
+const LEGACY_FINALIZATION_ERROR =
+  'This session was finished by an earlier server version that left no finalization record; publish again.';
 
 export class SessionFinalizationJobService {
   private jobs: Map<string, FinalizationJob> = new Map();
@@ -172,7 +171,8 @@ export class SessionFinalizationJobService {
   /**
    * Re-queues the finalizations that a restart interrupted (state queued or processing in the
    * session file), keeping their job id so a client polling that id still finds its job.
-   * The rebuild starts again from the stored raw notes.
+   * The rebuild starts again from the stored raw notes. Finished sessions without any
+   * finalization record are then marked as failed, not replayed, and not counted in the result.
    */
   async resumeInterruptedFinalizations(): Promise<number> {
     let resumed = 0;
@@ -192,7 +192,9 @@ export class SessionFinalizationJobService {
             jobId,
             attempts,
           });
-          await this.persistFinalization(session.id, jobId, 'failed');
+          await this.persistFinalization(session.id, jobId, 'failed', {
+            error: `Finalization abandoned after ${attempts} interrupted runs`,
+          });
           continue;
         }
         this.logger?.warn('[JOB] Resuming an interrupted finalization', {
@@ -208,7 +210,51 @@ export class SessionFinalizationJobService {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    await this.failFinishedWithoutFinalization();
     return resumed;
+  }
+
+  /**
+   * A session finished by an older version has no finalization record, so nothing tells whether
+   * its promotion ran. It is never replayed (a second promotion could undo a later one): it is
+   * recorded as failed and the plugin publishes again. Never throws.
+   */
+  private async failFinishedWithoutFinalization(): Promise<void> {
+    let sessions: Session[];
+    try {
+      sessions = (await this.sessionRepository.listFinishedWithoutFinalization?.()) ?? [];
+    } catch (error) {
+      this.logger?.error('[JOB] Could not list the finished sessions without finalization', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    for (const { id: sessionId } of sessions) {
+      try {
+        // Read again: a finish handled since the listing may have recorded a finalization.
+        const session = await this.sessionRepository.findById(sessionId);
+        if (!session || session.status !== 'finished' || session.finalization) {
+          continue;
+        }
+        this.logger?.warn('[JOB] Finished session without finalization record marked as failed', {
+          sessionId,
+        });
+        await this.sessionRepository.save({
+          ...session,
+          finalization: {
+            jobId: randomUUID(),
+            state: 'failed',
+            updatedAt: new Date().toISOString(),
+            error: LEGACY_FINALIZATION_ERROR,
+          },
+        });
+      } catch (error) {
+        this.logger?.warn('[JOB] Could not mark a finished session without finalization', {
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 
   /**
@@ -463,7 +509,19 @@ export class SessionFinalizationJobService {
         transitionToPhase
       );
 
-      const allCollectedRoutes = await this.loadStagingRoutes(job.sessionId);
+      // The vault paths sent with the finish decide which production pages stay. The staging
+      // manifest only holds the notes of this session: it is a fallback for older plugins,
+      // and a partial publication would drop the other pages.
+      let allCollectedRoutes: string[] | undefined;
+      if (session?.vaultPaths) {
+        allCollectedRoutes = await this.loadKeptRoutes(job.sessionId, session.vaultPaths);
+      } else {
+        this.logger?.warn(
+          '[JOB] Session has no vault paths (older plugin); falling back on the staging pages',
+          { sessionId: job.sessionId }
+        );
+        allCollectedRoutes = await this.loadStagingRoutes(job.sessionId);
+      }
 
       // STEP 2: Promote staging to production (with deleted page detection and pipelineSignature injection)
       transitionToPhase('promoting_content');
@@ -513,7 +571,8 @@ export class SessionFinalizationJobService {
       const completedRecorded = await this.persistFinalization(
         job.sessionId,
         job.jobId,
-        'completed'
+        'completed',
+        { result }
       );
       job.progress = FINALIZATION_PHASE_PROGRESS.completed;
       job.phase = 'completed';
@@ -555,7 +614,9 @@ export class SessionFinalizationJobService {
       const failureMessage = error instanceof Error ? error.message : 'Unknown error';
       const failedAt = new Date();
       // Same rule as for completed: disk first, then the job fields and the listeners.
-      await this.persistFinalization(job.sessionId, job.jobId, 'failed');
+      await this.persistFinalization(job.sessionId, job.jobId, 'failed', {
+        error: failureMessage,
+      });
       job.error = failureMessage;
       job.completedAt = failedAt;
       job.phase = 'failed';
@@ -580,11 +641,14 @@ export class SessionFinalizationJobService {
    * Records the job state in the session file. Never throws: the job itself must go on.
    * Returns false only when the write failed; a session that no longer exists has nothing to
    * resume, so there is nothing to record and nothing to protect either.
+   * The record is rebuilt at each call: `result` is kept with `completed` only, `error` with
+   * `failed` only, so a stale outcome never survives a later state.
    */
   private async persistFinalization(
     sessionId: string,
     jobId: string,
-    state: SessionFinalizationState
+    state: SessionFinalizationState,
+    outcome: { result?: SessionFinalizationResult; error?: string } = {}
   ): Promise<boolean> {
     try {
       const session = await this.sessionRepository.findById(sessionId);
@@ -603,6 +667,8 @@ export class SessionFinalizationJobService {
           state,
           updatedAt: new Date().toISOString(),
           attempts: state === 'processing' ? carried + 1 : carried,
+          ...(state === 'completed' && outcome.result ? { result: outcome.result } : {}),
+          ...(state === 'failed' && outcome.error !== undefined ? { error: outcome.error } : {}),
         },
       });
       return true;
@@ -795,14 +861,46 @@ export class SessionFinalizationJobService {
     });
   }
 
-  private async loadStagingRoutes(sessionId: string): Promise<string[] | undefined> {
-    const stagingManifestStorage = new ManifestFileSystem(
+  private async loadStagingPages(sessionId: string): Promise<ManifestPage[]> {
+    const stagingManifest = await new ManifestFileSystem(
       this.stagingManager.contentStagingPath(sessionId),
       this.logger
-    );
-    const stagingManifest = await stagingManifestStorage.load();
-    const routes = stagingManifest?.pages.map((page) => page.route).filter(Boolean);
-    return routes && routes.length > 0 ? routes : undefined;
+    ).load();
+    return stagingManifest?.pages ?? [];
+  }
+
+  private async loadStagingRoutes(sessionId: string): Promise<string[] | undefined> {
+    const routes = (await this.loadStagingPages(sessionId))
+      .map((page) => page.route)
+      .filter(Boolean);
+    return routes.length > 0 ? routes : undefined;
+  }
+
+  /**
+   * Translates the vault paths sent by the plugin into the routes that the promotion keeps:
+   * - every staging route;
+   * - the production pages without vault path (published before it was recorded, so kept);
+   * - the production pages whose vault path is still in the vault and was not sent in this
+   *   session. A note sent in this session keeps only its staging route, so its old production
+   *   route is dropped when the route changed (renamed folder, slug no longer deduplicated).
+   * Production pages whose vault path is no longer in the vault are dropped.
+   * Vault paths are compared as stored by the upload, without normalization.
+   */
+  private async loadKeptRoutes(sessionId: string, vaultPaths: string[]): Promise<string[]> {
+    const inVault = new Set(vaultPaths);
+    const stagingPages = await this.loadStagingPages(sessionId);
+    const sent = new Set(stagingPages.map((page) => page.vaultPath).filter(Boolean));
+    const production = await new ManifestFileSystem(
+      this.stagingManager.contentRootPath,
+      this.logger
+    ).load();
+    const productionRoutes = (production?.pages ?? [])
+      .filter(
+        (page) => !page.vaultPath || (inVault.has(page.vaultPath) && !sent.has(page.vaultPath))
+      )
+      .map((page) => page.route);
+    const stagingRoutes = stagingPages.map((page) => page.route);
+    return [...new Set([...stagingRoutes, ...productionRoutes])].filter(Boolean).sort();
   }
 
   /**

@@ -65,6 +65,23 @@ describe('EnvConfig', () => {
     expect(EnvConfig.maxMemoryUsageMB()).toBe(768);
   });
 
+  describe('sessionLockWaitWarnSeconds', () => {
+    it('defaults to 30 seconds', () => {
+      delete process.env.SESSION_LOCK_WAIT_WARN_SECONDS;
+      expect(EnvConfig.sessionLockWaitWarnSeconds()).toBe(30);
+    });
+
+    it('reads a valid value', () => {
+      process.env.SESSION_LOCK_WAIT_WARN_SECONDS = ' 45 ';
+      expect(EnvConfig.sessionLockWaitWarnSeconds()).toBe(45);
+    });
+
+    it.each(['not-a-number', '0', '-5', 'Infinity', ''])('falls back to 30 for %p', (value) => {
+      process.env.SESSION_LOCK_WAIT_WARN_SECONDS = value;
+      expect(EnvConfig.sessionLockWaitWarnSeconds()).toBe(30);
+    });
+  });
+
   it('should allow realtime finalization SSE to be disabled explicitly', () => {
     process.env.FINALIZATION_SSE_ENABLED = 'false';
 

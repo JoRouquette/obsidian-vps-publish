@@ -178,6 +178,15 @@ export class EnvConfig {
     return Number.isFinite(val) && val > 0 ? val : 8;
   }
 
+  /**
+   * Seconds a session operation may wait for the session lock before a warning is logged.
+   * The operation is never cancelled. Default: 30
+   */
+  static sessionLockWaitWarnSeconds(): number {
+    const val = Number(this.norm(process.env.SESSION_LOCK_WAIT_WARN_SECONDS));
+    return Number.isFinite(val) && val > 0 ? val : 30;
+  }
+
   static finalizationSseEnabled(): boolean {
     const val = this.norm(process.env.FINALIZATION_SSE_ENABLED).toLowerCase();
     if (val === 'false' || val === '0') return false;

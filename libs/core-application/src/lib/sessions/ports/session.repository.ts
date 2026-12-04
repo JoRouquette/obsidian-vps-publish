@@ -6,4 +6,6 @@ export interface SessionRepository {
   save(session: Session): Promise<void>;
   /** Finished sessions whose finalization did not complete (queued or processing). */
   listFinalizing?(): Promise<Session[]>;
+  /** Finished sessions without any finalization record (finished by an older version). */
+  listFinishedWithoutFinalization?(): Promise<Session[]>;
 }

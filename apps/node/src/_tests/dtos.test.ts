@@ -24,6 +24,48 @@ describe('DTO validation', () => {
     expect(parsed.success).toBe(true);
   });
 
+  it('keeps the vault paths of FinishSessionBodyDto', () => {
+    const parsed = FinishSessionBodyDto.safeParse({
+      notesProcessed: 1,
+      assetsProcessed: 0,
+      vaultPaths: ['A.md', 'Notes/Ma Page.md'],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({
+      notesProcessed: 1,
+      assetsProcessed: 0,
+      vaultPaths: ['A.md', 'Notes/Ma Page.md'],
+    });
+  });
+
+  it('keeps an empty vault path list of FinishSessionBodyDto', () => {
+    const parsed = FinishSessionBodyDto.safeParse({
+      notesProcessed: 0,
+      assetsProcessed: 0,
+      vaultPaths: [],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ notesProcessed: 0, assetsProcessed: 0, vaultPaths: [] });
+  });
+
+  it.each([['not-a-list'], [[1, 2]], [[null]]])(
+    'rejects FinishSessionBodyDto vault paths of the wrong type (%j)',
+    (vaultPaths) => {
+      const parsed = FinishSessionBodyDto.safeParse({
+        notesProcessed: 1,
+        assetsProcessed: 0,
+        vaultPaths,
+      });
+      expect(parsed.success).toBe(false);
+    }
+  );
+
+  it('leaves the vault paths out of FinishSessionBodyDto when an older client sends none', () => {
+    const parsed = FinishSessionBodyDto.safeParse({ notesProcessed: 1, assetsProcessed: 0 });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).not.toHaveProperty('vaultPaths');
+  });
+
   it('validates ApiAssetsBodyDto', () => {
     const parsed = ApiAssetsBodyDto.safeParse({
       assets: [

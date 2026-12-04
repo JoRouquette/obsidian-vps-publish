@@ -285,6 +285,35 @@ describe('SessionApiClient', () => {
     );
   });
 
+  it.each([
+    [['A.md', 'Dossier/B.md'], '"vaultPaths":["A.md","Dossier/B.md"]'],
+    [[], '"vaultPaths":[]'],
+  ])('sends the vault paths %j in the finish body', async (vaultPaths, expectedBody) => {
+    const requestUrl = jest.fn().mockResolvedValue({
+      status: 200,
+      headers: {},
+      text: JSON.stringify({ sessionId: 's1', success: true }),
+    });
+    const handler = {
+      handleResponseAsync: jest
+        .fn()
+        .mockResolvedValue(responseOk('{"sessionId":"s1","success":true}')),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'k', handler as any, mockLogger());
+    await client.finishSession('s1', { notesProcessed: 1, assetsProcessed: 0, vaultPaths });
+
+    expect(requestUrl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'http://api/api/session/s1/finish',
+        method: 'POST',
+        body: expect.stringContaining(expectedBody),
+      })
+    );
+  });
+
   it('reads a server limit expressed as a string', async () => {
     const requestUrl = jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '' });
     const handler = {
