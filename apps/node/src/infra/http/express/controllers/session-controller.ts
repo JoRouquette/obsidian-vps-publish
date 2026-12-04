@@ -17,6 +17,7 @@ import {
 import { SessionInvalidError, SessionNotesStorageError, SessionNotFoundError } from '@core-domain';
 import { type Request, type Response, Router } from 'express';
 
+import { EnvConfig } from '../../../config/env-config';
 import { type StagingManager } from '../../../filesystem/staging-manager';
 import { type CalloutRendererService } from '../../../markdown/callout-renderer.service';
 import { KeyedMutex } from '../../../sessions/keyed-mutex';
@@ -136,11 +137,19 @@ export function createSessionController({
   const router = Router();
   const log = logger?.child({ module: 'sessionController' });
   const serverBytesLimit = parseBytesLimit(BYTES_LIMIT);
-  // Finish, abort, notes uploads and the assets mapping bookkeeping of one session never overlap:
-  // a finish cannot slip between the state check of an upload and its write, nor start twice.
-  // The assets file upload itself is not under the lock (it can be long); only the final
-  // re-check and save of the mappings are. The lock is in-process: one API instance.
-  const sessionLocks = new KeyedMutex();
+  // Finish, abort, notes uploads and assets uploads of one session never overlap: a finish
+  // cannot slip between the state check of an upload and its write, nor start twice, and two
+  // assets batches cannot overwrite each other's staging manifest entries. An assets upload
+  // takes the lock twice in a row, never nested (the mutex is not reentrant): once for the
+  // state check and the file upload, then once for the re-check and save of the renamed
+  // assets mappings. The file upload (image optimisation included) holds the lock while it
+  // runs, so the batches of one session are processed one after the other; other sessions
+  // are not held back. The lock is in-process: a second API instance would bypass it, so the
+  // API must run as a single instance. A long wait is logged, never cancelled.
+  const sessionLocks = new KeyedMutex({
+    warnAfterMs: EnvConfig.sessionLockWaitWarnSeconds() * 1000,
+    logger: log,
+  });
 
   // Création de session
   router.post(
@@ -315,28 +324,30 @@ export function createSessionController({
       }
 
       try {
-        const session = await sessionRepository.findById(req.params.sessionId);
-        if (!session) {
-          routeLogger?.warn('Session not found for assets upload');
-          return res.status(404).json({ status: 'session_not_found' });
-        }
-        if (!acceptsUploads(session)) {
-          routeLogger?.warn('Invalid session state for assets upload', { status: session.status });
-          return res.status(409).json({ status: 'invalid_session_state' });
-        }
+        // The state check runs under the lock with the upload: an upload queued behind a finish
+        // or an abort sees the closed session and is refused, instead of writing into it.
+        const result = await sessionLocks.run(req.params.sessionId, async () => {
+          const session = await sessionRepository.findById(req.params.sessionId);
+          if (!session) {
+            throw new SessionNotFoundError(req.params.sessionId);
+          }
+          if (!acceptsUploads(session)) {
+            throw new SessionInvalidError('Session does not accept assets', req.params.sessionId);
+          }
 
-        const command: UploadAssetsCommand = {
-          sessionId: req.params.sessionId,
-          assets: parsed.data.assets,
-          deduplicationEnabled: session?.deduplicationEnabled !== false,
-        };
+          const command: UploadAssetsCommand = {
+            sessionId: req.params.sessionId,
+            assets: parsed.data.assets,
+            deduplicationEnabled: session.deduplicationEnabled !== false,
+          };
 
-        routeLogger?.debug('Publishing assets batch', {
-          sessionId: req.params.sessionId,
-          count: parsed.data.assets.length,
+          routeLogger?.debug('Publishing assets batch', {
+            sessionId: req.params.sessionId,
+            count: parsed.data.assets.length,
+          });
+
+          return assetPublicationHandler.handle(command);
         });
-
-        const result = await assetPublicationHandler.handle(command);
 
         routeLogger?.debug('Asset publication result', {
           sessionId: result.sessionId,

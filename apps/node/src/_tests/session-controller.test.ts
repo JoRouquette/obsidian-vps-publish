@@ -886,6 +886,140 @@ describe('sessionController', () => {
       release();
       await finish;
     });
+
+    describe('assets uploads', () => {
+      const assetsBody = {
+        assets: [
+          {
+            fileName: 'a',
+            mimeType: 'text/plain',
+            contentBase64: 'YQ==',
+            relativePath: 'a',
+            vaultPath: 'a',
+          },
+        ],
+      };
+      const uploadAssets = (sessionId: string) =>
+        request(app)
+          .post(`/session/${sessionId}/assets/upload`)
+          .send(assetsBody)
+          .then((r) => r);
+      let app: ReturnType<typeof buildApp>;
+
+      beforeEach(() => {
+        app = buildApp();
+      });
+
+      /** An assets upload that stays in the handler until released, then succeeds or fails. */
+      const holdAssets = (events: string[] = [], outcome: 'resolve' | 'reject' = 'resolve') => {
+        let release!: () => void;
+        let entered!: () => void;
+        const hasEntered = new Promise<void>((resolve) => (entered = resolve));
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        uploadAssetsHandler.handle.mockImplementationOnce(async () => {
+          events.push('start-1');
+          entered();
+          await gate;
+          events.push('end-1');
+          if (outcome === 'reject') {
+            throw new Error('assets fail');
+          }
+          return { sessionId: 'abc', published: 1, errors: [] };
+        });
+        return { hasEntered, release };
+      };
+
+      it('never runs two assets uploads of the same session at the same time', async () => {
+        const events: string[] = [];
+        const { hasEntered, release } = holdAssets(events);
+        uploadAssetsHandler.handle.mockImplementationOnce(async () => {
+          events.push('start-2');
+          return { sessionId: 'abc', published: 1, errors: [] };
+        });
+
+        const first = uploadAssets('abc');
+        await hasEntered;
+        const second = uploadAssets('abc');
+        await slow(30);
+
+        expect(uploadAssetsHandler.handle).toHaveBeenCalledTimes(1);
+
+        release();
+        const [firstRes, secondRes] = await Promise.all([first, second]);
+        expect(uploadAssetsHandler.handle).toHaveBeenCalledTimes(2);
+        expect(events).toEqual(['start-1', 'end-1', 'start-2']);
+        expect(firstRes.status).toBe(200);
+        expect(secondRes.status).toBe(200);
+      }, 2000);
+
+      it('does not hold back the assets upload of another session', async () => {
+        const { hasEntered, release } = holdAssets();
+
+        const first = uploadAssets('abc');
+        await hasEntered;
+        const other = await uploadAssets('other');
+
+        expect(other.status).toBe(200);
+        expect(uploadAssetsHandler.handle).toHaveBeenCalledTimes(2);
+
+        release();
+        expect((await first).status).toBe(200);
+      }, 2000);
+
+      it('releases the session after a failed assets upload', async () => {
+        const { hasEntered, release } = holdAssets([], 'reject');
+
+        const failing = uploadAssets('abc');
+        await hasEntered;
+        const next = uploadAssets('abc');
+
+        release();
+        const [failingRes, nextRes] = await Promise.all([failing, next]);
+        expect(failingRes.status).toBe(500);
+        expect(failingRes.body).toEqual({ status: 'error' });
+        expect(nextRes.status).toBe(200);
+        expect(uploadAssetsHandler.handle).toHaveBeenCalledTimes(2);
+      }, 2000);
+
+      it('holds a notes upload back while an assets upload of the same session runs', async () => {
+        const { hasEntered, release } = holdAssets();
+
+        const assets = uploadAssets('abc');
+        await hasEntered;
+        const notes = request(app)
+          .post('/session/abc/notes/upload')
+          .send(notesBody)
+          .then((r) => r);
+        await slow(30);
+
+        expect(uploadNotesHandler.handle).not.toHaveBeenCalled();
+
+        release();
+        const [assetsRes, notesRes] = await Promise.all([assets, notes]);
+        expect(assetsRes.status).toBe(200);
+        expect(notesRes.status).toBe(200);
+        expect(uploadNotesHandler.handle).toHaveBeenCalledTimes(1);
+      }, 2000);
+
+      it('still saves the renamed assets mappings without blocking the session', async () => {
+        const renamed = {
+          sessionId: 'abc',
+          published: 1,
+          errors: [],
+          renamedAssets: { 'a.png': 'a.webp' },
+        };
+        uploadAssetsHandler.handle.mockResolvedValueOnce(renamed).mockResolvedValueOnce(renamed);
+
+        const [firstRes, secondRes] = await Promise.all([uploadAssets('abc'), uploadAssets('abc')]);
+
+        expect(firstRes.status).toBe(200);
+        expect(secondRes.status).toBe(200);
+        expect(sessionRepository.save).toHaveBeenCalledTimes(2);
+        expect(sessionRepository.save).toHaveBeenCalledWith(
+          expect.objectContaining({ assetPathMappings: { 'a.png': 'a.webp' } })
+        );
+      }, 2000);
+    });
   });
 
   it('returns 500 when upload handlers throw', async () => {

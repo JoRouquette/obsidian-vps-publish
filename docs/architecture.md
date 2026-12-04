@@ -17,6 +17,8 @@
   - `POST /api/session/:sessionId/assets/upload` uploads binary assets.
   - `POST /api/session/:sessionId/finish` marks the session complete and enqueues finalization.
   - `POST /api/session/:sessionId/abort` cancels the session and drops staged content.
+  - Calls of one session (notes upload, assets upload, finish, abort) run one at a time under a per-session lock; other sessions run in parallel. Assets batches of one session, image optimisation included, are therefore processed one after the other.
+  - The lock is in-process: run the API as a single instance, because a second instance would bypass it.
 - Publication ownership:
   - Plugin: vault reads, metadata cache extraction, Dataview block / DataviewJS execution, attachment discovery, and local settings collection.
   - API: authoritative deterministic transforms, HTML rendering, routing, slug deduplication, wikilink resolution, manifest/index rebuilds, and link validation.
@@ -37,6 +39,7 @@
   - `SSR_ENABLED`, `UI_SERVER_ROOT`
   - `SITE_NAME`, `AUTHOR`, `REPO_URL`, `REPORT_ISSUES_URL`
   - `MAX_ASSET_SIZE_BYTES`, `VIRUS_SCANNER_ENABLED`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT`
+  - `SESSION_LOCK_WAIT_WARN_SECONDS` (default `30`): wait for the per-session lock after which a warning is logged; the operation is never cancelled
 
 ## Frontend (`apps/site`)
 
