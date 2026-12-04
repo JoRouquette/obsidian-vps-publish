@@ -644,8 +644,9 @@ export function createSessionController({
 }
 
 function persistedFinalizationStatus(sessionId: string, finalization: SessionFinalization) {
-  const { jobId, state, updatedAt } = finalization;
+  const { jobId, state, updatedAt, result, error } = finalization;
   if (state === 'completed' || state === 'failed') {
+    // Same keys as the in-memory answer; a session recorded before them has neither.
     return {
       jobId,
       sessionId,
@@ -653,6 +654,8 @@ function persistedFinalizationStatus(sessionId: string, finalization: SessionFin
       progress: FINALIZATION_PHASE_PROGRESS[state],
       phase: state,
       completedAt: updatedAt,
+      ...(result ? { result } : {}),
+      ...(error !== undefined ? { error } : {}),
     };
   }
 

@@ -288,6 +288,55 @@ describe('sessionController', () => {
     expect(res.status).toBe(400);
   });
 
+  describe('vault paths sent with the finish', () => {
+    it('passes the vault paths of the body to the finish handler', async () => {
+      const app = buildApp();
+
+      const res = await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 1, assetsProcessed: 0, vaultPaths: ['A.md', 'Dossier/B.md'] });
+
+      expect(res.status).toBe(202);
+      expect(finishSessionHandler.handle).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'abc', vaultPaths: ['A.md', 'Dossier/B.md'] })
+      );
+    });
+
+    it('passes an empty vault path list to the finish handler', async () => {
+      const app = buildApp();
+
+      await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 0, assetsProcessed: 0, vaultPaths: [] });
+
+      expect(finishSessionHandler.handle).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'abc', vaultPaths: [] })
+      );
+    });
+
+    it('returns 400 when the vault paths are not a list of strings', async () => {
+      const app = buildApp();
+
+      const res = await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 1, assetsProcessed: 0, vaultPaths: 'oops' });
+
+      expect(res.status).toBe(400);
+      expect(finishSessionHandler.handle).not.toHaveBeenCalled();
+    });
+
+    it('still accepts a finish without vault paths from an older client', async () => {
+      const app = buildApp();
+
+      const res = await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 1, assetsProcessed: 0 });
+
+      expect(res.status).toBe(202);
+      expect(finishSessionHandler.handle.mock.calls[0][0]).not.toHaveProperty('vaultPaths');
+    });
+  });
+
   it('aborts session', async () => {
     const app = buildApp();
     const res = await request(app).post('/session/abc/abort').send({});
@@ -605,6 +654,80 @@ describe('sessionController', () => {
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ jobId: 'job-1', status: 'pending', progress: 0 });
     });
+
+    it('returns the recorded result when the finalization completed before a restart', async () => {
+      const app = buildApp();
+      const result = {
+        notesProcessed: 4,
+        assetsProcessed: 2,
+        promotionStats: {
+          notesPublished: 3,
+          notesDeduplicated: 1,
+          notesDeleted: 0,
+          assetsPublished: 2,
+          assetsDeduplicated: 0,
+        },
+        contentRevision: 'rev-1',
+      };
+      lastFinalizationJobService.getJobBySessionId.mockReturnValueOnce(undefined);
+      sessionRepository.findById.mockResolvedValueOnce({
+        id: 'abc',
+        finalization: {
+          jobId: 'job-1',
+          state: 'completed',
+          updatedAt: '2026-12-02T10:00:00.000Z',
+          result,
+        },
+      });
+
+      const res = await request(app).get('/session/abc/status');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ status: 'completed', result });
+      expect(res.body).not.toHaveProperty('error');
+    });
+
+    it('returns the recorded error when the finalization failed before a restart', async () => {
+      const app = buildApp();
+      lastFinalizationJobService.getJobBySessionId.mockReturnValueOnce(undefined);
+      sessionRepository.findById.mockResolvedValueOnce({
+        id: 'abc',
+        finalization: {
+          jobId: 'job-1',
+          state: 'failed',
+          updatedAt: '2026-12-02T10:00:00.000Z',
+          error: 'Promotion failed: disk full',
+        },
+      });
+
+      const res = await request(app).get('/session/abc/status');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        status: 'failed',
+        error: 'Promotion failed: disk full',
+      });
+      expect(res.body).not.toHaveProperty('result');
+    });
+
+    it.each(['completed', 'failed'] as const)(
+      'adds no result and no error for a %s session recorded without them',
+      async (state) => {
+        const app = buildApp();
+        lastFinalizationJobService.getJobBySessionId.mockReturnValueOnce(undefined);
+        sessionRepository.findById.mockResolvedValueOnce({
+          id: 'abc',
+          finalization: { jobId: 'job-1', state, updatedAt: '2026-12-02T10:00:00.000Z' },
+        });
+
+        const res = await request(app).get('/session/abc/status');
+
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ jobId: 'job-1', status: state });
+        expect(res.body).not.toHaveProperty('result');
+        expect(res.body).not.toHaveProperty('error');
+      }
+    );
 
     it('answers 404 when neither a job nor a finalization record exists', async () => {
       const app = buildApp();

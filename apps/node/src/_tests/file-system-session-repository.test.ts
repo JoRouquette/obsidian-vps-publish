@@ -63,6 +63,48 @@ describe('FileSystemSessionRepository', () => {
       updatedAt: '2026-12-02T10:00:00.000Z',
     });
   });
+
+  it('keeps the recorded result and error of a finalization across a write and a read', async () => {
+    const result = {
+      notesProcessed: 4,
+      assetsProcessed: 2,
+      promotionStats: {
+        notesPublished: 3,
+        notesDeduplicated: 1,
+        notesDeleted: 0,
+        assetsPublished: 2,
+        assetsDeduplicated: 0,
+      },
+      contentRevision: 'rev-1',
+      finalizationTimings: { promoting_content: 12 },
+    };
+    await repository.create({
+      ...baseSession,
+      id: 'done',
+      status: 'finished' as SessionStatus,
+      finalization: {
+        jobId: 'job-done',
+        state: 'completed',
+        updatedAt: '2026-12-02T10:00:00.000Z',
+        result,
+      },
+    });
+    await repository.create({
+      ...baseSession,
+      id: 'broken',
+      status: 'finished' as SessionStatus,
+      finalization: {
+        jobId: 'job-broken',
+        state: 'failed',
+        updatedAt: '2026-12-02T10:00:00.000Z',
+        error: 'disk full',
+      },
+    });
+
+    expect((await repository.findById('done'))?.finalization?.result).toEqual(result);
+    expect((await repository.findById('broken'))?.finalization?.error).toBe('disk full');
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -100,6 +142,39 @@ describe('FileSystemSessionRepository', () => {
     expect(unfinished.map((s) => s.id)).toEqual(['ok']);
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify((logger.warn as jest.Mock).mock.calls[0])).toContain('torn.json');
+  });
+
+  it('lists only the finished sessions that have no finalization record', async () => {
+    const finished = (id: string, state?: 'queued' | 'processing' | 'completed' | 'failed') => ({
+      ...baseSession,
+      id,
+      status: 'finished' as SessionStatus,
+      ...(state === undefined
+        ? {}
+        : { finalization: { jobId: `job-${id}`, state, updatedAt: '2026-12-02T10:00:00.000Z' } }),
+    });
+    await repository.create(finished('legacy'));
+    await repository.create(finished('q', 'queued'));
+    await repository.create(finished('c', 'completed'));
+    await repository.create(finished('f', 'failed'));
+    await repository.create({ ...baseSession, id: 'active-one' });
+
+    const legacy = await repository.listFinishedWithoutFinalization();
+
+    expect(legacy.map((s) => s.id)).toEqual(['legacy']);
+    expect(legacy[0].finalization).toBeUndefined();
+  });
+
+  it('ignores an unreadable session file when listing the finished sessions without finalization', async () => {
+    const logger = { warn: jest.fn() } as unknown as jest.Mocked<LoggerPort>;
+    const reporting = new FileSystemSessionRepository(tmpDir, logger);
+    await reporting.create({ ...baseSession, id: 'legacy', status: 'finished' as SessionStatus });
+    fs.writeFileSync(path.join(tmpDir, 'torn.json'), '{"id": "torn", "status": "fini', 'utf8');
+
+    const legacy = await reporting.listFinishedWithoutFinalization();
+
+    expect(legacy.map((s) => s.id)).toEqual(['legacy']);
+    expect(logger.warn).toHaveBeenCalled();
   });
 
   it('creates and finds a session round-trip with dates', async () => {

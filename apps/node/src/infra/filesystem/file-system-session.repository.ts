@@ -137,6 +137,12 @@ export class FileSystemSessionRepository implements SessionRepository {
     );
   }
 
+  /** Finished sessions without any finalization record: they were finished by an older version. */
+  async listFinishedWithoutFinalization(): Promise<Session[]> {
+    const sessions = await this.listRecent(Number.MAX_SAFE_INTEGER);
+    return sessions.filter((session) => session.status === 'finished' && !session.finalization);
+  }
+
   async listRecent(limit = 20): Promise<Session[]> {
     await fs.mkdir(this.sessionRoot, { recursive: true });
 

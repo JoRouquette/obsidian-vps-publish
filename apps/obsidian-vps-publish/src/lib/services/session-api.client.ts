@@ -305,6 +305,8 @@ export class SessionApiClient {
     payload: {
       notesProcessed: number;
       assetsProcessed: number;
+      /** Vault paths of every publishable note: the server keeps only the pages of these notes. */
+      vaultPaths?: string[];
     },
     options?: {
       onFinalizationUpdate?: (status: FinalizationStatusResponse) => void;

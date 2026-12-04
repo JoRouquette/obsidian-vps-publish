@@ -1,12 +1,24 @@
 import type { CustomIndexConfig } from './custom-index-config';
+import type { FinalizationPhase } from './finalization-phase';
 import type { IgnoreRule } from './ignore-rule';
 import type { SiteLocale } from './manifest';
 import type { PipelineSignature } from './pipeline-signature';
+import type { PromotionStats } from './promotion-stats';
 import type { SanitizationRules } from './sanitization-rules';
 
 export type SessionStatus = 'pending' | 'active' | 'finished' | 'aborted';
 
 export type SessionFinalizationState = 'queued' | 'processing' | 'completed' | 'failed';
+
+/** Outcome of a completed finalization, as returned by the status of the job. */
+export interface SessionFinalizationResult {
+  notesProcessed: number;
+  assetsProcessed: number;
+  promotionStats?: PromotionStats;
+  /** Unique revision identifier for this publication. */
+  contentRevision?: string;
+  finalizationTimings?: Partial<Record<FinalizationPhase, number>>;
+}
 
 /**
  * Durable trace of the background finalization of a finished session, so that a restart
@@ -22,6 +34,10 @@ export interface SessionFinalization {
    * what stops a finalization that kills the process from being resumed at every restart.
    */
   attempts?: number;
+  /** Set with the `completed` state only, so that the status survives a restart. */
+  result?: SessionFinalizationResult;
+  /** Failure message, set with the `failed` state only. */
+  error?: string;
 }
 
 export interface Session {
@@ -59,6 +75,12 @@ export interface Session {
    */
   assetPathMappings?: Record<string, string>;
   deduplicationEnabled?: boolean;
+  /**
+   * Vault paths (`Folder/Note.md`) of every publishable note of the vault, sent with the finish.
+   * The promotion keeps the production pages whose vault path is in this list.
+   * Undefined for an older plugin.
+   */
+  vaultPaths?: string[];
   /** Set once the session is finished and its finalization job is queued. */
   finalization?: SessionFinalization;
 }
