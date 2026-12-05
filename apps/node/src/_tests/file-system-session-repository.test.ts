@@ -215,4 +215,50 @@ describe('FileSystemSessionRepository', () => {
     await repository.create(baseSession);
     await expect(repository.create(baseSession)).rejects.toBeDefined();
   });
+
+  describe('delete', () => {
+    it('removes only the requested session file and leaves the other sessions intact', async () => {
+      await repository.create({ ...baseSession, id: 'gone' });
+      await repository.create({ ...baseSession, id: 'kept' });
+
+      await repository.delete('gone');
+
+      expect(fs.readdirSync(tmpDir)).toEqual(['kept.json']);
+      expect(await repository.findById('gone')).toBeNull();
+      expect((await repository.findById('kept'))?.id).toBe('kept');
+    });
+
+    it('does not throw when the session file is already absent', async () => {
+      await expect(repository.delete('missing')).resolves.toBeUndefined();
+    });
+
+    it.each(['..', '../escape', 'a/b', 'a\\b', ''])(
+      'refuses the unsafe session id %p and deletes nothing',
+      async (id) => {
+        const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-outside-'));
+        const sessionRoot = path.join(outside, 'sessions');
+        fs.mkdirSync(sessionRoot);
+        const bystanders = ['escape.json', '..json', 'b.json', '.json'];
+        for (const name of bystanders) {
+          fs.writeFileSync(path.join(outside, name), '{}', 'utf8');
+        }
+        fs.mkdirSync(path.join(sessionRoot, 'a'));
+        fs.writeFileSync(path.join(sessionRoot, 'a', 'b.json'), '{}', 'utf8');
+        const confined = new FileSystemSessionRepository(sessionRoot);
+        await confined.create({ ...baseSession, id: 'kept' });
+
+        try {
+          await expect(confined.delete(id)).rejects.toThrow('Invalid session id');
+
+          for (const name of bystanders) {
+            expect(fs.existsSync(path.join(outside, name))).toBe(true);
+          }
+          expect(fs.existsSync(path.join(sessionRoot, 'a', 'b.json'))).toBe(true);
+          expect(fs.existsSync(path.join(sessionRoot, 'kept.json'))).toBe(true);
+        } finally {
+          fs.rmSync(outside, { recursive: true, force: true });
+        }
+      }
+    );
+  });
 });

@@ -127,6 +127,11 @@ export class FileSystemSessionRepository implements SessionRepository {
     await writeFileAtomic(filePath, payload);
   }
 
+  /** Removes the session file; an absent file is not an error. */
+  async delete(sessionId: string): Promise<void> {
+    await fs.rm(this.getSessionFilePath(sessionId), { force: true });
+  }
+
   /** Finished sessions whose finalization was queued or running when the process stopped. */
   async listFinalizing(): Promise<Session[]> {
     const sessions = await this.listRecent(Number.MAX_SAFE_INTEGER);

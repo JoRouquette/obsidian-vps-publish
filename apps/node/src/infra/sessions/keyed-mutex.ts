@@ -26,6 +26,11 @@ export class KeyedMutex {
     return this.tails.size;
   }
 
+  /** True while a task of `key` is running or waiting. */
+  isLocked(key: string): boolean {
+    return this.tails.has(key);
+  }
+
   async run<T>(key: string, task: () => Promise<T>): Promise<T> {
     const held = this.tails.get(key);
     const previous = held ?? Promise.resolve();
