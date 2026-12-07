@@ -45,6 +45,36 @@ Principes :
   sudo apt install -y docker.io docker-compose-v2 nginx certbot python3-certbot-nginx
   ```
 
+## Dimensionnement et bornes d'envoi
+
+VPS recommandé : **4 vCPU, 8 Go de RAM, 20 Go de disque**. C'est une recommandation, jamais une exigence : le serveur fonctionne sur plus petit, à condition d'abaisser les bornes ci-dessous.
+
+Le plugin envoie chaque lot de notes ou d'assets compressé (gzip) et découpé en morceaux (_chunks_) d'environ 512 Kio. Le serveur garde ces morceaux en mémoire jusqu'au dernier, puis les assemble et les décompresse. Cinq variables d'environnement bornent cette mémoire (`0` désactive une borne) :
+
+- `UPLOAD_MAX_CHUNKS_PER_UPLOAD` (défaut `200`) : nombre de morceaux qu'un envoi peut annoncer ; au-delà, l'envoi est refusé (413).
+- `UPLOAD_MAX_BYTES_PER_UPLOAD` (défaut 512 Mio) : taille compressée qu'un envoi peut annoncer ; au-delà, l'envoi est refusé (413).
+- `UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION` (défaut 1 Gio) : octets compressés en cours de réception pour une session ; au-delà, un nouvel envoi attend son tour.
+- `UPLOAD_MAX_INFLIGHT_BYTES_TOTAL` (défaut 1 Gio) : octets compressés en cours de réception, toutes sessions confondues ; au-delà, un nouvel envoi attend son tour.
+- `UPLOAD_MAX_DECOMPRESSED_BYTES` (défaut 512 Mio) : taille décompressée d'un envoi ; au-delà, l'envoi est refusé (protège des archives à fort taux de compression).
+
+Les valeurs s'expriment en octets (512 Mio = `536870912`, 1 Gio = `1073741824`). Un envoi qui attend ne perd rien : il reprend dès qu'un envoi en cours se termine ou expire (10 minutes sans fin d'envoi).
+
+Repères :
+
+- La taille maximale d'un envoi est le plus petit de `UPLOAD_MAX_BYTES_PER_UPLOAD` et de `UPLOAD_MAX_CHUNKS_PER_UPLOAD` × 512 Kio. Le plus gros asset publié doit tenir dans les deux, ainsi que dans `MAX_ASSET_SIZE_BYTES`.
+- La mémoire de pointe d'un envoi vaut environ deux fois sa taille compressée plus trois fois sa taille décompressée. Garder `UPLOAD_MAX_INFLIGHT_BYTES_TOTAL` vers un huitième de la RAM du VPS.
+- Les bornes en vol ne refusent qu'un envoi plus gros qu'elles à lui seul : les abaisser ralentit les publications concurrentes sans les faire échouer.
+
+Réglages suggérés selon la RAM du VPS (par envoi, en vol par session et au total, décompressé) :
+
+- 1 Go : 64 Mio, 128 Mio, 128 Mio, 64 Mio.
+- 2 Go : 128 Mio, 256 Mio, 256 Mio, 128 Mio.
+- 4 Go : 256 Mio, 512 Mio, 512 Mio, 256 Mio.
+- 8 Go (recommandé) : les défauts, 512 Mio, 1 Gio, 1 Gio, 512 Mio.
+- 16 Go et plus : 1 Gio, 2 Gio, 2 Gio, 1 Gio.
+
+`UPLOAD_MAX_CHUNKS_PER_UPLOAD` se règle sur la taille du plus gros envoi attendu : environ deux morceaux par Mio.
+
 ## Configuration
 
 ### 1. Arborescence et clé d'API

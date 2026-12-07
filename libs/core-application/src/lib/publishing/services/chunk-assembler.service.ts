@@ -7,13 +7,57 @@ import { clearIntervalSafe, type IntervalHandle, setIntervalSafe } from '../../u
 interface ChunkStore {
   chunks: Map<number, Uint8Array>;
   metadata: ChunkedData['metadata'];
+  sessionId: string;
+  /** Bytes reserved for the whole upload: its announced compressed size. */
+  reservedBytes: number;
+  storedBytes: number;
   receivedAt: number;
 }
+
+/** Upload bounds. 0 disables a limit. */
+export interface ChunkAssemblerLimits {
+  maxChunksPerUpload: number;
+  maxBytesPerUpload: number;
+  /** Above it, a new upload of the session waits for in-flight bytes to be released. */
+  maxInflightBytesPerSession: number;
+  /** Above it, a new upload waits for in-flight bytes to be released. */
+  maxInflightBytesTotal: number;
+}
+
+export const DEFAULT_CHUNK_ASSEMBLER_LIMITS: ChunkAssemblerLimits = {
+  maxChunksPerUpload: 200,
+  maxBytesPerUpload: 512 * 1024 * 1024,
+  maxInflightBytesPerSession: 1024 * 1024 * 1024,
+  maxInflightBytesTotal: 1024 * 1024 * 1024,
+};
 
 export interface ChunkAssemblerOptions {
   cleanupIntervalMs?: number;
   chunkExpirationMs?: number;
+  limits?: ChunkAssemblerLimits;
 }
+
+/** Session and endpoint a chunk was sent to; its uploadId must start with `<endpoint>-<sessionId>-`. */
+export interface ChunkUploadScope {
+  sessionId: string;
+  endpoint: string;
+}
+
+/** A chunk refused before assembly: malformed (`invalid`) or over a limit (`too_large`). */
+export class ChunkUploadRejectedError extends Error {
+  constructor(
+    readonly reason: 'invalid' | 'too_large',
+    message: string
+  ) {
+    super(message);
+    this.name = 'ChunkUploadRejectedError';
+  }
+}
+
+const SAFE_UPLOAD_ID = /^[A-Za-z0-9_-]{1,200}$/;
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 /**
  * Application service for assembling and decompressing chunks
@@ -23,6 +67,9 @@ export class ChunkAssemblerService {
   private readonly chunkStores = new Map<string, ChunkStore>();
   private readonly cleanupIntervalMs: number;
   private readonly chunkExpirationMs: number;
+  private readonly limits: ChunkAssemblerLimits;
+  private waiters: Array<() => void> = [];
+  private stopped = false;
   private cleanupInterval?: IntervalHandle;
 
   constructor(
@@ -33,11 +80,12 @@ export class ChunkAssemblerService {
   ) {
     this.cleanupIntervalMs = options.cleanupIntervalMs ?? 60000; // 1 minute
     this.chunkExpirationMs = options.chunkExpirationMs ?? 600000; // 10 minutes
+    this.limits = options.limits ?? DEFAULT_CHUNK_ASSEMBLER_LIMITS;
     this.startCleanup();
   }
 
   /**
-   * Check if request contains chunk data
+   * Check if request contains chunk data (shape only: storeChunk validates the values)
    */
   isChunkedData(data: unknown): data is ChunkedData {
     return (
@@ -53,24 +101,28 @@ export class ChunkAssemblerService {
   }
 
   /**
-   * Store a chunk
+   * Validate and store a chunk. The first chunk of an upload reserves its announced size and
+   * waits while that would exceed an in-flight limit; later chunks of an admitted upload never
+   * wait, so an admitted upload can always complete. Throws ChunkUploadRejectedError; a chunk
+   * refused for an upload already stored drops that upload.
    */
-  storeChunk(chunk: ChunkedData): void {
+  async storeChunk(chunk: ChunkedData, scope: ChunkUploadScope): Promise<void> {
+    this.validate(chunk, scope);
     const { uploadId, chunkIndex } = chunk.metadata;
+    const store = await this.admit(chunk, scope.sessionId);
 
-    if (!this.chunkStores.has(uploadId)) {
-      this.chunkStores.set(uploadId, {
-        chunks: new Map(),
-        metadata: chunk.metadata,
-        receivedAt: Date.now(),
-      });
-    }
-
-    const store = this.chunkStores.get(uploadId)!;
-
-    // Decode base64 chunk
     const chunkBuffer = this.encoding.fromBase64(chunk.data);
+    const storedBytes =
+      store.storedBytes - (store.chunks.get(chunkIndex)?.length ?? 0) + chunkBuffer.length;
+    if (storedBytes > store.reservedBytes) {
+      this.deleteChunkStore(uploadId);
+      throw new ChunkUploadRejectedError(
+        'too_large',
+        `Upload ${uploadId} exceeds its announced size of ${store.reservedBytes} bytes`
+      );
+    }
     store.chunks.set(chunkIndex, chunkBuffer);
+    store.storedBytes = storedBytes;
 
     this.logger?.debug('Chunk stored', {
       uploadId,
@@ -98,7 +150,7 @@ export class ChunkAssemblerService {
   }
 
   /**
-   * Assemble and decompress all chunks
+   * Assemble and decompress all chunks. The store is dropped whatever the outcome.
    */
   async assembleAndDecompress(uploadId: string): Promise<unknown> {
     const store = this.chunkStores.get(uploadId);
@@ -106,6 +158,147 @@ export class ChunkAssemblerService {
       throw new Error(`Upload ${uploadId} not found`);
     }
 
+    try {
+      return await this.assemble(uploadId, store);
+    } finally {
+      this.deleteChunkStore(uploadId);
+    }
+  }
+
+  /**
+   * Drop a chunk store and wake the uploads waiting for in-flight bytes
+   */
+  deleteChunkStore(uploadId: string): void {
+    if (this.chunkStores.delete(uploadId)) {
+      this.wakeWaiters();
+    }
+  }
+
+  private validate(chunk: ChunkedData, scope: ChunkUploadScope): void {
+    const { uploadId, chunkIndex, totalChunks, originalSize, compressedSize } = chunk.metadata;
+    const invalid = (message: string) => new ChunkUploadRejectedError('invalid', message);
+
+    if (typeof uploadId !== 'string' || !SAFE_UPLOAD_ID.test(uploadId)) {
+      throw invalid('Chunk uploadId is missing or has unsafe characters');
+    }
+    const prefix = `${scope.endpoint}-${scope.sessionId}-`;
+    if (!uploadId.startsWith(prefix) || uploadId.length === prefix.length) {
+      throw invalid(`Upload ${uploadId} does not belong to this session and endpoint`);
+    }
+    if (typeof chunk.data !== 'string') {
+      throw invalid(`Chunk data of upload ${uploadId} is not a string`);
+    }
+    if (
+      !isCount(chunkIndex) ||
+      !isCount(totalChunks) ||
+      !isCount(originalSize) ||
+      !isCount(compressedSize) ||
+      chunkIndex >= totalChunks
+    ) {
+      throw invalid(`Chunk metadata of upload ${uploadId} is not valid`);
+    }
+    const { maxChunksPerUpload, maxBytesPerUpload } = this.limits;
+    if (maxChunksPerUpload > 0 && totalChunks > maxChunksPerUpload) {
+      throw new ChunkUploadRejectedError(
+        'too_large',
+        `Upload ${uploadId} has ${totalChunks} chunks, above the limit of ${maxChunksPerUpload}`
+      );
+    }
+    if (maxBytesPerUpload > 0 && compressedSize > maxBytesPerUpload) {
+      throw new ChunkUploadRejectedError(
+        'too_large',
+        `Upload ${uploadId} has ${compressedSize} bytes, above the limit of ${maxBytesPerUpload}`
+      );
+    }
+  }
+
+  /** Returns the store of the upload, creating it once its size fits the in-flight limits. */
+  private async admit(chunk: ChunkedData, sessionId: string): Promise<ChunkStore> {
+    const { metadata } = chunk;
+    const size = metadata.compressedSize;
+    const { maxInflightBytesPerSession: perSession, maxInflightBytesTotal: total } = this.limits;
+    if ((perSession > 0 && size > perSession) || (total > 0 && size > total)) {
+      throw new ChunkUploadRejectedError(
+        'too_large',
+        `Upload ${metadata.uploadId} has ${size} bytes, above the in-flight limit`
+      );
+    }
+
+    let waited = false;
+    for (;;) {
+      if (this.stopped) {
+        throw new Error('Chunk assembler is shut down');
+      }
+      const existing = this.chunkStores.get(metadata.uploadId);
+      if (existing) {
+        this.assertSameUpload(existing, chunk, sessionId);
+        return existing;
+      }
+
+      if (this.fits(sessionId, size)) {
+        const store: ChunkStore = {
+          chunks: new Map(),
+          metadata: { ...metadata, chunkIndex: 0 },
+          sessionId,
+          reservedBytes: size,
+          storedBytes: 0,
+          receivedAt: Date.now(),
+        };
+        this.chunkStores.set(metadata.uploadId, store);
+        return store;
+      }
+
+      if (!waited) {
+        waited = true;
+        this.logger?.debug('Upload waits for in-flight bytes to be released', {
+          uploadId: metadata.uploadId,
+          size,
+        });
+      }
+      await new Promise<void>((resolve) => {
+        this.waiters.push(resolve);
+      });
+    }
+  }
+
+  private fits(sessionId: string, size: number): boolean {
+    let sessionBytes = 0;
+    let totalBytes = 0;
+    for (const store of this.chunkStores.values()) {
+      totalBytes += store.reservedBytes;
+      if (store.sessionId === sessionId) sessionBytes += store.reservedBytes;
+    }
+    const { maxInflightBytesPerSession: perSession, maxInflightBytesTotal: total } = this.limits;
+    return (
+      (perSession === 0 || sessionBytes + size <= perSession) &&
+      (total === 0 || totalBytes + size <= total)
+    );
+  }
+
+  private assertSameUpload(store: ChunkStore, chunk: ChunkedData, sessionId: string): void {
+    const a = store.metadata;
+    const b = chunk.metadata;
+    if (
+      store.sessionId !== sessionId ||
+      a.totalChunks !== b.totalChunks ||
+      a.originalSize !== b.originalSize ||
+      a.compressedSize !== b.compressedSize
+    ) {
+      this.deleteChunkStore(b.uploadId);
+      throw new ChunkUploadRejectedError(
+        'invalid',
+        `Chunk ${b.chunkIndex} of upload ${b.uploadId} conflicts with the upload metadata`
+      );
+    }
+  }
+
+  private wakeWaiters(): void {
+    const waiters = this.waiters;
+    this.waiters = [];
+    waiters.forEach((wake) => wake());
+  }
+
+  private async assemble(uploadId: string, store: ChunkStore): Promise<unknown> {
     const { totalChunks, compressedSize, originalSize } = store.metadata;
 
     // Assemble chunks in order
@@ -164,13 +357,6 @@ export class ChunkAssemblerService {
   }
 
   /**
-   * Delete chunk store after successful assembly
-   */
-  deleteChunkStore(uploadId: string): void {
-    this.chunkStores.delete(uploadId);
-  }
-
-  /**
    * Start cleanup interval
    */
   private startCleanup(): void {
@@ -203,6 +389,7 @@ export class ChunkAssemblerService {
     }
 
     if (cleaned > 0) {
+      this.wakeWaiters();
       this.logger?.debug('Cleanup completed', { cleaned, remaining: this.chunkStores.size });
     }
   }
@@ -231,7 +418,9 @@ export class ChunkAssemblerService {
       clearIntervalSafe(this.cleanupInterval);
       this.cleanupInterval = undefined;
     }
+    this.stopped = true;
     this.chunkStores.clear();
+    this.wakeWaiters();
     this.logger?.debug('ChunkAssemblerService shutdown complete');
   }
 }

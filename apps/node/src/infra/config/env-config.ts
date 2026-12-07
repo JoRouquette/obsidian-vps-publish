@@ -226,6 +226,42 @@ export class EnvConfig {
     return raw !== '' && Number.isFinite(val) && val >= 0 ? val : 5 * 1024 * 1024;
   }
 
+  /** A non-negative integer env value, 0 included; the fallback otherwise. */
+  private static nonNegativeInteger(value: string | undefined, fallback: number): number {
+    const raw = this.norm(value);
+    const val = Number(raw);
+    return raw !== '' && Number.isSafeInteger(val) && val >= 0 ? val : fallback;
+  }
+
+  /** Chunks an upload may announce; a larger upload is refused. 0 disables. Default: 200 */
+  static uploadMaxChunksPerUpload(): number {
+    return this.nonNegativeInteger(process.env.UPLOAD_MAX_CHUNKS_PER_UPLOAD, 200);
+  }
+
+  /** Compressed bytes an upload may announce; a larger one is refused. 0 disables. Default: 512 MiB */
+  static uploadMaxBytesPerUpload(): number {
+    return this.nonNegativeInteger(process.env.UPLOAD_MAX_BYTES_PER_UPLOAD, 512 * 1024 * 1024);
+  }
+
+  /**
+   * Compressed bytes a session may hold in uploads being received; a new upload above it waits.
+   * 0 disables. Default: 1 GiB
+   */
+  static uploadMaxInflightBytesPerSession(): number {
+    return this.nonNegativeInteger(
+      process.env.UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION,
+      1024 * 1024 * 1024
+    );
+  }
+
+  /**
+   * Compressed bytes all sessions may hold in uploads being received; a new upload above it
+   * waits. 0 disables. Default: 1 GiB
+   */
+  static uploadMaxInflightBytesTotal(): number {
+    return this.nonNegativeInteger(process.env.UPLOAD_MAX_INFLIGHT_BYTES_TOTAL, 1024 * 1024 * 1024);
+  }
+
   static finalizationSseEnabled(): boolean {
     const val = this.norm(process.env.FINALIZATION_SSE_ENABLED).toLowerCase();
     if (val === 'false' || val === '0') return false;
