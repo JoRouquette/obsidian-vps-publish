@@ -7,6 +7,7 @@ const NO_LIMITS = {
   maxBytesPerUpload: 0,
   maxInflightBytesPerSession: 0,
   maxInflightBytesTotal: 0,
+  maxDecompressedBytes: 0,
 };
 
 const gzipped = gzipSync(Buffer.from(JSON.stringify({ notes: [] })));
@@ -76,5 +77,12 @@ describe('ChunkedUploadMiddleware', () => {
     await expect(
       run(middleware, '/session/s1/assets/upload', chunkBody('assets-s1-guid', { totalChunks: 2 }))
     ).resolves.toMatchObject({ status: 413, next: false });
+  });
+
+  it('answers 413 to an upload whose decompressed size exceeds the limit', async () => {
+    middleware = new ChunkedUploadMiddleware(undefined, { ...NO_LIMITS, maxDecompressedBytes: 4 });
+    await expect(
+      run(middleware, '/session/s1/notes/upload', chunkBody('notes-s1-guid'))
+    ).resolves.toMatchObject({ status: 413, next: false, json: { status: 'upload_too_large' } });
   });
 });

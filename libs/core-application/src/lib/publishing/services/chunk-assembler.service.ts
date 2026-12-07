@@ -1,5 +1,9 @@
 import type { ChunkedData } from '@core-domain/entities/chunked-data';
-import type { CompressionPort, EncodingPort } from '@core-domain/ports/compression-port';
+import {
+  type CompressionPort,
+  DecompressedSizeExceededError,
+  type EncodingPort,
+} from '@core-domain/ports/compression-port';
 import type { LoggerPort } from '@core-domain/ports/logger-port';
 
 import { clearIntervalSafe, type IntervalHandle, setIntervalSafe } from '../../utils/timers.util';
@@ -22,6 +26,8 @@ export interface ChunkAssemblerLimits {
   maxInflightBytesPerSession: number;
   /** Above it, a new upload waits for in-flight bytes to be released. */
   maxInflightBytesTotal: number;
+  /** Decompressed size of an upload; above it, the upload is refused. */
+  maxDecompressedBytes: number;
 }
 
 export const DEFAULT_CHUNK_ASSEMBLER_LIMITS: ChunkAssemblerLimits = {
@@ -29,6 +35,7 @@ export const DEFAULT_CHUNK_ASSEMBLER_LIMITS: ChunkAssemblerLimits = {
   maxBytesPerUpload: 512 * 1024 * 1024,
   maxInflightBytesPerSession: 1024 * 1024 * 1024,
   maxInflightBytesTotal: 1024 * 1024 * 1024,
+  maxDecompressedBytes: 512 * 1024 * 1024,
 };
 
 export interface ChunkAssemblerOptions {
@@ -330,7 +337,9 @@ export class ChunkAssemblerService {
 
     // Decompress
     try {
-      const decompressed = await this.compression.decompress(compressed);
+      const decompressed = await this.compression.decompress(compressed, {
+        maxBytes: this.limits.maxDecompressedBytes,
+      });
 
       this.logger?.debug('Data decompressed', {
         uploadId,
@@ -344,6 +353,12 @@ export class ChunkAssemblerService {
 
       return data;
     } catch (error) {
+      if (error instanceof DecompressedSizeExceededError) {
+        throw new ChunkUploadRejectedError(
+          'too_large',
+          `Upload ${uploadId} decompresses to more than the limit of ${error.maxBytes} bytes`
+        );
+      }
       this.logger?.error('Decompression failed', {
         uploadId,
         error,

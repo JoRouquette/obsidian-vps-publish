@@ -170,6 +170,11 @@ describe('EnvConfig', () => {
       1024 ** 3,
     ],
     ['UPLOAD_MAX_INFLIGHT_BYTES_TOTAL', () => EnvConfig.uploadMaxInflightBytesTotal(), 1024 ** 3],
+    [
+      'UPLOAD_MAX_DECOMPRESSED_BYTES',
+      () => EnvConfig.uploadMaxDecompressedBytes(),
+      512 * 1024 ** 2,
+    ],
   ])('%s', (name, read, fallback) => {
     it('has its documented default', () => {
       delete process.env[name];
