@@ -18,6 +18,11 @@ export interface SessionFinalizationResult {
   /** Unique revision identifier for this publication. */
   contentRevision?: string;
   finalizationTimings?: Partial<Record<FinalizationPhase, number>>;
+  /**
+   * Set when the publication succeeded but something after the promotion went wrong or does not
+   * match (cache invalidation, search index, upload counts). Absent on a clean success.
+   */
+  warnings?: string[];
 }
 
 /**
