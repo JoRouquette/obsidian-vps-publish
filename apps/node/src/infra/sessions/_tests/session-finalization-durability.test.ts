@@ -8,6 +8,7 @@ import {
   type ManifestPage,
   type Session,
   Slug,
+  StaleBaseRevisionError,
 } from '@core-domain';
 
 import { ManifestFileSystem } from '../../filesystem/manifest-file-system';
@@ -658,6 +659,23 @@ describe('SessionFinalizationJobService - durable state', () => {
       expect(staging.readPromotionIntent).toHaveBeenCalledWith('s1');
       expect(staging.promoteSession.mock.calls[0][4]).toBe('rev-kept');
       expect(service.getJobStatus(jobId)?.result?.contentRevision).toBe('rev-kept');
+    });
+
+    it('fails the session with a publish-again message when its base revision is stale', async () => {
+      stubSuccessfulSteps();
+      stored.set('s1', baseSession('s1', { baseRevision: 'rev-0' }));
+      staging.promoteSession.mockRejectedValue(new StaleBaseRevisionError('rev-0', 'rev-9'));
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await expect(service.waitForJob(jobId, 5000)).rejects.toThrow(/publish again/);
+
+      expect(staging.promoteSession.mock.calls[0][5]).toMatchObject({ baseRevision: 'rev-0' });
+      expect(stored.get('s1')?.finalization).toMatchObject({
+        state: 'failed',
+        error: expect.stringMatching(/^STALE_BASE_REVISION: .*publish again/),
+      });
+      expect(service.getJobStatus(jobId)?.error).toMatch(/^STALE_BASE_REVISION: /);
     });
 
     it('keeps the staging when the job fails, so that a replay can promote again', async () => {

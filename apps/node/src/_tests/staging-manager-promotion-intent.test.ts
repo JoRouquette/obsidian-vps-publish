@@ -2,6 +2,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { StaleBaseRevisionError } from '@core-domain';
+
 import { StagingManager } from '../infra/filesystem/staging-manager';
 
 /**
@@ -163,5 +165,74 @@ describe('StagingManager - promotion intent and order', () => {
     expect(leftovers).toEqual([]);
     expect(await exists(intentPath())).toBe(false);
     expect(await exists(path.join(contentRoot, 'gone.html'))).toBe(false);
+  });
+
+  describe('base revision check', () => {
+    const promoteOn = (sessionId: string, baseRevision: string | undefined, target: string) =>
+      staging.promoteSession(sessionId, ROUTES, undefined, undefined, target, {
+        keepStaging: true,
+        baseRevision,
+      });
+
+    it('refuses the second of two sessions opened on the same revision, writing nothing', async () => {
+      // Second session, opened on rev-0 too, publishes /other.
+      const otherStaging = staging.contentStagingPath('s2');
+      await fs.mkdir(otherStaging, { recursive: true });
+      await fs.mkdir(staging.assetsStagingPath('s2'), { recursive: true });
+      await fs.writeFile(
+        path.join(otherStaging, '_manifest.json'),
+        JSON.stringify({
+          sessionId: 's2',
+          createdAt: '2026-12-02T10:00:00.000Z',
+          lastUpdatedAt: '2026-12-02T10:00:00.000Z',
+          pages: [page('/other')],
+        })
+      );
+      await fs.writeFile(path.join(otherStaging, 'other.html'), 'other');
+
+      await promoteOn(SESSION, 'rev-0', 'rev-1');
+      const before = await fs.readFile(path.join(contentRoot, '_manifest.json'), 'utf8');
+
+      const refused = staging.promoteSession(
+        's2',
+        ['/keep', '/other'],
+        undefined,
+        undefined,
+        'rev-2',
+        {
+          keepStaging: true,
+          baseRevision: 'rev-0',
+        }
+      );
+      await expect(refused).rejects.toBeInstanceOf(StaleBaseRevisionError);
+      await expect(refused).rejects.toThrow(/publish again/);
+
+      expect(await fs.readFile(path.join(contentRoot, '_manifest.json'), 'utf8')).toBe(before);
+      expect(await exists(path.join(contentRoot, 'other.html'))).toBe(false);
+      expect(await exists(path.join(contentRoot, 'new.html'))).toBe(true);
+      expect(await exists(intentPath())).toBe(false);
+    });
+
+    it('accepts the replay of the session after a stop that followed the manifest', async () => {
+      crashOnManifestRename(true);
+      await expect(promoteOn(SESSION, 'rev-0', 'rev-1')).rejects.toThrow('process killed');
+      jest.restoreAllMocks();
+      expect(await staging.readPromotionIntent(SESSION)).toMatchObject({
+        baseRevision: 'rev-0',
+        targetRevision: 'rev-1',
+      });
+
+      // Production is now rev-1, the base is still rev-0: the intent of this session covers it.
+      await promoteOn(SESSION, 'rev-0', 'rev-1');
+
+      expect((await readManifest()).contentRevision).toBe('rev-1');
+      expect(await exists(intentPath())).toBe(false);
+    });
+
+    it('does not check a session without base revision', async () => {
+      await promoteOn(SESSION, undefined, 'rev-1');
+
+      expect((await readManifest()).contentRevision).toBe('rev-1');
+    });
   });
 });

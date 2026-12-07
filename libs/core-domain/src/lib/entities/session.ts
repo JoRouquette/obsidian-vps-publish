@@ -81,6 +81,11 @@ export interface Session {
    * Undefined for an older plugin.
    */
   vaultPaths?: string[];
+  /**
+   * `contentRevision` of production when the session was created. The promotion refuses the
+   * session if production changed since. Undefined (older session, no revision yet): no check.
+   */
+  baseRevision?: string;
   /** Set once the session is finished and its finalization job is queued. */
   finalization?: SessionFinalization;
 }

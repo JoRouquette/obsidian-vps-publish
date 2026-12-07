@@ -9,6 +9,7 @@ import {
   type PipelineSignature,
   type PromotionStats,
   type SiteLocale,
+  StaleBaseRevisionError,
 } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
@@ -131,6 +132,9 @@ export class StagingManager {
    * @param options.keepStaging - Leave the content and assets staging in place. The caller then
    *   owns the release (`releaseStaging`): a promotion that is replayed after an interruption
    *   needs the assets staging, or the asset sync would treat every production asset as obsolete.
+   * @param options.baseRevision - Production revision the session was created on. When production
+   *   moved since (and this is not the replay of the session's own promotion), the promotion throws
+   *   `StaleBaseRevisionError` before writing anything. Undefined: no check.
    * @returns PromotionStats with deduplication metrics
    */
   async promoteSession(
@@ -139,7 +143,7 @@ export class StagingManager {
     pipelineSignature?: unknown,
     locale?: SiteLocale,
     contentRevision?: string,
-    options?: { keepStaging?: boolean }
+    options?: { keepStaging?: boolean; baseRevision?: string }
   ): Promise<PromotionStats> {
     const stagingContent = this.contentStagingPath(sessionId);
     const stagingAssets = this.assetsStagingPath(sessionId);
@@ -161,6 +165,19 @@ export class StagingManager {
       // Step 1: Load manifests BEFORE any filesystem operations
       const productionManifest = await this.loadManifestFromProduction();
       const stagingManifest = await this.loadManifestFromStaging(sessionId);
+      const previousIntent = await this.readPromotionIntent(sessionId);
+
+      // Step 1.5: Refuse a session built on an older production. The replay of this session's
+      // interrupted promotion is exempt: production then holds its base or its target revision.
+      const baseRevision = options?.baseRevision ?? previousIntent?.baseRevision;
+      const productionRevision = productionManifest?.contentRevision;
+      const isReplay =
+        previousIntent !== null &&
+        (productionRevision === previousIntent.targetRevision ||
+          productionRevision === previousIntent.baseRevision);
+      if (baseRevision !== undefined && productionRevision !== baseRevision && !isReplay) {
+        throw new StaleBaseRevisionError(baseRevision, productionRevision);
+      }
 
       if (!stagingManifest) {
         throw new Error(`Staging manifest not found for session ${sessionId}`);
@@ -238,7 +255,6 @@ export class StagingManager {
       // Step 4: Record the intent before any write to production. Order from here on: copy,
       // manifest, removals, assets. A stop leaves a superset of the old site that a replay of
       // the same session completes (it still deletes the routes the first run had to remove).
-      const previousIntent = await this.readPromotionIntent(sessionId);
       const deletedRoutes = [
         ...new Set([
           ...(previousIntent?.deletedRoutes ?? []),
@@ -252,7 +268,7 @@ export class StagingManager {
         JSON.stringify(
           {
             sessionId,
-            baseRevision: previousIntent?.baseRevision,
+            baseRevision,
             targetRevision: contentRevision,
             deletedRoutes,
           } satisfies PromotionIntent,
@@ -478,6 +494,7 @@ export class StagingManager {
         canonicalMap?: Record<string, string>;
         assets?: unknown[];
         pipelineSignature?: unknown;
+        contentRevision?: string;
       };
 
       // Deserialize dates for pages
@@ -506,6 +523,7 @@ export class StagingManager {
         canonicalMap: this.normalizeRouteMap(parsed.canonicalMap),
         assets,
         pipelineSignature: parsed.pipelineSignature as PipelineSignature | undefined,
+        contentRevision: parsed.contentRevision,
       };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
