@@ -393,6 +393,7 @@ export function createApp(rootLogger?: LoggerPort) {
       finalizationRealtimeEnabled: EnvConfig.finalizationSseEnabled(),
       logger: rootLogger,
       sessionLocks,
+      uploadAcknowledgements: sessionRepository,
     })
   );
 

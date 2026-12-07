@@ -8,6 +8,9 @@ import { resolveWithinRoot } from '../utils/path-utils.util';
 import { assertSafeId, isSafeId } from '../utils/safe-id.util';
 import { readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
 
+/** `<sessionId>.uploads.json`: acknowledged uploads of a session, never a session file. */
+const UPLOADS_SUFFIX = '.uploads.json';
+
 export class FileSystemSessionRepository implements SessionRepository {
   constructor(
     private readonly sessionRoot: string,
@@ -129,9 +132,48 @@ export class FileSystemSessionRepository implements SessionRepository {
     await writeFileAtomic(filePath, payload);
   }
 
-  /** Removes the session file; an absent file is not an error. */
+  /** Removes the session file and its acknowledged uploads; an absent file is not an error. */
   async delete(sessionId: string): Promise<void> {
+    await fs.rm(this.getUploadsFilePath(sessionId), { force: true });
     await fs.rm(this.getSessionFilePath(sessionId), { force: true });
+  }
+
+  /**
+   * Acknowledged uploads (one uploadId per batch fully processed) live in a file apart, so the
+   * session file keeps its shape. Read-modify-write: the caller holds the session lock.
+   */
+  async recordUpload(sessionId: string, uploadId: string): Promise<void> {
+    const uploadIds = await this.listUploads(sessionId);
+    if (uploadIds.includes(uploadId)) return;
+    await fs.mkdir(this.sessionRoot, { recursive: true });
+    await writeFileAtomic(
+      this.getUploadsFilePath(sessionId),
+      JSON.stringify(
+        { schemaVersion: SCHEMA_VERSION, uploadIds: [...uploadIds, uploadId] },
+        null,
+        2
+      )
+    );
+  }
+
+  async listUploads(sessionId: string): Promise<string[]> {
+    const filePath = this.getUploadsFilePath(sessionId);
+    try {
+      const { uploadIds } = readVersioned(
+        JSON.parse(await fs.readFile(filePath, 'utf-8')) as { uploadIds?: unknown }
+      );
+      return Array.isArray(uploadIds)
+        ? uploadIds.filter((id): id is string => typeof id === 'string')
+        : [];
+    } catch (err: unknown) {
+      if ((err as { code?: string } | undefined)?.code === 'ENOENT') return [];
+      throw err;
+    }
+  }
+
+  private getUploadsFilePath(sessionId: string): string {
+    assertSafeId(sessionId, 'session id');
+    return resolveWithinRoot(this.sessionRoot, `${sessionId}${UPLOADS_SUFFIX}`);
   }
 
   /** Finished sessions whose finalization was queued or running when the process stopped. */
@@ -157,7 +199,11 @@ export class FileSystemSessionRepository implements SessionRepository {
     const sessions = await Promise.all(
       entries
         .filter(
-          (entry) => entry.isFile() && entry.name.endsWith('.json') && !entry.name.startsWith('_')
+          (entry) =>
+            entry.isFile() &&
+            entry.name.endsWith('.json') &&
+            !entry.name.endsWith(UPLOADS_SUFFIX) &&
+            !entry.name.startsWith('_')
         )
         .map(async (entry) => {
           try {

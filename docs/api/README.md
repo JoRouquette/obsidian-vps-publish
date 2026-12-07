@@ -42,6 +42,11 @@ Le backend Node.js/Express :
 5. **`POST /api/session/:sessionId/abort`**
    - Annule la session et supprime le staging
 
+6. **`GET /api/session/:sessionId/uploads`** (clé d'API, comme les autres routes de session)
+   - Rend `{ sessionId, uploadIds }` : l'`uploadId` de chaque batch découpé (notes ou assets) que le serveur a entièrement traité dans la session (`404 session_not_found` pour une session inconnue)
+   - Les accusés sont écrits dans `<SESSIONS_ROOT>/<sessionId>.uploads.json` (écriture atomique), à part du fichier de session, dont la forme ne change pas ; la suppression de la session (rétention) supprime aussi ce fichier
+   - Le plugin nomme un batch d'après son contenu et, quand il envoie dans une session, saute les batchs déjà accusés ; un serveur sans la route (404) est ignoré et tous les batchs sont envoyés. Une session reprise dont la révision de base est périmée échoue toujours à la finalisation, comme avant
+
 ## Phases de finalisation
 
 Les phases backend stables exposÃ©es via SSE et polling sont :

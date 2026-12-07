@@ -109,6 +109,8 @@ export class ChunkedUploadMiddleware {
       // All chunks received - assemble and decompress (the store is dropped either way)
       this.logger?.debug('All chunks received, assembling', { uploadId });
       req.body = await this.assembler.assembleAndDecompress(uploadId);
+      // The route acknowledges the batch under this id once it is processed (resumable upload).
+      res.locals.uploadId = uploadId;
       this.logger?.debug('Upload reassembled successfully', { uploadId });
     } catch (error) {
       if (error instanceof ChunkUploadRejectedError) {

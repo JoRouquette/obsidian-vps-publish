@@ -9,15 +9,11 @@ const makeLogger = () =>
     error: jest.fn(),
   }) as any;
 
-const makeGuidGenerator = () =>
-  ({
-    generateGuid: jest.fn().mockReturnValue('test-guid-123'),
-  }) as any;
-
 describe('NotesUploaderAdapter', () => {
   const sessionClient = {
     uploadNotes: jest.fn(),
     uploadChunk: jest.fn().mockResolvedValue(undefined),
+    getUploadedBatchIds: jest.fn(),
   } as any;
   const sampleNote = {
     noteId: 'n1',
@@ -40,28 +36,55 @@ describe('NotesUploaderAdapter', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    sessionClient.getUploadedBatchIds.mockResolvedValue([]);
+  });
+
+  describe('resumed session', () => {
+    const uploadIdsSent = () =>
+      sessionClient.uploadChunk.mock.calls.map(([, chunk]: any[]) => chunk.metadata.uploadId);
+
+    it('names a batch after its content, so a resumed upload finds it again', async () => {
+      await new NotesUploaderAdapter(sessionClient, 's1', makeLogger(), 10_000).upload([
+        sampleNote,
+      ] as any);
+      await new NotesUploaderAdapter(sessionClient, 's1', makeLogger(), 10_000).upload([
+        sampleNote,
+      ] as any);
+
+      const [first, second] = uploadIdsSent();
+      expect(first).toMatch(/^notes-s1-[0-9a-f]{32}$/);
+      expect(second).toBe(first);
+    });
+
+    it('skips the batches the server already acknowledged and still counts them', async () => {
+      await new NotesUploaderAdapter(sessionClient, 's1', makeLogger(), 10_000).upload([
+        sampleNote,
+      ] as any);
+      const [acknowledged] = uploadIdsSent();
+      sessionClient.uploadChunk.mockClear();
+      sessionClient.getUploadedBatchIds.mockResolvedValue([acknowledged]);
+      const progress = { advance: jest.fn() };
+
+      await expect(
+        new NotesUploaderAdapter(sessionClient, 's1', makeLogger(), 10_000, progress as any).upload(
+          [sampleNote] as any
+        )
+      ).resolves.toBe(true);
+
+      expect(sessionClient.getUploadedBatchIds).toHaveBeenCalledWith('s1');
+      expect(sessionClient.uploadChunk).not.toHaveBeenCalled();
+      expect(progress.advance).toHaveBeenCalledWith(1);
+    });
   });
 
   it('retourne false si aucune note', async () => {
-    const adapter = new NotesUploaderAdapter(
-      sessionClient,
-      's1',
-      makeGuidGenerator(),
-      makeLogger(),
-      1000
-    );
+    const adapter = new NotesUploaderAdapter(sessionClient, 's1', makeLogger(), 1000);
     await expect(adapter.upload([] as any)).resolves.toBe(false);
     expect(sessionClient.uploadNotes).not.toHaveBeenCalled();
   });
 
   it('uploade les notes en batch', async () => {
-    const adapter = new NotesUploaderAdapter(
-      sessionClient,
-      's1',
-      makeGuidGenerator(),
-      makeLogger(),
-      10_000
-    );
+    const adapter = new NotesUploaderAdapter(sessionClient, 's1', makeLogger(), 10_000);
     await adapter.upload([sampleNote, sampleNote]);
     // Should upload via chunks
     expect(sessionClient.uploadChunk).toHaveBeenCalled();
@@ -72,13 +95,7 @@ describe('NotesUploaderAdapter', () => {
   });
 
   it('reuses cached batch plans between getBatchInfo and upload', async () => {
-    const adapter = new NotesUploaderAdapter(
-      sessionClient,
-      's1',
-      makeGuidGenerator(),
-      makeLogger(),
-      10_000
-    );
+    const adapter = new NotesUploaderAdapter(sessionClient, 's1', makeLogger(), 10_000);
     const notes = [
       sampleNote,
       {
@@ -102,7 +119,6 @@ describe('NotesUploaderAdapter', () => {
     const adapter = new NotesUploaderAdapter(
       sessionClient,
       's1',
-      makeGuidGenerator(),
       makeLogger(),
       10_000,
       undefined,

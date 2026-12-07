@@ -41,6 +41,11 @@ The Node.js/Express backend:
 5. **`POST /api/session/:sessionId/abort`**
    - Cancels the session and removes staging state
 
+6. **`GET /api/session/:sessionId/uploads`** (API key, like the other session routes)
+   - Returns `{ sessionId, uploadIds }`: the `uploadId` of every chunked notes or assets batch the server fully processed in the session (`404 session_not_found` for an unknown session)
+   - The acknowledgements live in `<SESSIONS_ROOT>/<sessionId>.uploads.json` (atomic write), apart from the session file, whose shape does not change; deleting the session (retention) deletes this file too
+   - The plugin names a batch after its content and, when it uploads into a session, skips the batches already acknowledged; a server without the route (404) is ignored and every batch is sent. A resumed session whose base revision is stale still fails at finalization, as before
+
 ## Finalization phases
 
 The backend exposes these stable phases over SSE and polling:

@@ -420,6 +420,63 @@ describe('SessionApiClient', () => {
     });
   });
 
+  describe('acknowledged batches of a resumed session', () => {
+    const clientAnswering = async (response: unknown, logger = mockLogger()) => {
+      const requestUrl = jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '{}' });
+      const handler = { handleResponseAsync: jest.fn().mockResolvedValue(response) };
+      jest.doMock('obsidian', () => ({ requestUrl }));
+      const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+      return { client: new Client('http://api', 'k', handler as any, logger), requestUrl, logger };
+    };
+
+    it('reads the acknowledged uploadIds with the API key', async () => {
+      const { client, requestUrl } = await clientAnswering(
+        responseOk('{"sessionId":"s42","uploadIds":["notes-s42-a","assets-s42-b"]}')
+      );
+
+      await expect(client.getUploadedBatchIds('s42')).resolves.toEqual([
+        'notes-s42-a',
+        'assets-s42-b',
+      ]);
+      expect(requestUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: 'http://api/api/session/s42/uploads',
+          method: 'GET',
+          headers: expect.objectContaining({ 'x-api-key': 'k' }),
+        })
+      );
+    });
+
+    it('ignores without error a server that does not know the route (404)', async () => {
+      const { client, logger } = await clientAnswering({
+        isError: true,
+        error: new Error('HTTP Error 404 Not Found'),
+        httpStatus: '404 Not Found',
+        text: 'Cannot GET /api/session/s42/uploads',
+      });
+
+      await expect(client.getUploadedBatchIds('s42')).resolves.toEqual([]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('resends every batch when the acknowledgements cannot be read', async () => {
+      const { client, logger } = await clientAnswering({
+        isError: true,
+        error: new Error('HTTP Error 500'),
+        httpStatus: '500 Internal Server Error',
+      });
+
+      await expect(client.getUploadedBatchIds('s42')).resolves.toEqual([]);
+      expect(logger.warn).toHaveBeenCalled();
+    });
+
+    it('resends every batch when the answer is malformed', async () => {
+      const { client } = await clientAnswering(responseOk('{"uploadIds":[1]}'));
+
+      await expect(client.getUploadedBatchIds('s42')).resolves.toEqual([]);
+    });
+  });
+
   it('uses the correct abortSession endpoint', async () => {
     const requestUrl = jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '{}' });
     const handler = {
