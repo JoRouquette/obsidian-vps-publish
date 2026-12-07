@@ -146,10 +146,11 @@ describe('StagingManager - promotion intent and order', () => {
     expect(await exists(path.join(contentRoot, 'keep.html'))).toBe(true);
     expect(await exists(path.join(contentRoot, 'new.html'))).toBe(true);
     expect(await exists(path.join(assetsRoot, 'new.png'))).toBe(true);
+    await staging.releaseStaging(SESSION);
     expect(await exists(intentPath())).toBe(false);
   });
 
-  it('writes the production manifest atomically, versioned, and removes the intent', async () => {
+  it('writes the production manifest atomically, versioned, and frees the intent on release', async () => {
     const rename = jest.spyOn(fs, 'rename');
 
     await promote();
@@ -163,6 +164,9 @@ describe('StagingManager - promotion intent and order', () => {
     expect(manifest.contentRevision).toBe('rev-1');
     const leftovers = (await fs.readdir(contentRoot)).filter((name) => name.endsWith('.tmp'));
     expect(leftovers).toEqual([]);
+    // Kept until the caller records the end of the job: a restart in between replays it.
+    expect(await exists(intentPath())).toBe(true);
+    await staging.releaseStaging(SESSION);
     expect(await exists(intentPath())).toBe(false);
     expect(await exists(path.join(contentRoot, 'gone.html'))).toBe(false);
   });
@@ -210,7 +214,6 @@ describe('StagingManager - promotion intent and order', () => {
       expect(await fs.readFile(path.join(contentRoot, '_manifest.json'), 'utf8')).toBe(before);
       expect(await exists(path.join(contentRoot, 'other.html'))).toBe(false);
       expect(await exists(path.join(contentRoot, 'new.html'))).toBe(true);
-      expect(await exists(intentPath())).toBe(false);
     });
 
     it('accepts the replay of the session after a stop that followed the manifest', async () => {
@@ -226,7 +229,26 @@ describe('StagingManager - promotion intent and order', () => {
       await promoteOn(SESSION, 'rev-0', 'rev-1');
 
       expect((await readManifest()).contentRevision).toBe('rev-1');
+      await staging.releaseStaging(SESSION);
       expect(await exists(intentPath())).toBe(false);
+    });
+
+    it('replays idempotently a complete promotion whose end was not recorded', async () => {
+      await promoteOn(SESSION, 'rev-0', 'rev-1');
+      // Restart before `completed`: staging and intent are still there, production is rev-1.
+      await promoteOn(SESSION, 'rev-0', 'rev-1');
+
+      expect((await readManifest()).contentRevision).toBe('rev-1');
+      await staging.releaseStaging(SESSION);
+      expect(await exists(intentPath())).toBe(false);
+    });
+
+    it('does not remove the intent of another session on release', async () => {
+      await promoteOn(SESSION, 'rev-0', 'rev-1');
+
+      await staging.releaseStaging('s2');
+
+      expect(await exists(intentPath())).toBe(true);
     });
 
     it('does not check a session without base revision', async () => {

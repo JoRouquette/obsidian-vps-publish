@@ -352,8 +352,11 @@ export class StagingManager {
       );
       await this.synchronizeAssets(stagingAssets, referencedAssetPaths);
 
-      // Step 9: Promotion complete, nothing left for a replay to finish
-      await fs.rm(intentPath, { force: true });
+      // Step 9: Without keepStaging the caller has no later step: nothing left for a replay.
+      // With it, the intent stays until `releaseStaging`, so a stop before `completed` replays.
+      if (!options?.keepStaging) {
+        await fs.rm(intentPath, { force: true });
+      }
 
       // Calculate promotion statistics for observability
       const finalAssetsCount = finalManifest.assets?.length ?? 0;
@@ -404,9 +407,12 @@ export class StagingManager {
     }
   }
 
-  /** Removes the content and assets staging of a session whose promotion is recorded as done. */
+  /** Removes the staging and the promotion intent of a session whose promotion is recorded done. */
   async releaseStaging(sessionId: string): Promise<void> {
     await this.cleanupStaging(sessionId);
+    if (await this.readPromotionIntent(sessionId)) {
+      await fs.rm(path.join(this.contentRoot, PROMOTION_INTENT_FILE), { force: true });
+    }
     this.logger?.debug('Staging released', { sessionId });
   }
 
