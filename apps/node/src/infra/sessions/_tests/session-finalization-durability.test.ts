@@ -81,6 +81,7 @@ describe('SessionFinalizationJobService - durable state', () => {
     staging = {
       promoteSession: jest.fn().mockResolvedValue(undefined),
       releaseStaging: jest.fn().mockResolvedValue(undefined),
+      readPromotionIntent: jest.fn().mockResolvedValue(null),
       contentRootPath: '/tmp/test-content-durability',
       contentStagingPath: jest.fn().mockReturnValue('/tmp/test-content-durability/.staging/s1'),
     } as unknown as jest.Mocked<StagingManager>;
@@ -641,6 +642,22 @@ describe('SessionFinalizationJobService - durable state', () => {
       );
       expect(staging.releaseStaging).toHaveBeenCalledWith('s1');
       expect(stateWhenReleased).toBe('completed');
+    });
+
+    it('reuses the target revision of an interrupted promotion of the session', async () => {
+      stubSuccessfulSteps();
+      staging.readPromotionIntent.mockResolvedValue({
+        sessionId: 's1',
+        targetRevision: 'rev-kept',
+      });
+      const service = buildService();
+
+      const jobId = await service.queueFinalization('s1');
+      await service.waitForJob(jobId, 5000);
+
+      expect(staging.readPromotionIntent).toHaveBeenCalledWith('s1');
+      expect(staging.promoteSession.mock.calls[0][4]).toBe('rev-kept');
+      expect(service.getJobStatus(jobId)?.result?.contentRevision).toBe('rev-kept');
     });
 
     it('keeps the staging when the job fails, so that a replay can promote again', async () => {

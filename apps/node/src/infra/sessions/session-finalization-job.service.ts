@@ -446,7 +446,10 @@ export class SessionFinalizationJobService {
    */
   private async executeJob(job: FinalizationJob): Promise<void> {
     const startTime = Date.now();
-    const contentRevision = randomUUID();
+    // A replay of an interrupted promotion keeps the revision it was writing.
+    const contentRevision =
+      (await this.stagingManager.readPromotionIntent(job.sessionId))?.targetRevision ??
+      randomUUID();
     let activePhase: FinalizationPhase = 'queued';
     let activePhaseStartedAt = job.createdAt.getTime();
 

@@ -12,8 +12,26 @@ import {
 } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
+import { writeFileAtomic } from '../utils/atomic-write.util';
 import { assertSafeId } from '../utils/safe-id.util';
+import { SCHEMA_VERSION } from '../utils/schema-version.util';
 import { sessionNotesRoot } from './session-notes-file.storage';
+
+/**
+ * Written in the content root before a promotion touches it, removed once the promotion is
+ * complete. A replay of the same session reuses its target revision and its removed routes.
+ * The dot name keeps it out of `/content` (static server ignores dotfiles).
+ */
+export interface PromotionIntent {
+  sessionId: string;
+  /** Production revision the session was built on (filled by the base revision check). */
+  baseRevision?: string;
+  targetRevision?: string;
+  /** Routes removed by the promotion: a replay that finds the new manifest must still delete them. */
+  deletedRoutes?: string[];
+}
+
+const PROMOTION_INTENT_FILE = '.promotion-intent.json';
 
 /**
  * Gère le cycle de vie du répertoire de staging pour une session.
@@ -217,51 +235,42 @@ export class StagingManager {
         });
       }
 
-      // Step 4: Delete HTML files for deleted pages
-      if (deletedPages.length > 0) {
-        this.logger?.info('Deleting HTML files for removed pages', {
-          sessionId,
-          count: deletedPages.length,
-        });
+      // Step 4: Record the intent before any write to production. Order from here on: copy,
+      // manifest, removals, assets. A stop leaves a superset of the old site that a replay of
+      // the same session completes (it still deletes the routes the first run had to remove).
+      const previousIntent = await this.readPromotionIntent(sessionId);
+      const deletedRoutes = [
+        ...new Set([
+          ...(previousIntent?.deletedRoutes ?? []),
+          ...deletedPages.map((page) => page.route),
+        ]),
+      ].filter((route) => !finalRoutes.has(route));
+      const intentPath = path.join(this.contentRoot, PROMOTION_INTENT_FILE);
+      await fs.mkdir(this.contentRoot, { recursive: true });
+      await writeFileAtomic(
+        intentPath,
+        JSON.stringify(
+          {
+            sessionId,
+            baseRevision: previousIntent?.baseRevision,
+            targetRevision: contentRevision,
+            deletedRoutes,
+          } satisfies PromotionIntent,
+          null,
+          2
+        )
+      );
 
-        for (const page of deletedPages) {
-          // Construct HTML path from route (e.g., /notes/note1 → /content/notes/note1.html)
-          // NotesFileSystemStorage creates slug.html, not slug/index.html
-          const routeSegments = page.route.split('/').filter(Boolean);
-          const htmlPath = path.join(
-            this.contentRoot,
-            ...routeSegments.slice(0, -1),
-            `${routeSegments[routeSegments.length - 1]}.html`
-          );
-
-          try {
-            await fs.unlink(htmlPath);
-            this.logger?.debug('Deleted HTML for removed page', {
-              route: page.route,
-              path: htmlPath,
-            });
-          } catch (err) {
-            // File might not exist (e.g., custom index), log warning only
-            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-              this.logger?.warn('Failed to delete HTML for removed page', {
-                route: page.route,
-                path: htmlPath,
-                error: err instanceof Error ? err.message : String(err),
-              });
-            }
-          }
-        }
-      }
-
-      // Step 5: Copy staged content to production (new/updated files)
+      // Step 5: Copy staged content to production (new/updated files, not the staging manifest)
       await this.copyDirContents(stagingContent, this.contentRoot);
 
-      // Step 6: Save final manifest to production
+      // Step 6: Save final manifest to production (atomic: never a truncated manifest)
       const finalManifestPath = path.join(this.contentRoot, '_manifest.json');
-      await fs.writeFile(
+      await writeFileAtomic(
         finalManifestPath,
         JSON.stringify(
           {
+            schemaVersion: SCHEMA_VERSION,
             ...finalManifest,
             createdAt: finalManifest.createdAt.toISOString(),
             lastUpdatedAt: finalManifest.lastUpdatedAt.toISOString(),
@@ -277,23 +286,58 @@ export class StagingManager {
           },
           null,
           2
-        ),
-        'utf8'
+        )
       );
 
       this.logger?.info('Manifest merged and saved to production', {
         sessionId,
         stagingPages: stagingManifest.pages.length,
         unchangedPages: unchangedPages.length,
-        deletedPages: deletedPages.length,
+        deletedPages: deletedRoutes.length,
         finalPages: finalManifest.pages.length,
       });
 
-      // Step 7: Synchronize assets (copy new, keep referenced, delete obsolete)
+      // Step 7: Delete HTML files for deleted pages
+      if (deletedRoutes.length > 0) {
+        this.logger?.info('Deleting HTML files for removed pages', {
+          sessionId,
+          count: deletedRoutes.length,
+        });
+
+        for (const route of deletedRoutes) {
+          // Construct HTML path from route (e.g., /notes/note1 → /content/notes/note1.html)
+          // NotesFileSystemStorage creates slug.html, not slug/index.html
+          const routeSegments = route.split('/').filter(Boolean);
+          const htmlPath = path.join(
+            this.contentRoot,
+            ...routeSegments.slice(0, -1),
+            `${routeSegments[routeSegments.length - 1]}.html`
+          );
+
+          try {
+            await fs.unlink(htmlPath);
+            this.logger?.debug('Deleted HTML for removed page', { route, path: htmlPath });
+          } catch (err) {
+            // File might not exist (e.g., custom index), log warning only
+            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+              this.logger?.warn('Failed to delete HTML for removed page', {
+                route,
+                path: htmlPath,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+          }
+        }
+      }
+
+      // Step 8: Synchronize assets (copy new, keep referenced, delete obsolete)
       const referencedAssetPaths = new Set<string>(
         finalManifest.assets?.map((asset) => asset.path) ?? []
       );
       await this.synchronizeAssets(stagingAssets, referencedAssetPaths);
+
+      // Step 9: Promotion complete, nothing left for a replay to finish
+      await fs.rm(intentPath, { force: true });
 
       // Calculate promotion statistics for observability
       const finalAssetsCount = finalManifest.assets?.length ?? 0;
@@ -302,7 +346,7 @@ export class StagingManager {
       const promotionStats: PromotionStats = {
         notesPublished: stagingManifest.pages.length,
         notesDeduplicated: unchangedPages.length,
-        notesDeleted: deletedPages.length,
+        notesDeleted: deletedRoutes.length,
         assetsPublished: stagingAssetsCount,
         assetsDeduplicated: Math.max(0, finalAssetsCount - stagingAssetsCount),
       };
@@ -322,6 +366,26 @@ export class StagingManager {
     this.logger?.debug('Staging promoted to production roots', { sessionId, promotionStats });
 
     return promotionStats;
+  }
+
+  /**
+   * Intent left by an interrupted promotion of this session, or null (none, another session's,
+   * or unreadable). Never throws: without it, the finalization draws a new revision.
+   */
+  async readPromotionIntent(sessionId: string): Promise<PromotionIntent | null> {
+    const intentPath = path.join(this.contentRoot, PROMOTION_INTENT_FILE);
+    try {
+      const intent = JSON.parse(await fs.readFile(intentPath, 'utf8')) as PromotionIntent;
+      return intent.sessionId === sessionId ? intent : null;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.logger?.warn('Could not read the promotion intent', {
+          intentPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return null;
+    }
   }
 
   /** Removes the content and assets staging of a session whose promotion is recorded as done. */
@@ -380,6 +444,11 @@ export class StagingManager {
     for (const entry of entries) {
       if (entry.name === '_raw-notes') {
         this.logger?.debug('Skipping raw notes cache during promotion', { path: entry.name });
+        continue;
+      }
+      // The production manifest is written after the copy, from the merge: copying the staging
+      // one would replace the old manifest by a partial one before the new one is ready.
+      if (entry.name === '_manifest.json' && dest === this.contentRoot) {
         continue;
       }
       const from = path.join(src, entry.name);
