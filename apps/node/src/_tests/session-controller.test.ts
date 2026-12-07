@@ -47,9 +47,21 @@ describe('sessionController', () => {
     getJobBySessionId: jest.Mock;
   };
 
-  const buildApp = (options?: { finalizationRealtimeEnabled?: boolean }) => {
+  const buildApp = (options?: {
+    finalizationRealtimeEnabled?: boolean;
+    uploadAcknowledgements?: {
+      recordUpload: jest.Mock;
+      listUploads: jest.Mock;
+    };
+  }) => {
     const app = express();
     app.use(express.json());
+    // Stands for the chunked upload middleware, which hands the uploadId of a reassembled batch.
+    app.use((req, res, next) => {
+      const uploadId = req.header('x-test-upload-id');
+      if (uploadId) res.locals.uploadId = uploadId;
+      next();
+    });
 
     const finalizationJobService = {
       queueFinalization: jest.fn().mockResolvedValue('test-job-id'),
@@ -76,8 +88,12 @@ describe('sessionController', () => {
       }),
     } as any;
 
+    const builder = new SessionControllerBuilder();
+    if (options?.uploadAcknowledgements) {
+      builder.withUploadAcknowledgements(options.uploadAcknowledgements);
+    }
     app.use(
-      new SessionControllerBuilder()
+      builder
         .withCreateSessionHandler(createSessionHandler as any)
         .withFinishSessionHandler(finishSessionHandler as any)
         .withAbortSessionHandler(abortSessionHandler as any)
@@ -1034,6 +1050,107 @@ describe('sessionController', () => {
 
       expect(res.status).toBe(404);
       expect(sessionRepository.save).not.toHaveBeenCalled();
+    });
+
+    describe('acknowledged batches', () => {
+      const acknowledgements = () => ({
+        recordUpload: jest.fn().mockResolvedValue(undefined),
+        listUploads: jest.fn().mockResolvedValue(['notes-abc-1', 'assets-abc-2']),
+      });
+
+      it('acknowledges a processed notes batch by its uploadId', async () => {
+        const acks = acknowledgements();
+        const app = buildApp({ uploadAcknowledgements: acks });
+
+        const res = await request(app)
+          .post('/session/abc/notes/upload')
+          .set('x-test-upload-id', 'notes-abc-1')
+          .send(notesBody);
+
+        expect(res.status).toBe(200);
+        expect(acks.recordUpload).toHaveBeenCalledWith('abc', 'notes-abc-1');
+      });
+
+      it('acknowledges a processed assets batch by its uploadId', async () => {
+        const acks = acknowledgements();
+        const app = buildApp({ uploadAcknowledgements: acks });
+
+        const res = await request(app)
+          .post('/session/abc/assets/upload')
+          .set('x-test-upload-id', 'assets-abc-2')
+          .send(assetsBody);
+
+        expect(res.status).toBe(200);
+        expect(acks.recordUpload).toHaveBeenCalledWith('abc', 'assets-abc-2');
+      });
+
+      it('acknowledges nothing when the batch fails', async () => {
+        const acks = acknowledgements();
+        const app = buildApp({ uploadAcknowledgements: acks });
+        uploadNotesHandler.handle.mockRejectedValueOnce(new Error('boom'));
+
+        const res = await request(app)
+          .post('/session/abc/notes/upload')
+          .set('x-test-upload-id', 'notes-abc-1')
+          .send(notesBody);
+
+        expect(res.status).toBe(500);
+        expect(acks.recordUpload).not.toHaveBeenCalled();
+      });
+
+      it('acknowledges nothing for a batch sent in one piece, which has no uploadId', async () => {
+        const acks = acknowledgements();
+        const app = buildApp({ uploadAcknowledgements: acks });
+
+        const res = await request(app).post('/session/abc/notes/upload').send(notesBody);
+
+        expect(res.status).toBe(200);
+        expect(acks.recordUpload).not.toHaveBeenCalled();
+      });
+
+      it('still answers 200 when the acknowledgement cannot be written', async () => {
+        const acks = acknowledgements();
+        acks.recordUpload.mockRejectedValueOnce(new Error('disk full'));
+        const app = buildApp({ uploadAcknowledgements: acks });
+
+        const res = await request(app)
+          .post('/session/abc/notes/upload')
+          .set('x-test-upload-id', 'notes-abc-1')
+          .send(notesBody);
+
+        expect(res.status).toBe(200);
+      });
+
+      it('lists the acknowledged uploadIds of a session', async () => {
+        const acks = acknowledgements();
+        const app = buildApp({ uploadAcknowledgements: acks });
+
+        const res = await request(app).get('/session/abc/uploads');
+
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ sessionId: 'abc', uploadIds: ['notes-abc-1', 'assets-abc-2'] });
+        expect(acks.listUploads).toHaveBeenCalledWith('abc');
+      });
+
+      it('answers 404 when the session does not exist', async () => {
+        const acks = acknowledgements();
+        const app = buildApp({ uploadAcknowledgements: acks });
+        sessionRepository.findById.mockImplementation(async () => null);
+
+        const res = await request(app).get('/session/abc/uploads');
+
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({ status: 'session_not_found' });
+      });
+
+      it('lists nothing when no acknowledgement store is wired', async () => {
+        const app = buildApp();
+
+        const res = await request(app).get('/session/abc/uploads');
+
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ sessionId: 'abc', uploadIds: [] });
+      });
     });
   });
 

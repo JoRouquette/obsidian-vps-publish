@@ -102,14 +102,12 @@ describe('Leaflet asset upload chain (plugin side)', () => {
 
     const sessionClient = {
       uploadAssetChunk: jest.fn().mockResolvedValue(undefined),
+      getUploadedBatchIds: jest.fn().mockResolvedValue([]),
     } as any;
 
     const uploader = new AssetsUploaderAdapter(
       sessionClient,
       'session-2',
-      {
-        generateGuid: jest.fn().mockReturnValue('guid-1'),
-      },
       new AssetHashService(),
       logger,
       1024,

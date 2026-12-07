@@ -266,6 +266,38 @@ export class SessionApiClient {
   }
 
   /**
+   * UploadIds of the batches the server already processed in this session, to skip them when a
+   * session is resumed. Never throws: a server without the route (404) or any failure yields an
+   * empty list, and every batch is sent as before.
+   */
+  async getUploadedBatchIds(sessionId: string): Promise<string[]> {
+    try {
+      const result = await this.getJson(`/api/session/${sessionId}/uploads`);
+      if (result.isError) {
+        if (!result.httpStatus?.startsWith('404')) {
+          this.logger.warn('Acknowledged batches unavailable, every batch is sent', {
+            sessionId,
+            httpStatus: result.httpStatus,
+          });
+        }
+        return [];
+      }
+      const payload = JSON.parse(result.text) as { uploadIds?: unknown } | null;
+      const uploadIds = readStringArray(payload?.uploadIds);
+      if (uploadIds === undefined) {
+        this.logger.warn('Ignoring malformed "uploadIds" in the uploads response', { sessionId });
+      }
+      return uploadIds ?? [];
+    } catch (error) {
+      this.logger.warn('Acknowledged batches unavailable, every batch is sent', {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
+  }
+
+  /**
    * Upload a single chunk (used by ChunkedUploadService)
    */
   async uploadChunk(sessionId: string, chunk: ChunkedData): Promise<void> {

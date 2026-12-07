@@ -28,15 +28,28 @@ const run = async (
   middleware: ChunkedUploadMiddleware,
   path: string,
   body: unknown
-): Promise<{ status?: number; json?: unknown; next: boolean; body: unknown }> => {
+): Promise<{
+  status?: number;
+  json?: unknown;
+  next: boolean;
+  body: unknown;
+  locals?: Record<string, unknown>;
+}> => {
   const req = { path, body };
   return new Promise((resolve) => {
     const res = {
+      locals: {} as Record<string, unknown>,
       status: (status: number) => ({
         json: (json: unknown) => resolve({ status, json, next: false, body: req.body }),
       }),
     };
-    middleware.handle()(req as never, res as never, () => resolve({ next: true, body: req.body }));
+    middleware.handle()(req as never, res as never, () =>
+      resolve({
+        next: true,
+        body: req.body,
+        ...(Object.keys(res.locals).length > 0 ? { locals: res.locals } : {}),
+      })
+    );
   });
 };
 
@@ -57,7 +70,14 @@ describe('ChunkedUploadMiddleware', () => {
     middleware = new ChunkedUploadMiddleware(undefined, NO_LIMITS);
     await expect(
       run(middleware, '/session/s1/notes/upload', chunkBody('notes-s1-guid'))
-    ).resolves.toEqual({ next: true, body: { notes: [] } });
+    ).resolves.toMatchObject({ next: true, body: { notes: [] } });
+  });
+
+  it('hands the uploadId of a reassembled upload to the route, which acknowledges the batch', async () => {
+    middleware = new ChunkedUploadMiddleware(undefined, NO_LIMITS);
+    await expect(
+      run(middleware, '/session/s1/notes/upload', chunkBody('notes-s1-guid'))
+    ).resolves.toMatchObject({ next: true, locals: { uploadId: 'notes-s1-guid' } });
   });
 
   it.each([

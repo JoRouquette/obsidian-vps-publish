@@ -260,6 +260,60 @@ describe('FileSystemSessionRepository', () => {
     await expect(repository.create(baseSession)).rejects.toBeDefined();
   });
 
+  describe('acknowledged uploads', () => {
+    it('lists nothing for a session without acknowledged upload', async () => {
+      await repository.create(baseSession);
+      expect(await repository.listUploads(baseSession.id)).toEqual([]);
+    });
+
+    it('records each upload once, in a file apart, leaving the session file unchanged', async () => {
+      await repository.create(baseSession);
+      const sessionFile = fs.readFileSync(path.join(tmpDir, 'session-1.json'), 'utf8');
+
+      await repository.recordUpload(baseSession.id, 'notes-session-1-a');
+      await repository.recordUpload(baseSession.id, 'assets-session-1-b');
+      await repository.recordUpload(baseSession.id, 'notes-session-1-a');
+
+      expect(await repository.listUploads(baseSession.id)).toEqual([
+        'notes-session-1-a',
+        'assets-session-1-b',
+      ]);
+      expect(fs.readFileSync(path.join(tmpDir, 'session-1.json'), 'utf8')).toBe(sessionFile);
+      expect(fs.readdirSync(tmpDir).sort()).toEqual(['session-1.json', 'session-1.uploads.json']);
+    });
+
+    it('keeps the previous acknowledgements when the process dies while one is written', async () => {
+      await repository.recordUpload(baseSession.id, 'notes-session-1-a');
+      const write = fs.promises.writeFile.bind(fs.promises);
+      jest.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (target, data) => {
+        await write(target, String(data).slice(0, 5));
+        throw new Error('killed');
+      });
+
+      await expect(repository.recordUpload(baseSession.id, 'notes-session-1-b')).rejects.toThrow(
+        'killed'
+      );
+      jest.restoreAllMocks();
+
+      expect(await repository.listUploads(baseSession.id)).toEqual(['notes-session-1-a']);
+    });
+
+    it('never lists the acknowledgements file as a session, nor reports it as unreadable', async () => {
+      const logger = { warn: jest.fn() } as unknown as jest.Mocked<LoggerPort>;
+      const reporting = new FileSystemSessionRepository(tmpDir, logger);
+      await reporting.create(baseSession);
+      await reporting.recordUpload(baseSession.id, 'notes-session-1-a');
+
+      expect((await reporting.listRecent()).map((s) => s.id)).toEqual(['session-1']);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unsafe session id', async () => {
+      await expect(repository.recordUpload('../escape', 'x')).rejects.toThrow('Invalid session id');
+      await expect(repository.listUploads('../escape')).rejects.toThrow('Invalid session id');
+    });
+  });
+
   describe('delete', () => {
     it('removes only the requested session file and leaves the other sessions intact', async () => {
       await repository.create({ ...baseSession, id: 'gone' });
@@ -270,6 +324,15 @@ describe('FileSystemSessionRepository', () => {
       expect(fs.readdirSync(tmpDir)).toEqual(['kept.json']);
       expect(await repository.findById('gone')).toBeNull();
       expect((await repository.findById('kept'))?.id).toBe('kept');
+    });
+
+    it('also removes the acknowledged uploads file of the session', async () => {
+      await repository.create({ ...baseSession, id: 'gone' });
+      await repository.recordUpload('gone', 'notes-gone-1');
+
+      await repository.delete('gone');
+
+      expect(fs.readdirSync(tmpDir)).toEqual([]);
     });
 
     it('does not throw when the session file is already absent', async () => {

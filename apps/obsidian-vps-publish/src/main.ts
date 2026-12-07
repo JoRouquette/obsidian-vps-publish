@@ -1111,7 +1111,6 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       const notesUploader = new NotesUploaderAdapter(
         sessionClient,
         sessionId,
-        new GuidGeneratorAdapter(),
         runLogger,
         serverRequestLimit,
         stepProgressManager,
@@ -1170,7 +1169,6 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         const assetsUploader = new AssetsUploaderAdapter(
           sessionClient,
           sessionId,
-          new GuidGeneratorAdapter(),
           assetHasher,
           runLogger,
           serverRequestLimit,
