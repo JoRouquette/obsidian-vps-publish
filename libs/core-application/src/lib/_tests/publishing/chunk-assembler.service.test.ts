@@ -6,8 +6,8 @@ import {
 } from '@core-domain/ports/compression-port';
 
 import {
-  ChunkAssemblerService,
   type ChunkAssemblerLimits,
+  ChunkAssemblerService,
   ChunkUploadRejectedError,
 } from '../../publishing/services/chunk-assembler.service';
 

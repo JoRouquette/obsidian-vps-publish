@@ -1,6 +1,6 @@
 import {
-  ChunkAssemblerService,
   type ChunkAssemblerLimits,
+  ChunkAssemblerService,
   ChunkUploadRejectedError,
 } from '@core-application/publishing/services/chunk-assembler.service';
 import { type LoggerPort } from '@core-domain';
