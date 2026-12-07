@@ -19,6 +19,7 @@ const limitsFromEnv = (): ChunkAssemblerLimits => ({
   maxBytesPerUpload: EnvConfig.uploadMaxBytesPerUpload(),
   maxInflightBytesPerSession: EnvConfig.uploadMaxInflightBytesPerSession(),
   maxInflightBytesTotal: EnvConfig.uploadMaxInflightBytesTotal(),
+  maxDecompressedBytes: EnvConfig.uploadMaxDecompressedBytes(),
 });
 
 /**

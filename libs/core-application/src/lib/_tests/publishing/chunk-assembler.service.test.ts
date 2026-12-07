@@ -1,5 +1,9 @@
 import type { ChunkedData, ChunkMetadata } from '@core-domain/entities/chunked-data';
-import type { CompressionPort, EncodingPort } from '@core-domain/ports/compression-port';
+import {
+  type CompressionPort,
+  DecompressedSizeExceededError,
+  type EncodingPort,
+} from '@core-domain/ports/compression-port';
 
 import {
   ChunkAssemblerService,
@@ -30,6 +34,7 @@ const NO_LIMITS: ChunkAssemblerLimits = {
   maxBytesPerUpload: 0,
   maxInflightBytesPerSession: 0,
   maxInflightBytesTotal: 0,
+  maxDecompressedBytes: 0,
 };
 
 const chunkOf = (
@@ -274,6 +279,29 @@ describe('ChunkAssemblerService bounds', () => {
     await service.storeChunk(chunkOf({ chunkIndex: 1 }), notesScope);
 
     await expect(service.assembleAndDecompress(`notes-${SESSION}-u1`)).rejects.toThrow('bad gzip');
+    expect(service.getReceivedCount(`notes-${SESSION}-u1`)).toBe(0);
+  });
+
+  it('passes the decompressed size limit to the compression port', async () => {
+    const service = createService({ maxDecompressedBytes: 1234 });
+    const spy = jest.spyOn(compression, 'decompress');
+    await service.storeChunk(chunkOf({ chunkIndex: 0 }), notesScope);
+    await service.storeChunk(chunkOf({ chunkIndex: 1 }), notesScope);
+
+    await service.assembleAndDecompress(`notes-${SESSION}-u1`);
+    expect(spy).toHaveBeenCalledWith(expect.any(Uint8Array), { maxBytes: 1234 });
+    spy.mockRestore();
+  });
+
+  it('rejects as too large an upload whose decompressed size exceeds the limit', async () => {
+    const service = createService({ maxDecompressedBytes: 10 });
+    nextDecompressError = new DecompressedSizeExceededError(10);
+    await service.storeChunk(chunkOf({ chunkIndex: 0 }), notesScope);
+    await service.storeChunk(chunkOf({ chunkIndex: 1 }), notesScope);
+
+    await expect(service.assembleAndDecompress(`notes-${SESSION}-u1`)).rejects.toMatchObject({
+      reason: 'too_large',
+    });
     expect(service.getReceivedCount(`notes-${SESSION}-u1`)).toBe(0);
   });
 
