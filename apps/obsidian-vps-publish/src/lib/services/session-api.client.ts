@@ -369,6 +369,20 @@ export class SessionApiClient {
     };
   }
 
+  /**
+   * Message shown when a finalization job fails. A job refused because production moved on
+   * since the session opened (`STALE_BASE_REVISION:` prefix, set by the server) gets a
+   * dedicated "publish again" message; any other error keeps the server message.
+   */
+  private finalizationFailureMessage(error: string | undefined, jobId: string): string {
+    if (error?.startsWith('STALE_BASE_REVISION:')) {
+      return this.translations
+        ? translate(this.translations, 'sessionErrors.staleBaseRevision')
+        : 'The site was published in the meantime: publish again.';
+    }
+    return error || `Finalization job failed: ${jobId}`;
+  }
+
   async abortSession(sessionId: string): Promise<void> {
     const result = await this.postJson(`/api/session/${sessionId}/abort`, {});
     if (result.isError) {
@@ -500,7 +514,7 @@ export class SessionApiClient {
       }
 
       if (parsed.status === 'failed') {
-        throw new Error(parsed.error || `Finalization job failed: ${jobId}`);
+        throw new Error(this.finalizationFailureMessage(parsed.error, jobId));
       }
 
       if (!(await sleepWithinBudget(pollIntervalMs))) {
@@ -713,7 +727,7 @@ export class SessionApiClient {
           logStatus('failed', payload);
           settle(
             () => undefined,
-            new FinalizationTerminalError(payload.error || `Finalization job failed: ${jobId}`)
+            new FinalizationTerminalError(this.finalizationFailureMessage(payload.error, jobId))
           );
         } catch (error) {
           settle(

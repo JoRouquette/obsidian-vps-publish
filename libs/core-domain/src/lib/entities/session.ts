@@ -18,6 +18,11 @@ export interface SessionFinalizationResult {
   /** Unique revision identifier for this publication. */
   contentRevision?: string;
   finalizationTimings?: Partial<Record<FinalizationPhase, number>>;
+  /**
+   * Set when the publication succeeded but something after the promotion went wrong or does not
+   * match (cache invalidation, search index, upload counts). Absent on a clean success.
+   */
+  warnings?: string[];
 }
 
 /**
@@ -81,6 +86,11 @@ export interface Session {
    * Undefined for an older plugin.
    */
   vaultPaths?: string[];
+  /**
+   * `contentRevision` of production when the session was created. The promotion refuses the
+   * session if production changed since. Undefined (older session, no revision yet): no check.
+   */
+  baseRevision?: string;
   /** Set once the session is finished and its finalization job is queued. */
   finalization?: SessionFinalization;
 }

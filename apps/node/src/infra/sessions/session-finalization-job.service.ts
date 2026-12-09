@@ -21,6 +21,7 @@ import {
 } from '@core-domain';
 
 import { ManifestFileSystem } from '../filesystem/manifest-file-system';
+import { NotesFileSystemStorage } from '../filesystem/notes-file-system.storage';
 import { type StagingManager } from '../filesystem/staging-manager';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
 import { writeFileAtomic } from '../utils/atomic-write.util';
@@ -446,7 +447,10 @@ export class SessionFinalizationJobService {
    */
   private async executeJob(job: FinalizationJob): Promise<void> {
     const startTime = Date.now();
-    const contentRevision = randomUUID();
+    // A replay of an interrupted promotion keeps the revision it was writing.
+    const contentRevision =
+      (await this.stagingManager.readPromotionIntent(job.sessionId))?.targetRevision ??
+      randomUUID();
     let activePhase: FinalizationPhase = 'queued';
     let activePhaseStartedAt = job.createdAt.getTime();
 
@@ -489,12 +493,15 @@ export class SessionFinalizationJobService {
       this.setJobPhase(job, phase);
     };
 
+    // Problems that do not undo the publication: reported in `result.warnings`.
+    const warnings: string[] = [];
+
     try {
       // STEP 0: Load session metadata and current staging routes.
       const session = await this.sessionRepository.findById(job.sessionId);
       const pipelineSignature = session?.pipelineSignature;
 
-      // STEP 0.5: Validate upload completeness (informational, non-blocking)
+      // STEP 0.5: Validate upload completeness (non-blocking, reported as a warning)
       if (session) {
         const { notesPlanned, notesProcessed, assetsPlanned, assetsProcessed } = session;
         if (notesProcessed < notesPlanned || assetsProcessed < assetsPlanned) {
@@ -506,6 +513,10 @@ export class SessionFinalizationJobService {
             assetsPlanned,
             assetsProcessed,
           });
+          warnings.push(
+            `Upload incomplete: ${notesProcessed}/${notesPlanned} notes and ` +
+              `${assetsProcessed}/${assetsPlanned} assets received`
+          );
         }
       }
 
@@ -538,7 +549,8 @@ export class SessionFinalizationJobService {
         session?.locale,
         contentRevision,
         // The staging stays until `completed` is recorded: a replay needs its assets.
-        { keepStaging: true }
+        // A stale base fails the job with a "publish again" message, nothing promoted.
+        { keepStaging: true, baseRevision: session?.baseRevision }
       );
 
       // STEP 2.5: Rebuild HTML indexes from PRODUCTION manifest (after merge)
@@ -553,13 +565,14 @@ export class SessionFinalizationJobService {
       // (staging pages + unchanged production pages from deduplication)
       await this.rebuildProductionSearchIndex(contentRevision);
 
-      // STEP 4: Validate post-promotion consistency (manifest vs search index)
+      // STEP 4: Validate production (a page missing on disk fails the job, other gaps warn)
       transitionToPhase('validating_links');
-      await this.validatePostPromotion();
+      await this.validatePostPromotion(contentRevision, warnings);
       // Trigger completion callbacks before exposing the job as completed so
       // queue stats only count fully finalized publications.
       transitionToPhase('completing_publication');
-      await this.triggerCompletionCallbacks();
+      await this.triggerCompletionCallbacks(warnings);
+      await this.checkContentVersion(contentRevision, warnings);
       flushActivePhaseTiming();
 
       const completedAt = new Date();
@@ -569,6 +582,7 @@ export class SessionFinalizationJobService {
         promotionStats,
         contentRevision,
         finalizationTimings: { ...(job.phaseTimings ?? {}) },
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
 
       // Record the state before telling anyone: a client that reacts to the notification (a
@@ -605,6 +619,7 @@ export class SessionFinalizationJobService {
         durationMs: totalDuration,
         phaseTimings: job.phaseTimings,
         activeJobs: this.activeJobs,
+        warnings: warnings.length,
       });
     } catch (error) {
       if (job.status === 'completed') {
@@ -714,10 +729,10 @@ export class SessionFinalizationJobService {
   }
 
   /**
-   * Trigger all registered completion callbacks.
-   * Called after successful job completion.
+   * Trigger all registered completion callbacks (content version, cache invalidation).
+   * The content is already promoted: a failing callback becomes a warning, not a failure.
    */
-  private async triggerCompletionCallbacks(): Promise<void> {
+  private async triggerCompletionCallbacks(warnings: string[]): Promise<void> {
     if (this.completionCallbacks.length === 0) {
       return;
     }
@@ -730,10 +745,37 @@ export class SessionFinalizationJobService {
       try {
         await callback();
       } catch (error) {
-        this.logger?.error('[JOB] Error in completion callback', {
-          error: error instanceof Error ? error.message : String(error),
-        });
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger?.error('[JOB] Error in completion callback', { error: message });
+        warnings.push(`Completion step failed (content version, cache invalidation): ${message}`);
       }
+    }
+  }
+
+  /**
+   * The content version (PWA cache invalidation) must carry the published revision once the
+   * callbacks ran; its update falls back silently on error. No version file yet: nothing to check.
+   */
+  private async checkContentVersion(contentRevision: string, warnings: string[]): Promise<void> {
+    let stored: string | undefined;
+    try {
+      const raw = await fs.readFile(
+        path.join(this.stagingManager.contentRootPath, '_content-version.json'),
+        'utf8'
+      );
+      stored = (JSON.parse(raw) as { contentRevision?: string }).contentRevision;
+    } catch (error) {
+      if ((error as { code?: string } | undefined)?.code === 'ENOENT') return;
+    }
+    if (stored !== contentRevision) {
+      this.logger?.warn('[JOB] Content version does not carry the published revision', {
+        contentRevision,
+        contentVersionRevision: stored,
+      });
+      warnings.push(
+        `The content version (${stored ?? 'unreadable'}) is not the published revision; ` +
+          'browsers may keep cached pages'
+      );
     }
   }
 
@@ -959,52 +1001,67 @@ export class SessionFinalizationJobService {
   }
 
   /**
-   * Validate post-promotion consistency between manifest and search index.
-   * Logs a warning if there's a mismatch but doesn't fail the job.
+   * Validates production after the promotion. A manifest page without HTML on disk is not served:
+   * the job fails. A manifest or search index on another revision, or an index that does not
+   * hold the manifest routes, only degrades the site: each gap becomes a warning.
    */
-  private async validatePostPromotion(): Promise<void> {
+  private async validatePostPromotion(contentRevision: string, warnings: string[]): Promise<void> {
     const contentRoot = this.stagingManager.contentRootPath;
+    const warn = (message: string) => {
+      this.logger?.warn(`[JOB] Post-promotion validation: ${message}`);
+      warnings.push(message);
+    };
 
+    const manifest = await new ManifestFileSystem(contentRoot, this.logger).load();
+    if (!manifest) {
+      warn('no production manifest found, production not validated');
+      return;
+    }
+    if (manifest.contentRevision !== contentRevision) {
+      warn(`production manifest is on revision ${manifest.contentRevision ?? 'none'}`);
+    }
+
+    // ponytail: reads each page whole, through the same path mapping as the SSR reader; switch to
+    // an existence check in NotesFileSystemStorage if large sites make this step slow.
+    const notes = new NotesFileSystemStorage(contentRoot);
+    const missingOnDisk: string[] = [];
+    for (const { route } of manifest.pages) {
+      // A route without segment has no file name to check.
+      if (route.split('/').some(Boolean) && (await notes.read(route)) === null) {
+        missingOnDisk.push(route);
+      }
+    }
+    if (missingOnDisk.length > 0) {
+      throw new Error(
+        `${missingOnDisk.length} published page(s) missing on disk: ${missingOnDisk.slice(0, 10).join(', ')}`
+      );
+    }
+
+    let searchIndex: ContentSearchIndex;
     try {
-      // Load manifest
-      const manifestStorage = new ManifestFileSystem(contentRoot, this.logger);
-      const manifest = await manifestStorage.load();
-
-      if (!manifest) {
-        this.logger?.warn('[JOB] Validation skipped: no production manifest found');
-        return;
-      }
-
-      // Load search index
-      const indexPath = path.join(contentRoot, '_search-index.json');
-      const indexRaw = await fs.readFile(indexPath, 'utf8');
-      const searchIndex = JSON.parse(indexRaw) as ContentSearchIndex;
-
-      // Compare counts
-      const manifestPageCount = manifest.pages.length;
-      const indexEntryCount = searchIndex.entries.length;
-
-      if (manifestPageCount === indexEntryCount) {
-        this.logger?.debug('[JOB] Post-promotion validation passed', {
-          manifestPages: manifestPageCount,
-          indexEntries: indexEntryCount,
-        });
-      } else {
-        this.logger?.warn('[JOB] Post-promotion validation: manifest/index mismatch', {
-          manifestPages: manifestPageCount,
-          indexEntries: indexEntryCount,
-          delta: manifestPageCount - indexEntryCount,
-          missingRoutes: manifest.pages
-            .filter((p) => !searchIndex.entries.some((e) => e.route === p.route))
-            .map((p) => p.route)
-            .slice(0, 10), // Log first 10 missing routes for debugging
-        });
-      }
+      const raw = await fs.readFile(path.join(contentRoot, '_search-index.json'), 'utf8');
+      searchIndex = JSON.parse(raw) as ContentSearchIndex;
     } catch (error) {
-      // Non-fatal: log and continue
-      this.logger?.warn('[JOB] Post-promotion validation failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      warn(`search index unreadable (${error instanceof Error ? error.message : String(error)})`);
+      return;
+    }
+    if (searchIndex.contentRevision !== contentRevision) {
+      warn(`search index is on revision ${searchIndex.contentRevision ?? 'none'}`);
+    }
+    const indexed = new Set(searchIndex.entries.map((entry) => entry.route));
+    const manifestRoutes = new Set(manifest.pages.map((p) => p.route));
+    const notIndexed = [...manifestRoutes].filter((route) => !indexed.has(route));
+    const notPublished = [...indexed].filter((route) => !manifestRoutes.has(route));
+    if (notIndexed.length > 0) {
+      warn(
+        `search index misses ${notIndexed.length} page(s): ${notIndexed.slice(0, 10).join(', ')}`
+      );
+    }
+    if (notPublished.length > 0) {
+      warn(
+        `search index holds ${notPublished.length} unpublished route(s): ` +
+          notPublished.slice(0, 10).join(', ')
+      );
     }
   }
 

@@ -977,6 +977,80 @@ describe('SessionApiClient', () => {
     expect(eventSource.close).toHaveBeenCalledTimes(1);
   });
 
+  describe('stale base revision', () => {
+    const STALE_ERROR =
+      'STALE_BASE_REVISION: Session s1 was opened on content revision r1 but production is now at r2; publish again';
+
+    const finishWithPolledFailure = async (error: string) => {
+      const failedJob = JSON.stringify({
+        jobId: 'job-1',
+        sessionId: 's1',
+        status: 'failed',
+        progress: 100,
+        error,
+      });
+      const requestUrl = jest
+        .fn()
+        .mockResolvedValueOnce({ status: 202, headers: {}, text: '' })
+        .mockResolvedValueOnce({ status: 200, headers: {}, text: failedJob });
+      const handler = {
+        handleResponseAsync: jest
+          .fn()
+          .mockResolvedValueOnce(queuedJobResponse())
+          .mockResolvedValueOnce(responseOk(failedJob)),
+      };
+      jest.doMock('obsidian', () => ({ requestUrl }));
+
+      const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+      const { fr } = await import('../i18n/locales');
+      const client = new Client('http://api', 'k', handler as any, mockLogger(), fr);
+      return client.finishSession('s1', { notesProcessed: 1, assetsProcessed: 0 });
+    };
+
+    it('shows a dedicated republish message when polling reports STALE_BASE_REVISION', async () => {
+      await expect(finishWithPolledFailure(STALE_ERROR)).rejects.toThrow(
+        'Le site a été publié entre-temps : publiez à nouveau.'
+      );
+    });
+
+    it('keeps the server message for other finalization failures', async () => {
+      await expect(finishWithPolledFailure('finalization exploded')).rejects.toThrow(
+        'finalization exploded'
+      );
+    });
+
+    it('shows the dedicated message when SSE reports STALE_BASE_REVISION', async () => {
+      installMockEventSource();
+      const queuedSse =
+        '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}';
+      const requestUrlWithRetry = jest
+        .fn()
+        .mockResolvedValueOnce({ status: 202, headers: {}, text: queuedSse });
+      const handler = {
+        handleResponseAsync: jest.fn().mockResolvedValueOnce(responseOk(queuedSse)),
+      };
+      jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
+      jest.doMock('../lib/utils/request-with-retry.util', () => ({ requestUrlWithRetry }));
+
+      const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+      const client = new Client('http://api', 'k', handler as any, mockLogger());
+      const resultPromise = client.finishSession('s1', { notesProcessed: 1, assetsProcessed: 0 });
+
+      const eventSource = await getCreatedEventSource();
+      eventSource.emitJson('failed', {
+        jobId: 'job-1',
+        sessionId: 's1',
+        status: 'failed',
+        progress: 100,
+        error: STALE_ERROR,
+      });
+
+      await expect(resultPromise).rejects.toThrow(
+        'The site was published in the meantime: publish again.'
+      );
+    });
+  });
+
   it('falls back to polling when SSE connection errors before terminal state', async () => {
     installMockEventSource();
 

@@ -187,6 +187,50 @@ describe('FileSystemSessionRepository', () => {
     expect(found?.updatedAt).toBeInstanceOf(Date);
   });
 
+  describe('schemaVersion', () => {
+    const readFile = (id: string) =>
+      JSON.parse(fs.readFileSync(path.join(tmpDir, `${id}.json`), 'utf8')) as Record<
+        string,
+        unknown
+      >;
+
+    it('writes schemaVersion 1 on create and on save, and keeps it out of the session', async () => {
+      await repository.create(baseSession);
+      expect(readFile(baseSession.id).schemaVersion).toBe(1);
+
+      await repository.save({ ...baseSession, notesProcessed: 1 });
+      expect(readFile(baseSession.id).schemaVersion).toBe(1);
+
+      const found = await repository.findById(baseSession.id);
+      expect(found).not.toHaveProperty('schemaVersion');
+    });
+
+    it.each([
+      ['absent', undefined],
+      ['unknown', 99],
+      ['not a number', 'v2'],
+    ])('reads a session file whose schemaVersion is %s', async (_label, schemaVersion) => {
+      const { createdAt, updatedAt, ...rest } = baseSession;
+      fs.writeFileSync(
+        path.join(tmpDir, 'old.json'),
+        JSON.stringify({
+          ...rest,
+          id: 'old',
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+          ...(schemaVersion === undefined ? {} : { schemaVersion }),
+        }),
+        'utf8'
+      );
+
+      const found = await repository.findById('old');
+
+      expect(found?.id).toBe('old');
+      expect(found?.createdAt).toBeInstanceOf(Date);
+      expect((await repository.listRecent()).map((s) => s.id)).toEqual(['old']);
+    });
+  });
+
   it('returns null when session file does not exist', async () => {
     const found = await repository.findById('missing');
     expect(found).toBeNull();

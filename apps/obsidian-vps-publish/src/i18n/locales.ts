@@ -84,6 +84,7 @@ type SessionErrorsTranslations = {
   uploadAssetsFailedHint: string;
   finishFailed: string;
   finishFailedHint: string;
+  staleBaseRevision: string;
   abortFailed: string;
   cleanupFailed: string;
   missingApiKey: string;
@@ -1013,6 +1014,7 @@ export const en: Translations = {
     finishFailed: 'Failed to finalize session',
     finishFailedHint:
       'The server could not complete the publish. Try again or check server status.',
+    staleBaseRevision: 'The site was published in the meantime: publish again.',
     abortFailed: 'Failed to abort session',
     cleanupFailed: 'Failed to cleanup VPS',
     missingApiKey: 'API key is missing',
@@ -1598,6 +1600,7 @@ export const fr: Translations = {
     uploadAssetsFailedHint: 'Certains fichiers sont peut-être trop volumineux. Consultez les logs.',
     finishFailed: 'Échec de la finalisation',
     finishFailedHint: "Le serveur n'a pas pu terminer. Réessayez ou vérifiez son état.",
+    staleBaseRevision: 'Le site a été publié entre-temps : publiez à nouveau.',
     abortFailed: "Échec de l'annulation de la session",
     cleanupFailed: 'Échec du nettoyage du VPS',
     missingApiKey: 'Clé API manquante',
