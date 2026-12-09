@@ -161,6 +161,47 @@ describe('EnvConfig', () => {
     );
   });
 
+  describe.each([
+    ['UPLOAD_MAX_CHUNKS_PER_UPLOAD', () => EnvConfig.uploadMaxChunksPerUpload(), 200],
+    ['UPLOAD_MAX_BYTES_PER_UPLOAD', () => EnvConfig.uploadMaxBytesPerUpload(), 512 * 1024 ** 2],
+    [
+      'UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION',
+      () => EnvConfig.uploadMaxInflightBytesPerSession(),
+      1024 ** 3,
+    ],
+    ['UPLOAD_MAX_INFLIGHT_BYTES_TOTAL', () => EnvConfig.uploadMaxInflightBytesTotal(), 1024 ** 3],
+    [
+      'UPLOAD_MAX_DECOMPRESSED_BYTES',
+      () => EnvConfig.uploadMaxDecompressedBytes(),
+      256 * 1024 ** 2,
+    ],
+  ])('%s', (name, read, fallback) => {
+    it('has its documented default', () => {
+      delete process.env[name];
+      expect(read()).toBe(fallback);
+    });
+
+    it('reads a valid value, tolerating spaces and a BOM', () => {
+      process.env[name] = ' 300 ';
+      expect(read()).toBe(300);
+      process.env[name] = `${BOM}7`;
+      expect(read()).toBe(7);
+    });
+
+    it('accepts 0, which disables the limit', () => {
+      process.env[name] = '0';
+      expect(read()).toBe(0);
+    });
+
+    it.each(['not-a-number', '-5', 'Infinity', '1.5', '', '   '])(
+      'falls back to the default for %p',
+      (value) => {
+        process.env[name] = value;
+        expect(read()).toBe(fallback);
+      }
+    );
+  });
+
   describe('sessionPurgeIntervalMinutes', () => {
     it('defaults to 60 minutes', () => {
       delete process.env.SESSION_PURGE_INTERVAL_MINUTES;

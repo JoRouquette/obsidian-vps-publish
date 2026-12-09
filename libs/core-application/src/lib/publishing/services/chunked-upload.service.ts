@@ -15,6 +15,9 @@ export interface ChunkedUploadOptions {
   retryAttempts?: number; // default 3
 }
 
+/** HTTP statuses a retry cannot fix: the server refused the chunk itself. */
+const NON_RETRYABLE_STATUSES = ['400', '401', '403', '404', '413'];
+
 /**
  * Application service for chunked uploads
  * Pure business logic - no infrastructure dependencies
@@ -305,14 +308,10 @@ export class ChunkedUploadService {
   }
 
   private isRetryableError(error: Error): boolean {
-    const message = error.message.toLowerCase();
-    return !(
-      message.includes('413') ||
-      message.includes('payload too large') ||
-      message.includes('400') ||
-      message.includes('401') ||
-      message.includes('403') ||
-      message.includes('404')
-    );
+    // The uploader wraps the HTTP failure ("HTTP Error <status> ..."): the status is in the cause.
+    const { cause } = error as { cause?: unknown };
+    const detail = cause instanceof Error ? cause.message : error.message;
+    const status = /HTTP Error (\d{3})/.exec(detail)?.[1];
+    return !(status && NON_RETRYABLE_STATUSES.includes(status));
   }
 }

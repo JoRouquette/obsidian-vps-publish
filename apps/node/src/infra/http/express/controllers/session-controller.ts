@@ -45,6 +45,14 @@ export type SessionControllerDependencies = {
   logger?: LoggerPort;
   /** Shared with the other session writers (retention purge); created here when absent. */
   sessionLocks?: KeyedMutex;
+  /** Batches fully processed, by uploadId; absent, no batch is acknowledged. */
+  uploadAcknowledgements?: UploadAcknowledgements;
+};
+
+/** Implemented by the session repository: a file apart per session, called under the lock. */
+export type UploadAcknowledgements = {
+  recordUpload(sessionId: string, uploadId: string): Promise<void>;
+  listUploads(sessionId: string): Promise<string[]>;
 };
 
 export class SessionControllerBuilder {
@@ -107,6 +115,11 @@ export class SessionControllerBuilder {
     return this;
   }
 
+  withUploadAcknowledgements(uploadAcknowledgements: UploadAcknowledgements): this {
+    this.dependencies.uploadAcknowledgements = uploadAcknowledgements;
+    return this;
+  }
+
   withFinalizationRealtimeEnabled(finalizationRealtimeEnabled: boolean): this {
     this.dependencies.finalizationRealtimeEnabled = finalizationRealtimeEnabled;
     return this;
@@ -136,9 +149,27 @@ export function createSessionController({
   finalizationRealtimeEnabled = true,
   logger,
   sessionLocks: injectedSessionLocks,
+  uploadAcknowledgements,
 }: SessionControllerDependencies): Router {
   const router = Router();
   const log = logger?.child({ module: 'sessionController' });
+
+  /**
+   * Runs under the session lock once a batch is processed. The batch is done either way: a
+   * failed acknowledgement only means the plugin resends the batch if it resumes the session.
+   */
+  const acknowledgeBatch = async (sessionId: string, res: Response, routeLogger?: LoggerPort) => {
+    const uploadId: unknown = res.locals.uploadId;
+    if (!uploadAcknowledgements || typeof uploadId !== 'string') return;
+    try {
+      await uploadAcknowledgements.recordUpload(sessionId, uploadId);
+    } catch (error) {
+      routeLogger?.warn('Processed batch could not be acknowledged', {
+        uploadId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
   const serverBytesLimit = parseBytesLimit(BYTES_LIMIT);
   // Finish, abort, notes uploads and assets uploads of one session never overlap: a finish
   // cannot slip between the state check of an upload and its write, nor start twice, and two
@@ -280,6 +311,7 @@ export function createSessionController({
           if (fresh && acceptsUploads(fresh)) {
             await sessionRepository.save({ ...fresh, updatedAt: new Date() });
           }
+          await acknowledgeBatch(req.params.sessionId, res, routeLogger);
           return published;
         });
 
@@ -389,19 +421,21 @@ export function createSessionController({
 
           if (!renamedAssets) {
             await sessionRepository.save({ ...fresh, updatedAt: new Date() });
-            return;
+          } else {
+            // Merge with existing mappings (multiple batches may add more)
+            const existingMappings = fresh.assetPathMappings ?? {};
+            await sessionRepository.save({
+              ...fresh,
+              assetPathMappings: { ...existingMappings, ...renamedAssets },
+              updatedAt: new Date(),
+            });
+            routeLogger?.debug('Saved asset path mappings to session', {
+              newMappings: Object.keys(renamedAssets).length,
+              totalMappings:
+                Object.keys(existingMappings).length + Object.keys(renamedAssets).length,
+            });
           }
-          // Merge with existing mappings (multiple batches may add more)
-          const existingMappings = fresh.assetPathMappings ?? {};
-          await sessionRepository.save({
-            ...fresh,
-            assetPathMappings: { ...existingMappings, ...renamedAssets },
-            updatedAt: new Date(),
-          });
-          routeLogger?.debug('Saved asset path mappings to session', {
-            newMappings: Object.keys(renamedAssets).length,
-            totalMappings: Object.keys(existingMappings).length + Object.keys(renamedAssets).length,
-          });
+          await acknowledgeBatch(req.params.sessionId, res, routeLogger);
         });
 
         return res.status(200).json({
@@ -543,6 +577,33 @@ export function createSessionController({
         }
 
         routeLogger?.error('Error while finishing session', {
+          error: err instanceof Error ? err : new Error(String(err)),
+        });
+        return res.status(500).json({ status: 'error' });
+      }
+    })
+  );
+
+  // Batches already processed in a session, by uploadId: a resuming client skips them.
+  router.get(
+    '/session/:sessionId/uploads',
+    asyncRoute(async (req: Request, res: Response) => {
+      const routeLogger = log?.child({
+        route: '/session/:sessionId/uploads',
+        method: 'GET',
+        sessionId: req.params.sessionId,
+      });
+
+      try {
+        const session = await sessionRepository.findById(req.params.sessionId);
+        if (!session) {
+          routeLogger?.warn('Session not found');
+          return res.status(404).json({ status: 'session_not_found' });
+        }
+        const uploadIds = (await uploadAcknowledgements?.listUploads(req.params.sessionId)) ?? [];
+        return res.status(200).json({ sessionId: req.params.sessionId, uploadIds });
+      } catch (err) {
+        routeLogger?.error('Error while listing acknowledged uploads', {
           error: err instanceof Error ? err : new Error(String(err)),
         });
         return res.status(500).json({ status: 'error' });

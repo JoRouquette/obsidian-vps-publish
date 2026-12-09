@@ -3,7 +3,6 @@ import { processWithControlledConcurrency } from '@core-application/utils/concur
 import { ProgressStepId } from '@core-domain/entities/progress-step';
 import type { ResolvedAssetFile } from '@core-domain/entities/resolved-asset-file';
 import type { AssetHashPort } from '@core-domain/ports/asset-hash-port';
-import type { GuidGeneratorPort } from '@core-domain/ports/guid-generator-port';
 import type { LoggerPort } from '@core-domain/ports/logger-port';
 import type { ProgressPort } from '@core-domain/ports/progress-port';
 import type { StepProgressManagerPort } from '@core-domain/ports/step-progress-manager-port';
@@ -12,6 +11,7 @@ import { type UploaderPort } from '@core-domain/ports/uploader-port';
 import { type SessionApiClient } from '../services/session-api.client';
 import { processWithConcurrencyControl } from '../utils/async-helpers.util';
 import { batchByBytesAsync } from '../utils/batch-by-bytes.util';
+import { batchUploadId } from '../utils/batch-upload-id.util';
 import { BrowserEncodingAdapter } from './browser-encoding.adapter';
 import { AssetChunkUploaderAdapter } from './chunk-uploader.adapter';
 import { ObsidianCompressionAdapter } from './obsidian-compression.adapter';
@@ -46,7 +46,6 @@ export class AssetsUploaderAdapter implements UploaderPort {
   constructor(
     private readonly sessionClient: SessionApiClient,
     private readonly sessionId: string,
-    private readonly guidGenerator: GuidGeneratorPort,
     private readonly assetHasher: AssetHashPort,
     logger: LoggerPort,
     private readonly maxBytesPerRequest: number,
@@ -110,6 +109,9 @@ export class AssetsUploaderAdapter implements UploaderPort {
       assetCount: apiAssets.length,
     });
 
+    // Batches the server already processed in this session (resumed session) are not resent.
+    const acknowledged = new Set(await this.sessionClient.getUploadedBatchIds(this.sessionId));
+
     // Upload batches in parallel with controlled concurrency
     let batchIndex = 0;
     await processWithControlledConcurrency(
@@ -117,8 +119,13 @@ export class AssetsUploaderAdapter implements UploaderPort {
       async (batch) => {
         const currentBatchIndex = ++batchIndex;
 
-        // Use chunked upload for each batch
-        const uploadId = `assets-${this.sessionId}-${this.guidGenerator.generateGuid()}`;
+        // Named after its content: the same batch keeps its id when the session is resumed.
+        const uploadId = await batchUploadId('assets', this.sessionId, { assets: batch });
+        if (acknowledged.has(uploadId)) {
+          this._logger.debug('Assets batch already acknowledged, skipped', { uploadId });
+          this.advanceProgress(batch.length);
+          return;
+        }
 
         this._logger.debug('Preparing chunked upload for batch', {
           uploadId,

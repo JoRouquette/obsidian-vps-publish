@@ -4,7 +4,6 @@ import { processWithControlledConcurrency } from '@core-application/utils/concur
 import { ProgressStepId } from '@core-domain/entities/progress-step';
 import type { PublishableNote } from '@core-domain/entities/publishable-note';
 import type { SanitizationRules } from '@core-domain/entities/sanitization-rules';
-import type { GuidGeneratorPort } from '@core-domain/ports/guid-generator-port';
 import type { LoggerPort } from '@core-domain/ports/logger-port';
 import type { ProgressPort } from '@core-domain/ports/progress-port';
 import type { StepProgressManagerPort } from '@core-domain/ports/step-progress-manager-port';
@@ -12,6 +11,7 @@ import type { UploaderPort } from '@core-domain/ports/uploader-port';
 
 import { type SessionApiClient } from '../services/session-api.client';
 import { batchByBytes, batchByBytesAsync } from '../utils/batch-by-bytes.util';
+import { batchUploadId } from '../utils/batch-upload-id.util';
 import { BrowserEncodingAdapter } from './browser-encoding.adapter';
 import { NoteChunkUploaderAdapter } from './chunk-uploader.adapter';
 import { ObsidianCompressionAdapter } from './obsidian-compression.adapter';
@@ -26,7 +26,6 @@ export class NotesUploaderAdapter implements UploaderPort {
   constructor(
     private readonly sessionClient: SessionApiClient,
     private readonly sessionId: string,
-    private readonly guidGenerator: GuidGeneratorPort,
     logger: LoggerPort,
     private readonly maxBytesPerRequest: number,
     private readonly progress?: ProgressPort | StepProgressManagerPort,
@@ -71,6 +70,9 @@ export class NotesUploaderAdapter implements UploaderPort {
       `Uploading ${notes.length} notes in ${batches.length} batch(es) with concurrency=3 (maxBytes=${this.maxBytesPerRequest})`
     );
 
+    // Batches the server already processed in this session (resumed session) are not resent.
+    const acknowledged = new Set(await this.sessionClient.getUploadedBatchIds(this.sessionId));
+
     // Upload batches in parallel with controlled concurrency
     let batchIndex = 0;
     await processWithControlledConcurrency(
@@ -90,8 +92,13 @@ export class NotesUploaderAdapter implements UploaderPort {
           });
         }
 
-        // Use chunked upload for each batch
-        const uploadId = `notes-${this.sessionId}-${this.guidGenerator.generateGuid()}`;
+        // Named after its content: the same batch keeps its id when the session is resumed.
+        const uploadId = await batchUploadId('notes', this.sessionId, payload);
+        if (acknowledged.has(uploadId)) {
+          this._logger.debug('Notes batch already acknowledged, skipped', { uploadId });
+          this.advanceProgress(batch.length);
+          return;
+        }
 
         this._logger.debug('Preparing chunked upload for batch', {
           uploadId,
