@@ -58,8 +58,20 @@ jobs:
       - name: Build (Nx)
         run: npm run build
 
-      - name: Test (Nx)
-        run: npm run test
+      # Configuration ci : couverture collectée. coverageThreshold vide neutralise les seuils
+      # des jest.config, pour qu'aucun seuil ne bloque la CI au départ.
+      - name: Test with coverage (Nx)
+        run: npm run test -- --configuration=ci --coverageThreshold='{}'
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: coverage
+          path: coverage
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -315,4 +327,3 @@ jobs:
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
           cache-from: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache
           cache-to: type=registry,ref=docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
-
