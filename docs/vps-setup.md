@@ -55,7 +55,7 @@ Le plugin envoie chaque lot de notes ou d'assets compressé (gzip) et découpé 
 - `UPLOAD_MAX_BYTES_PER_UPLOAD` (défaut 512 Mio) : taille compressée qu'un envoi peut annoncer ; au-delà, l'envoi est refusé (413).
 - `UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION` (défaut 1 Gio) : octets compressés en cours de réception pour une session ; au-delà, un nouvel envoi attend son tour.
 - `UPLOAD_MAX_INFLIGHT_BYTES_TOTAL` (défaut 1 Gio) : octets compressés en cours de réception, toutes sessions confondues ; au-delà, un nouvel envoi attend son tour.
-- `UPLOAD_MAX_DECOMPRESSED_BYTES` (défaut 512 Mio) : taille décompressée d'un envoi ; au-delà, l'envoi est refusé (protège des archives à fort taux de compression).
+- `UPLOAD_MAX_DECOMPRESSED_BYTES` (défaut 256 Mio = `268435456`) : taille décompressée d'un envoi ; au-delà, l'envoi est refusé (protège des archives à fort taux de compression). Ne pas la monter à 512 Mio ou plus : le texte décompressé dépasserait la limite de chaîne de V8.
 
 Les valeurs s'expriment en octets (512 Mio = `536870912`, 1 Gio = `1073741824`). Un envoi qui attend ne perd rien : il reprend dès qu'un envoi en cours se termine ou expire (10 minutes sans fin d'envoi).
 
@@ -70,8 +70,8 @@ Réglages suggérés selon la RAM du VPS (par envoi, en vol par session et au to
 - 1 Go : 64 Mio, 128 Mio, 128 Mio, 64 Mio.
 - 2 Go : 128 Mio, 256 Mio, 256 Mio, 128 Mio.
 - 4 Go : 256 Mio, 512 Mio, 512 Mio, 256 Mio.
-- 8 Go (recommandé) : les défauts, 512 Mio, 1 Gio, 1 Gio, 512 Mio.
-- 16 Go et plus : 1 Gio, 2 Gio, 2 Gio, 1 Gio.
+- 8 Go (recommandé) : les défauts, 512 Mio, 1 Gio, 1 Gio, 256 Mio.
+- 16 Go et plus : 1 Gio, 2 Gio, 2 Gio, 256 Mio (la borne décompressée reste à 256 Mio).
 
 `UPLOAD_MAX_CHUNKS_PER_UPLOAD` se règle sur la taille du plus gros envoi attendu : environ deux morceaux par Mio.
 

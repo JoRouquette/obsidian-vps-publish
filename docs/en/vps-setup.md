@@ -55,7 +55,7 @@ The plugin sends each batch of notes or assets gzip-compressed and split into ch
 - `UPLOAD_MAX_BYTES_PER_UPLOAD` (default 512 MiB): compressed size an upload may announce; above it, the upload is refused (413).
 - `UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION` (default 1 GiB): compressed bytes being received for one session; above it, a new upload waits for its turn.
 - `UPLOAD_MAX_INFLIGHT_BYTES_TOTAL` (default 1 GiB): compressed bytes being received across all sessions; above it, a new upload waits for its turn.
-- `UPLOAD_MAX_DECOMPRESSED_BYTES` (default 512 MiB): decompressed size of an upload; above it, the upload is refused (guards against highly compressed archives).
+- `UPLOAD_MAX_DECOMPRESSED_BYTES` (default 256 MiB = `268435456`): decompressed size of an upload; above it, the upload is refused (guards against highly compressed archives). Do not raise it to 512 MiB or more: the decompressed text exceeds the V8 string limit.
 
 Values are in bytes (512 MiB = `536870912`, 1 GiB = `1073741824`). A waiting upload loses nothing: it resumes as soon as an upload in progress ends or expires (10 minutes without completion).
 
@@ -70,8 +70,8 @@ Suggested settings by VPS RAM (per upload, in flight per session and in total, d
 - 1 GB: 64 MiB, 128 MiB, 128 MiB, 64 MiB.
 - 2 GB: 128 MiB, 256 MiB, 256 MiB, 128 MiB.
 - 4 GB: 256 MiB, 512 MiB, 512 MiB, 256 MiB.
-- 8 GB (recommended): the defaults, 512 MiB, 1 GiB, 1 GiB, 512 MiB.
-- 16 GB and more: 1 GiB, 2 GiB, 2 GiB, 1 GiB.
+- 8 GB (recommended): the defaults, 512 MiB, 1 GiB, 1 GiB, 256 MiB.
+- 16 GB and more: 1 GiB, 2 GiB, 2 GiB, 256 MiB (the decompressed bound stays at 256 MiB).
 
 Set `UPLOAD_MAX_CHUNKS_PER_UPLOAD` from the largest expected upload: about two chunks per MiB.
 
