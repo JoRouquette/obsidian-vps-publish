@@ -3,6 +3,7 @@ import path from 'node:path';
 import { EnvConfig } from '../infra/config/env-config';
 
 const ORIGINAL_ENV = { ...process.env };
+const BOM = String.fromCharCode(0xfeff);
 
 describe('EnvConfig', () => {
   const originalCwd = process.cwd();
@@ -80,6 +81,121 @@ describe('EnvConfig', () => {
       process.env.SESSION_LOCK_WAIT_WARN_SECONDS = value;
       expect(EnvConfig.sessionLockWaitWarnSeconds()).toBe(30);
     });
+  });
+
+  describe('sessionAbandonAfterHours', () => {
+    it('defaults to 48 hours', () => {
+      delete process.env.SESSION_ABANDON_AFTER_HOURS;
+      expect(EnvConfig.sessionAbandonAfterHours()).toBe(48);
+    });
+
+    it('reads a valid value, tolerating spaces and a BOM', () => {
+      process.env.SESSION_ABANDON_AFTER_HOURS = ' 72 ';
+      expect(EnvConfig.sessionAbandonAfterHours()).toBe(72);
+
+      process.env.SESSION_ABANDON_AFTER_HOURS = `${BOM}12`;
+      expect(EnvConfig.sessionAbandonAfterHours()).toBe(12);
+    });
+
+    it('accepts 0, which disables the purge', () => {
+      process.env.SESSION_ABANDON_AFTER_HOURS = '0';
+      expect(EnvConfig.sessionAbandonAfterHours()).toBe(0);
+    });
+
+    it.each(['not-a-number', '-5', 'Infinity', '', '   '])('falls back to 48 for %p', (value) => {
+      process.env.SESSION_ABANDON_AFTER_HOURS = value;
+      expect(EnvConfig.sessionAbandonAfterHours()).toBe(48);
+    });
+  });
+
+  describe('sessionRetentionDays', () => {
+    it('defaults to 30 days', () => {
+      delete process.env.SESSION_RETENTION_DAYS;
+      expect(EnvConfig.sessionRetentionDays()).toBe(30);
+    });
+
+    it('reads a valid value, tolerating spaces and a BOM', () => {
+      process.env.SESSION_RETENTION_DAYS = ' 90 ';
+      expect(EnvConfig.sessionRetentionDays()).toBe(90);
+
+      process.env.SESSION_RETENTION_DAYS = `${BOM}7`;
+      expect(EnvConfig.sessionRetentionDays()).toBe(7);
+    });
+
+    it('accepts 0, which disables the deletion', () => {
+      process.env.SESSION_RETENTION_DAYS = '0';
+      expect(EnvConfig.sessionRetentionDays()).toBe(0);
+    });
+
+    it.each(['not-a-number', '-5', 'Infinity', '', '   '])('falls back to 30 for %p', (value) => {
+      process.env.SESSION_RETENTION_DAYS = value;
+      expect(EnvConfig.sessionRetentionDays()).toBe(30);
+    });
+  });
+
+  describe('finalizationHistoryMaxBytes', () => {
+    it('defaults to 5 MiB', () => {
+      delete process.env.FINALIZATION_HISTORY_MAX_BYTES;
+      expect(EnvConfig.finalizationHistoryMaxBytes()).toBe(5242880);
+    });
+
+    it('reads a valid value, tolerating spaces and a BOM', () => {
+      process.env.FINALIZATION_HISTORY_MAX_BYTES = ' 1048576 ';
+      expect(EnvConfig.finalizationHistoryMaxBytes()).toBe(1048576);
+
+      process.env.FINALIZATION_HISTORY_MAX_BYTES = `${BOM}4096`;
+      expect(EnvConfig.finalizationHistoryMaxBytes()).toBe(4096);
+    });
+
+    it('accepts 0, which disables the rotation', () => {
+      process.env.FINALIZATION_HISTORY_MAX_BYTES = '0';
+      expect(EnvConfig.finalizationHistoryMaxBytes()).toBe(0);
+    });
+
+    it.each(['not-a-number', '-5', 'Infinity', '', '   '])(
+      'falls back to 5242880 for %p',
+      (value) => {
+        process.env.FINALIZATION_HISTORY_MAX_BYTES = value;
+        expect(EnvConfig.finalizationHistoryMaxBytes()).toBe(5242880);
+      }
+    );
+  });
+
+  describe('sessionPurgeIntervalMinutes', () => {
+    it('defaults to 60 minutes', () => {
+      delete process.env.SESSION_PURGE_INTERVAL_MINUTES;
+      expect(EnvConfig.sessionPurgeIntervalMinutes()).toBe(60);
+    });
+
+    it('reads an integer or a decimal value, tolerating spaces and a BOM', () => {
+      process.env.SESSION_PURGE_INTERVAL_MINUTES = ' 15 ';
+      expect(EnvConfig.sessionPurgeIntervalMinutes()).toBe(15);
+
+      process.env.SESSION_PURGE_INTERVAL_MINUTES = '0.5';
+      expect(EnvConfig.sessionPurgeIntervalMinutes()).toBe(0.5);
+
+      process.env.SESSION_PURGE_INTERVAL_MINUTES = `${BOM}30`;
+      expect(EnvConfig.sessionPurgeIntervalMinutes()).toBe(30);
+    });
+
+    it.each(['not-a-number', '0', '-1', 'Infinity', ''])('falls back to 60 for %p', (value) => {
+      process.env.SESSION_PURGE_INTERVAL_MINUTES = value;
+      expect(EnvConfig.sessionPurgeIntervalMinutes()).toBe(60);
+    });
+
+    it('accepts 35791 minutes, the largest interval setInterval can hold', () => {
+      process.env.SESSION_PURGE_INTERVAL_MINUTES = '35791';
+      expect(EnvConfig.sessionPurgeIntervalMinutes()).toBe(35791);
+    });
+
+    // Above 2147483647 ms, Node runs setInterval every 1 ms instead.
+    it.each(['35791.5', '35792', '100000'])(
+      'falls back to 60 for %p, too large for setInterval',
+      (value) => {
+        process.env.SESSION_PURGE_INTERVAL_MINUTES = value;
+        expect(EnvConfig.sessionPurgeIntervalMinutes()).toBe(60);
+      }
+    );
   });
 
   it('should allow realtime finalization SSE to be disabled explicitly', () => {

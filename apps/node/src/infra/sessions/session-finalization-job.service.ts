@@ -23,6 +23,7 @@ import {
 import { ManifestFileSystem } from '../filesystem/manifest-file-system';
 import { type StagingManager } from '../filesystem/staging-manager';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
+import { writeFileAtomic } from '../utils/atomic-write.util';
 import { type SessionFinalizerService } from './session-finalizer.service';
 
 export interface FinalizationJob {
@@ -72,15 +73,20 @@ export class SessionFinalizationJobService {
   private completionCallbacks: Array<() => Promise<void>> = [];
   private readonly historyFilePath: string;
   private readonly listenersByJobId = new Map<string, Set<FinalizationJobListener>>();
+  /** Size past which the history is rewritten with its most recent lines; 0 disables. */
+  private readonly historyMaxBytes: number;
+  private historyWrites: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly sessionFinalizer: SessionFinalizerService,
     private readonly stagingManager: StagingManager,
     private readonly sessionRepository: SessionRepository,
     private readonly logger?: LoggerPort,
-    maxConcurrentJobs?: number
+    maxConcurrentJobs?: number,
+    options?: { historyMaxBytes?: number }
   ) {
     this.maxConcurrentJobs = maxConcurrentJobs ?? 5;
+    this.historyMaxBytes = options?.historyMaxBytes ?? 0;
     this.historyFilePath = path.join(
       this.stagingManager.contentRootPath,
       '.admin',
@@ -751,21 +757,73 @@ export class SessionFinalizationJobService {
     }
   }
 
-  /** The history is a trace of the job, never a step that can make it fail. Never throws. */
-  private async appendHistory(job: FinalizationJob): Promise<void> {
-    try {
-      await this.writeHistoryEntry(job);
-    } catch (error) {
+  /**
+   * The history is a trace of the job, never a step that can make it fail. Never throws.
+   * Writes are chained synchronously, so they hit the file in call order, one at a time.
+   */
+  private appendHistory(job: FinalizationJob): Promise<void> {
+    const warn = (error: unknown) => {
       this.logger?.warn('[JOB] Could not write the finalization history', {
         jobId: job.jobId,
         sessionId: job.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+    };
+    let line: string;
+    try {
+      line = `${JSON.stringify(this.toHistoryEntry(job))}\n`;
+    } catch (error) {
+      warn(error);
+      return Promise.resolve();
+    }
+    this.historyWrites = this.historyWrites.then(() => this.writeHistoryEntry(line)).catch(warn);
+    return this.historyWrites;
+  }
+
+  /**
+   * Appends one line. With a bound, a torn last line is dropped first and, past the bound, only
+   * the most recent complete lines are kept.
+   */
+  private async writeHistoryEntry(line: string): Promise<void> {
+    await fs.mkdir(path.dirname(this.historyFilePath), { recursive: true });
+
+    const maxBytes = this.historyMaxBytes;
+    if (maxBytes > 0) {
+      // The bound keeps the file small enough to be read whole on each write.
+      const raw = await this.readHistoryFile();
+      const lineBytes = Buffer.byteLength(line, 'utf8');
+      const overBound = Buffer.byteLength(raw, 'utf8') + lineBytes > maxBytes;
+      const torn = raw !== '' && !raw.endsWith('\n');
+      if (overBound || torn) {
+        const budget = overBound ? Math.min(maxBytes / 2, maxBytes - lineBytes) : Infinity;
+        // The last segment is empty or a torn line without its newline: never kept.
+        const complete = raw.split('\n').slice(0, -1);
+        const kept: string[] = [];
+        let keptBytes = 0;
+        for (let index = complete.length - 1; index >= 0; index--) {
+          const bytes = Buffer.byteLength(complete[index], 'utf8') + 1;
+          if (keptBytes + bytes > budget) break;
+          kept.unshift(complete[index]);
+          keptBytes += bytes;
+        }
+        await writeFileAtomic(this.historyFilePath, kept.map((entry) => `${entry}\n`).join(''));
+      }
+    }
+
+    await fs.appendFile(this.historyFilePath, line, 'utf8');
+  }
+
+  private async readHistoryFile(): Promise<string> {
+    try {
+      return await fs.readFile(this.historyFilePath, 'utf8');
+    } catch (error) {
+      if ((error as { code?: string } | undefined)?.code === 'ENOENT') return '';
+      throw error;
     }
   }
 
-  private async writeHistoryEntry(job: FinalizationJob): Promise<void> {
-    const entry: FinalizationJobHistoryEntry = {
+  private toHistoryEntry(job: FinalizationJob): FinalizationJobHistoryEntry {
+    return {
       jobId: job.jobId,
       sessionId: job.sessionId,
       status: job.status,
@@ -779,9 +837,6 @@ export class SessionFinalizationJobService {
       error: job.error,
       result: job.result,
     };
-
-    await fs.mkdir(path.dirname(this.historyFilePath), { recursive: true });
-    await fs.appendFile(this.historyFilePath, `${JSON.stringify(entry)}\n`, 'utf8');
   }
 
   private notifyListeners(job: FinalizationJob): void {

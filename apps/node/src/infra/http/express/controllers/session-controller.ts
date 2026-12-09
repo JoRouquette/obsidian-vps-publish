@@ -43,6 +43,8 @@ export type SessionControllerDependencies = {
   sessionRepository: SessionRepository;
   finalizationRealtimeEnabled?: boolean;
   logger?: LoggerPort;
+  /** Shared with the other session writers (retention purge); created here when absent. */
+  sessionLocks?: KeyedMutex;
 };
 
 export class SessionControllerBuilder {
@@ -133,6 +135,7 @@ export function createSessionController({
   sessionRepository,
   finalizationRealtimeEnabled = true,
   logger,
+  sessionLocks: injectedSessionLocks,
 }: SessionControllerDependencies): Router {
   const router = Router();
   const log = logger?.child({ module: 'sessionController' });
@@ -141,15 +144,17 @@ export function createSessionController({
   // cannot slip between the state check of an upload and its write, nor start twice, and two
   // assets batches cannot overwrite each other's staging manifest entries. An assets upload
   // takes the lock twice in a row, never nested (the mutex is not reentrant): once for the
-  // state check and the file upload, then once for the re-check and save of the renamed
-  // assets mappings. The file upload (image optimisation included) holds the lock while it
+  // state check and the file upload, then once for the re-check and the save of the batch
+  // activity and renamed assets mappings. The file upload (image optimisation included) holds the lock while it
   // runs, so the batches of one session are processed one after the other; other sessions
   // are not held back. The lock is in-process: a second API instance would bypass it, so the
   // API must run as a single instance. A long wait is logged, never cancelled.
-  const sessionLocks = new KeyedMutex({
-    warnAfterMs: EnvConfig.sessionLockWaitWarnSeconds() * 1000,
-    logger: log,
-  });
+  const sessionLocks =
+    injectedSessionLocks ??
+    new KeyedMutex({
+      warnAfterMs: EnvConfig.sessionLockWaitWarnSeconds() * 1000,
+      logger: log,
+    });
 
   // Création de session
   router.post(
@@ -268,9 +273,15 @@ export function createSessionController({
           count: command.notes.length,
         });
 
-        const result = await sessionLocks.run(req.params.sessionId, () =>
-          notePublicationHandler.handle(command)
-        );
+        const result = await sessionLocks.run(req.params.sessionId, async () => {
+          const published = await notePublicationHandler.handle(command);
+          // An accepted batch is activity: it pushes back the abandon purge of the session.
+          const fresh = await sessionRepository.findById(req.params.sessionId);
+          if (fresh && acceptsUploads(fresh)) {
+            await sessionRepository.save({ ...fresh, updatedAt: new Date() });
+          }
+          return published;
+        });
 
         routeLogger?.debug('Notes published for session', {
           sessionId: result.sessionId,
@@ -358,37 +369,40 @@ export function createSessionController({
           renamedAssets: result.renamedAssets,
         });
 
-        // If any assets were renamed (e.g., .png → .webp), save mappings to session
-        if (result.renamedAssets && Object.keys(result.renamedAssets).length > 0) {
-          const renamedAssets = result.renamedAssets;
-          // The copy read before the upload is stale by now (an upload can take a while): read
-          // the session again under the lock so the save cannot erase a finish or a finalization
-          // record written in the meantime, and refuse to save once the session is closed.
-          await sessionLocks.run(req.params.sessionId, async () => {
-            const fresh = await sessionRepository.findById(req.params.sessionId);
-            if (!fresh) {
-              throw new SessionNotFoundError(req.params.sessionId);
-            }
-            if (!acceptsUploads(fresh)) {
-              throw new SessionInvalidError(
-                'Session no longer accepts assets',
-                req.params.sessionId
-              );
-            }
+        // Records the batch as activity (it pushes back the abandon purge) and, when assets were
+        // renamed (e.g., .png → .webp), their mappings, in one save. The copy read before the
+        // upload is stale by now (an upload can take a while): read the session again under the
+        // lock so the save cannot erase a finish or a finalization record written in the
+        // meantime, and refuse to save once the session is closed.
+        const renamedAssets =
+          result.renamedAssets && Object.keys(result.renamedAssets).length > 0
+            ? result.renamedAssets
+            : undefined;
+        await sessionLocks.run(req.params.sessionId, async () => {
+          const fresh = await sessionRepository.findById(req.params.sessionId);
+          if (!fresh) {
+            throw new SessionNotFoundError(req.params.sessionId);
+          }
+          if (!acceptsUploads(fresh)) {
+            throw new SessionInvalidError('Session no longer accepts assets', req.params.sessionId);
+          }
 
-            // Merge with existing mappings (multiple batches may add more)
-            const existingMappings = fresh.assetPathMappings ?? {};
-            await sessionRepository.save({
-              ...fresh,
-              assetPathMappings: { ...existingMappings, ...renamedAssets },
-            });
-            routeLogger?.debug('Saved asset path mappings to session', {
-              newMappings: Object.keys(renamedAssets).length,
-              totalMappings:
-                Object.keys(existingMappings).length + Object.keys(renamedAssets).length,
-            });
+          if (!renamedAssets) {
+            await sessionRepository.save({ ...fresh, updatedAt: new Date() });
+            return;
+          }
+          // Merge with existing mappings (multiple batches may add more)
+          const existingMappings = fresh.assetPathMappings ?? {};
+          await sessionRepository.save({
+            ...fresh,
+            assetPathMappings: { ...existingMappings, ...renamedAssets },
+            updatedAt: new Date(),
           });
-        }
+          routeLogger?.debug('Saved asset path mappings to session', {
+            newMappings: Object.keys(renamedAssets).length,
+            totalMappings: Object.keys(existingMappings).length + Object.keys(renamedAssets).length,
+          });
+        });
 
         return res.status(200).json({
           sessionId: result.sessionId,

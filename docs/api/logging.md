@@ -214,6 +214,23 @@ async process(input: Note[]): Promise<Result> {
 }
 ```
 
+## Log File (Node API)
+
+The Node API writes each log line to the console and appends it to a log file.
+
+| Context                                      | `LOG_FILE_PATH`          |
+| -------------------------------------------- | ------------------------ |
+| Code default (variable not set)              | `./node.log`             |
+| Container (`Dockerfile`, `docker-compose.*`) | `/app/tmp/logs/node.log` |
+| Local development (`.env.dev.example`)       | `./tmp/logs/node.log`    |
+
+A file write failure never stops the server. The console output continues.
+
+- At startup, the server creates the log directory and checks that the file is writable. If the check fails, it writes one warning line on stderr (`[LogDirectoryProbe] ...`).
+- When a write fails, the logger writes one line on stderr (`[ConsoleLogger] cannot write log file <path> (<code>): <message>`). It writes this line once per cause (error code and path), not once per log entry.
+
+To read stderr in a container, use `docker logs <container>`.
+
 ## Security: What NOT to Log
 
 **NEVER log:**

@@ -5,6 +5,7 @@ import { config as loadEnv } from 'dotenv';
 import { EnvConfig } from './infra/config/env-config';
 import { createApp } from './infra/http/express/app';
 import { ConsoleLogger } from './infra/logging/console-logger';
+import { probeLogDirectory } from './infra/logging/log-directory-probe';
 
 // Load development environment variables from .env.dev.
 // Test/CI runs should rely on their explicit process environment instead.
@@ -19,10 +20,12 @@ if (!isProduction && !isTestMode) {
 }
 
 async function bootstrap() {
+  const logFilePath = EnvConfig.logFilePath();
   const rootLogger = new ConsoleLogger({
     level: EnvConfig.loggerLevel(),
-    filePath: EnvConfig.logFilePath(),
+    filePath: logFilePath,
   });
+  probeLogDirectory(logFilePath);
 
   const { app, logger } = createApp(rootLogger);
 

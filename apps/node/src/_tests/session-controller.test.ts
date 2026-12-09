@@ -2,7 +2,11 @@ import { SessionInvalidError, SessionNotesStorageError, SessionNotFoundError } f
 import express from 'express';
 import request from 'supertest';
 
-import { SessionControllerBuilder } from '../infra/http/express/controllers/session-controller';
+import {
+  createSessionController,
+  SessionControllerBuilder,
+} from '../infra/http/express/controllers/session-controller';
+import { KeyedMutex } from '../infra/sessions/keyed-mutex';
 
 describe('sessionController', () => {
   const createSessionHandler = {
@@ -857,6 +861,7 @@ describe('sessionController', () => {
         id: 'abc',
         status: 'active',
         assetPathMappings: { 'b.png': 'b.webp', 'a.png': 'a.webp' },
+        updatedAt: expect.any(Date),
       });
     });
 
@@ -879,6 +884,155 @@ describe('sessionController', () => {
       const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
 
       expect(res.status).toBe(409);
+      expect(sessionRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('activity recorded by an accepted upload', () => {
+    const lastActivity = new Date('2026-01-01T00:00:00.000Z');
+    const stored = {
+      id: 'abc',
+      status: 'active',
+      notesPlanned: 3,
+      assetsPlanned: 2,
+      notesProcessed: 1,
+      assetsProcessed: 1,
+      createdAt: new Date('2025-12-31T00:00:00.000Z'),
+      updatedAt: lastActivity,
+      folderDisplayNames: { '/test': 'Test Display Name' },
+      assetPathMappings: { 'b.png': 'b.webp' },
+      deduplicationEnabled: true,
+    };
+    const notesBody = {
+      notes: [
+        {
+          noteId: '1',
+          title: 'T',
+          content: 'c',
+          publishedAt: new Date().toISOString(),
+          routing: { fullPath: '/t', slug: 't', path: '/t', routeBase: '/t' },
+          eligibility: { isPublishable: true },
+          vaultPath: 'v',
+          relativePath: 'r',
+          frontmatter: { tags: [], flat: {}, nested: {} },
+          folderConfig: {
+            id: 'f',
+            vaultFolder: 'v',
+            routeBase: '/t',
+            vpsId: 'vps',
+            sanitization: [],
+          },
+        },
+      ],
+    };
+    const assetsBody = {
+      assets: [
+        {
+          fileName: 'a.png',
+          mimeType: 'image/png',
+          contentBase64: 'YQ==',
+          relativePath: 'a.png',
+          vaultPath: 'a.png',
+        },
+      ],
+    };
+    const storedWith = (overrides: Record<string, unknown>) => {
+      sessionRepository.findById.mockImplementation(async () => ({ ...stored, ...overrides }));
+    };
+    const savedSession = () => {
+      expect(sessionRepository.save).toHaveBeenCalledTimes(1);
+      return sessionRepository.save.mock.calls[0][0];
+    };
+
+    beforeEach(() => {
+      storedWith({});
+    });
+
+    afterEach(() => {
+      sessionRepository.findById.mockImplementation(async () => ({
+        id: 's1',
+        status: 'active',
+        folderDisplayNames: { '/test': 'Test Display Name' },
+      }));
+    });
+
+    it('saves the session with a fresh activity date after a notes batch, keeping its fields', async () => {
+      const app = buildApp();
+
+      const res = await request(app).post('/session/abc/notes/upload').send(notesBody);
+
+      expect(res.status).toBe(200);
+      const saved = savedSession();
+      expect(saved).toEqual({ ...stored, updatedAt: expect.any(Date) });
+      expect(saved.updatedAt.getTime()).toBeGreaterThan(lastActivity.getTime());
+    });
+
+    it('saves the session with a fresh activity date after an assets batch without renamed asset', async () => {
+      const app = buildApp();
+
+      const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
+
+      expect(res.status).toBe(200);
+      const saved = savedSession();
+      expect(saved).toEqual({ ...stored, updatedAt: expect.any(Date) });
+      expect(saved.updatedAt.getTime()).toBeGreaterThan(lastActivity.getTime());
+    });
+
+    it('saves the mappings and a fresh activity date in one save after an assets batch with a renamed asset', async () => {
+      const app = buildApp();
+      uploadAssetsHandler.handle.mockResolvedValueOnce({
+        sessionId: 'abc',
+        published: 1,
+        errors: [],
+        renamedAssets: { 'a.png': 'a.webp' },
+      });
+
+      const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
+
+      expect(res.status).toBe(200);
+      const saved = savedSession();
+      expect(saved).toEqual({
+        ...stored,
+        assetPathMappings: { 'b.png': 'b.webp', 'a.png': 'a.webp' },
+        updatedAt: expect.any(Date),
+      });
+      expect(saved.updatedAt.getTime()).toBeGreaterThan(lastActivity.getTime());
+    });
+
+    it.each<[string, Error, number]>([
+      ['refused', new SessionInvalidError('closed', 'abc'), 409],
+      ['for a missing session', new SessionNotFoundError('abc'), 404],
+    ])('saves nothing when a notes batch is %s', async (_label, error, status) => {
+      const app = buildApp();
+      uploadNotesHandler.handle.mockRejectedValueOnce(error);
+
+      const res = await request(app).post('/session/abc/notes/upload').send(notesBody);
+
+      expect(res.status).toBe(status);
+      expect(sessionRepository.save).not.toHaveBeenCalled();
+    });
+
+    it.each(['finished', 'aborted'])(
+      'saves nothing when an assets batch reaches a %s session',
+      async (status) => {
+        const app = buildApp();
+        storedWith({ status });
+
+        const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
+
+        expect(res.status).toBe(409);
+        expect(uploadAssetsHandler.handle).not.toHaveBeenCalled();
+        expect(sessionRepository.save).not.toHaveBeenCalled();
+      }
+    );
+
+    it('saves nothing when an assets batch reaches a missing session', async () => {
+      const app = buildApp();
+      sessionRepository.findById.mockImplementation(async () => null);
+
+      const res = await request(app).post('/session/abc/assets/upload').send(assetsBody);
+
+      expect(res.status).toBe(404);
       expect(sessionRepository.save).not.toHaveBeenCalled();
     });
   });
@@ -1189,5 +1343,52 @@ describe('sessionController', () => {
         ],
       });
     expect(assetsRes.status).toBe(500);
+  });
+
+  describe('shared session lock', () => {
+    const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it('holds an abort back while the injected lock of the same session is held', async () => {
+      const sessionLocks = new KeyedMutex();
+      const app = express();
+      app.use(express.json());
+      app.use(
+        createSessionController({
+          createSessionHandler,
+          finishSessionHandler,
+          abortSessionHandler,
+          notePublicationHandler: uploadNotesHandler,
+          assetPublicationHandler: uploadAssetsHandler,
+          stagingManager,
+          calloutRenderer,
+          finalizationJobService: {},
+          finalizationStreamTokenService: {},
+          sessionRepository,
+          sessionLocks,
+        } as any)
+      );
+      let release!: () => void;
+      const held = sessionLocks.run(
+        'abc',
+        () => new Promise<void>((resolve) => (release = resolve))
+      );
+
+      const abort = request(app)
+        .post('/session/abc/abort')
+        .send({})
+        .then((r) => r);
+      await slow(30);
+
+      expect(abortSessionHandler.handle).not.toHaveBeenCalled();
+      expect(stagingManager.discardSession).not.toHaveBeenCalled();
+
+      release();
+      await held;
+      const res = await abort;
+
+      expect(res.status).toBe(200);
+      expect(abortSessionHandler.handle).toHaveBeenCalledWith({ sessionId: 'abc' });
+      expect(stagingManager.discardSession).toHaveBeenCalledWith('abc');
+    });
   });
 });

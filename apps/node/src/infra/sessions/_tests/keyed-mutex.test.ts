@@ -63,6 +63,66 @@ describe('KeyedMutex', () => {
     expect(mutex.size).toBe(0);
   });
 
+  describe('isLocked', () => {
+    it('returns false for a key that never had a task', () => {
+      const mutex = new KeyedMutex();
+
+      expect(mutex.isLocked('s1')).toBe(false);
+    });
+
+    it('returns true while a task of the key runs, and false once it is done', async () => {
+      const mutex = new KeyedMutex();
+      let release!: () => void;
+      const running = mutex.run('s1', () => new Promise<void>((resolve) => (release = resolve)));
+      // The task starts one microtask after run(): wait for it so that release is assigned.
+      await tick();
+
+      expect(mutex.isLocked('s1')).toBe(true);
+      expect(mutex.isLocked('s2')).toBe(false);
+
+      release();
+      await running;
+
+      expect(mutex.isLocked('s1')).toBe(false);
+    });
+
+    it('stays true until the last queued task of the key is done', async () => {
+      const mutex = new KeyedMutex();
+      let releaseFirst!: () => void;
+      let releaseSecond!: () => void;
+      const first = mutex.run('s1', () => new Promise<void>((resolve) => (releaseFirst = resolve)));
+      const second = mutex.run(
+        's1',
+        () => new Promise<void>((resolve) => (releaseSecond = resolve))
+      );
+      // The first task starts one microtask after run(): wait for it so that releaseFirst is assigned.
+      await tick();
+
+      releaseFirst();
+      await first;
+      await tick();
+
+      expect(mutex.isLocked('s1')).toBe(true);
+
+      releaseSecond();
+      await second;
+
+      expect(mutex.isLocked('s1')).toBe(false);
+    });
+
+    it('returns false once a failing task of the key is settled', async () => {
+      const mutex = new KeyedMutex();
+
+      await expect(
+        mutex.run('s1', async () => {
+          throw new Error('boom');
+        })
+      ).rejects.toThrow('boom');
+
+      expect(mutex.isLocked('s1')).toBe(false);
+    });
+  });
+
   describe('warning on a long wait for a held lock', () => {
     const WARN_AFTER_MS = 1000;
 
