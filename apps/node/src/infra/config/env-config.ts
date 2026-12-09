@@ -262,9 +262,9 @@ export class EnvConfig {
     return this.nonNegativeInteger(process.env.UPLOAD_MAX_INFLIGHT_BYTES_TOTAL, 1024 * 1024 * 1024);
   }
 
-  /** Decompressed bytes of an upload; a larger one is refused. 0 disables. Default: 512 MiB */
+  /** Decompressed bytes of an upload; a larger one is refused. 0 disables. Default: 256 MiB (V8 caps a string below 512 MiB) */
   static uploadMaxDecompressedBytes(): number {
-    return this.nonNegativeInteger(process.env.UPLOAD_MAX_DECOMPRESSED_BYTES, 512 * 1024 * 1024);
+    return this.nonNegativeInteger(process.env.UPLOAD_MAX_DECOMPRESSED_BYTES, 256 * 1024 * 1024);
   }
 
   static finalizationSseEnabled(): boolean {

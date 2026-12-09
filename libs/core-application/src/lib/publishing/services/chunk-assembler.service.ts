@@ -35,7 +35,7 @@ export const DEFAULT_CHUNK_ASSEMBLER_LIMITS: ChunkAssemblerLimits = {
   maxBytesPerUpload: 512 * 1024 * 1024,
   maxInflightBytesPerSession: 1024 * 1024 * 1024,
   maxInflightBytesTotal: 1024 * 1024 * 1024,
-  maxDecompressedBytes: 512 * 1024 * 1024,
+  maxDecompressedBytes: 256 * 1024 * 1024,
 };
 
 export interface ChunkAssemblerOptions {

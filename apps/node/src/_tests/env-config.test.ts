@@ -173,7 +173,7 @@ describe('EnvConfig', () => {
     [
       'UPLOAD_MAX_DECOMPRESSED_BYTES',
       () => EnvConfig.uploadMaxDecompressedBytes(),
-      512 * 1024 ** 2,
+      256 * 1024 ** 2,
     ],
   ])('%s', (name, read, fallback) => {
     it('has its documented default', () => {
