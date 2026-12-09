@@ -89,6 +89,35 @@ describe('ChunkedUploadService', () => {
     expect(uploader.uploadChunk).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['400 Bad Request', '413 Payload Too Large'])(
+    'does not retry an upload refused by the server (HTTP %s in the error cause)',
+    async (status) => {
+      const service = new ChunkedUploadService({} as any, {} as any, makeLogger(), {
+        retryAttempts: 3,
+      });
+      const uploader = {
+        uploadChunk: jest
+          .fn()
+          .mockRejectedValue(
+            new Error('uploadChunk failed', { cause: new Error(`HTTP Error ${status}`) })
+          ),
+      };
+      const chunk = {
+        metadata: {
+          uploadId: 'upload-refused',
+          chunkIndex: 0,
+          totalChunks: 1,
+          originalSize: 10,
+          compressedSize: 10,
+        },
+        data: 'AAAA',
+      };
+
+      await expect(service.uploadChunk(chunk, uploader)).rejects.toThrow('uploadChunk failed');
+      expect(uploader.uploadChunk).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('waits the backoff delay before retrying a retryable error', async () => {
     jest.useFakeTimers();
     const service = new ChunkedUploadService({} as any, {} as any, makeLogger(), {
