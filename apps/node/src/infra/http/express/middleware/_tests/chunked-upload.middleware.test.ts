@@ -105,4 +105,32 @@ describe('ChunkedUploadMiddleware', () => {
       run(middleware, '/session/s1/notes/upload', chunkBody('notes-s1-guid'))
     ).resolves.toMatchObject({ status: 413, next: false, json: { status: 'upload_too_large' } });
   });
+
+  it('refuses the resent last chunk of an upload whose assembly failed', async () => {
+    middleware = new ChunkedUploadMiddleware(undefined, NO_LIMITS);
+    const notGzip = Buffer.from('this is not gzip data');
+    const part = (chunkIndex: number, bytes: Buffer) => ({
+      ...chunkBody('notes-s1-guid', {
+        chunkIndex,
+        totalChunks: 2,
+        compressedSize: notGzip.length,
+      }),
+      data: bytes.toString('base64'),
+    });
+    const path = '/session/s1/notes/upload';
+    const half = Math.floor(notGzip.length / 2);
+
+    await expect(run(middleware, path, part(0, notGzip.subarray(0, half)))).resolves.toMatchObject({
+      status: 202,
+    });
+    await expect(run(middleware, path, part(1, notGzip.subarray(half)))).resolves.toMatchObject({
+      status: 500,
+    });
+
+    // The plugin retries the last chunk: it must fail, not be acknowledged as a batch received.
+    await expect(run(middleware, path, part(1, notGzip.subarray(half)))).resolves.toMatchObject({
+      status: 400,
+      next: false,
+    });
+  });
 });

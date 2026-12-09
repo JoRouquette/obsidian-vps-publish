@@ -61,6 +61,8 @@ export class ChunkUploadRejectedError extends Error {
   }
 }
 
+const MAX_REJECTED_UPLOADS = 1000;
+
 const SAFE_UPLOAD_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
 const isCount = (value: unknown): value is number =>
@@ -72,6 +74,8 @@ const isCount = (value: unknown): value is number =>
  */
 export class ChunkAssemblerService {
   private readonly chunkStores = new Map<string, ChunkStore>();
+  /** UploadIds refused after being stored, with the time of the refusal; expires like a store. */
+  private readonly rejectedUploads = new Map<string, number>();
   private readonly cleanupIntervalMs: number;
   private readonly chunkExpirationMs: number;
   private readonly limits: ChunkAssemblerLimits;
@@ -116,12 +120,19 @@ export class ChunkAssemblerService {
   async storeChunk(chunk: ChunkedData, scope: ChunkUploadScope): Promise<void> {
     this.validate(chunk, scope);
     const { uploadId, chunkIndex } = chunk.metadata;
+    if (this.rejectedUploads.has(uploadId)) {
+      throw new ChunkUploadRejectedError(
+        'invalid',
+        `Upload ${uploadId} was rejected: send it again under a new uploadId`
+      );
+    }
     const store = await this.admit(chunk, scope.sessionId);
 
     const chunkBuffer = this.encoding.fromBase64(chunk.data);
     const storedBytes =
       store.storedBytes - (store.chunks.get(chunkIndex)?.length ?? 0) + chunkBuffer.length;
     if (storedBytes > store.reservedBytes) {
+      this.markRejected(uploadId);
       this.deleteChunkStore(uploadId);
       throw new ChunkUploadRejectedError(
         'too_large',
@@ -167,8 +178,21 @@ export class ChunkAssemblerService {
 
     try {
       return await this.assemble(uploadId, store);
+    } catch (error) {
+      this.markRejected(uploadId);
+      throw error;
     } finally {
       this.deleteChunkStore(uploadId);
+    }
+  }
+
+  /** Remember a failed upload so a resent chunk is refused, not stored as a new upload. */
+  private markRejected(uploadId: string): void {
+    this.rejectedUploads.delete(uploadId);
+    this.rejectedUploads.set(uploadId, Date.now());
+    // ponytail: oldest-first eviction keeps the trace short; a flood of failures can evict real ones
+    if (this.rejectedUploads.size > MAX_REJECTED_UPLOADS) {
+      this.rejectedUploads.delete(this.rejectedUploads.keys().next().value as string);
     }
   }
 
@@ -291,6 +315,7 @@ export class ChunkAssemblerService {
       a.originalSize !== b.originalSize ||
       a.compressedSize !== b.compressedSize
     ) {
+      this.markRejected(b.uploadId);
       this.deleteChunkStore(b.uploadId);
       throw new ChunkUploadRejectedError(
         'invalid',
@@ -401,6 +426,10 @@ export class ChunkAssemblerService {
           age: now - store.receivedAt,
         });
       }
+    }
+
+    for (const [uploadId, rejectedAt] of this.rejectedUploads) {
+      if (now - rejectedAt > this.chunkExpirationMs) this.rejectedUploads.delete(uploadId);
     }
 
     if (cleaned > 0) {
