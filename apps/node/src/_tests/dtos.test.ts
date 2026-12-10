@@ -24,6 +24,23 @@ describe('DTO validation', () => {
     expect(parsed.success).toBe(true);
   });
 
+  it('accepts a vault inventory in FinishSessionBodyDto and keeps it optional', () => {
+    const withPaths = FinishSessionBodyDto.safeParse({
+      notesProcessed: 1,
+      assetsProcessed: 0,
+      vaultPaths: ['Vault/Blog/Alpha.md'],
+    });
+    expect(withPaths.success).toBe(true);
+    expect(withPaths.success && withPaths.data.vaultPaths).toEqual(['Vault/Blog/Alpha.md']);
+
+    const badPaths = FinishSessionBodyDto.safeParse({
+      notesProcessed: 1,
+      assetsProcessed: 0,
+      vaultPaths: [''],
+    });
+    expect(badPaths.success).toBe(false);
+  });
+
   it('validates ApiAssetsBodyDto', () => {
     const parsed = ApiAssetsBodyDto.safeParse({
       assets: [

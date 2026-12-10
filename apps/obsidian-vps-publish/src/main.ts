@@ -1294,15 +1294,15 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         100
       );
 
-      // Extract all routes collected from the vault for deleted-page detection.
-      // CRITICAL: Use publishables (all eligible notes) not deduplicated (only unique ones)
-      // to ensure backend receives complete list of vault routes for manifest merge
+      // Inventory of every publishable note of the vault, unchanged ones included: the server
+      // keeps the published notes that are still listed and removes only the others.
       finalizationRequested = true;
       const finishResult = await sessionClient.finishSession(
         sessionId,
         {
           notesProcessed: stats.notesUploaded,
           assetsProcessed: stats.assetsUploaded,
+          vaultPaths: publishables.map((note) => note.vaultPath).filter(Boolean),
         },
         {
           onFinalizationUpdate: (update) => {

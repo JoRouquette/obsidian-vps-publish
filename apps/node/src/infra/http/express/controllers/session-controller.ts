@@ -443,7 +443,8 @@ export function createSessionController({
           // Queue heavy finalization work
           const jobId = await finalizationJobService.queueFinalization(
             req.params.sessionId,
-            result.finalizationJobId
+            result.finalizationJobId,
+            { vaultPaths: parsed.data.vaultPaths }
           );
           return { kind: 'queued', result, jobId } as const;
         });
