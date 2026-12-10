@@ -148,6 +148,26 @@ export class EnvConfig {
     return this.norm(process.env.ADMIN_SESSION_SECRET) || undefined;
   }
 
+  /**
+   * Where revoked admin session tokens are persisted, so a restart does not re-allow them.
+   * Default: `_admin-revoked-tokens.json` in SESSIONS_ROOT (the leading `_` keeps it out of the
+   * session listing).
+   */
+  static adminRevokedTokensFile(): string {
+    return this.resolvePath(
+      process.env.ADMIN_REVOKED_TOKENS_FILE,
+      path.join(this.sessionsRoot(), '_admin-revoked-tokens.json')
+    );
+  }
+
+  /**
+   * Number of reverse proxies in front of node whose X-Forwarded-For is trusted, so `req.ip` is
+   * the real client. 0 (default) trusts none: `req.ip` is the direct peer. Behind caddy: 1.
+   */
+  static trustProxy(): number {
+    return this.nonNegativeInteger(process.env.TRUST_PROXY, 0);
+  }
+
   static adminDashboardEnabled(): boolean {
     return Boolean(this.adminApiPath() && this.adminUsernameHash() && this.adminPasswordHash());
   }

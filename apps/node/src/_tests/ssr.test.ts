@@ -100,6 +100,7 @@ jest.mock('../infra/config/env-config', () => ({
     adminUsernameHash: jest.fn(() => ''),
     adminPasswordHash: jest.fn(() => ''),
     adminDashboardEnabled: jest.fn(() => false),
+    trustProxy: jest.fn(() => 0),
     port: jest.fn(() => 3000),
     maxActiveRequests: jest.fn(() => 100),
     maxEventLoopLagMs: jest.fn(() => 5000),
