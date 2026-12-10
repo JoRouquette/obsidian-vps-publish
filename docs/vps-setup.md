@@ -119,6 +119,7 @@ services:
 
 > `BASE_URL` doit être une URL absolue valide : c'est l'origine de confiance du rendu SSR (sans elle, l'origine vient de l'en-tête `Host`, qui est forgeable).
 > Si vous activez le tableau de bord admin (`ADMIN_USERNAME_HASH`, `ADMIN_PASSWORD_HASH`), ajoutez aussi `ADMIN_SESSION_SECRET` (32 caractères aléatoires ou plus, par exemple `openssl rand -base64 48`). Sans lui, une clé aléatoire est générée à chaque démarrage et les sessions admin ne survivent pas à un redémarrage.
+> Derrière caddy, réglez `TRUST_PROXY=1` (nombre de proxys de confiance, 0 par défaut) : la limite de tentatives de connexion admin est par IP cliente, et sans ce réglage tous les clients partagent la même limite (`req.ip` est alors le proxy). Ne mettez pas plus de sauts que de proxys réels : l'en-tête `X-Forwarded-For` serait forgeable. Les jetons admin révoqués (déconnexion) sont conservés dans `_admin-revoked-tokens.json` du dossier `SESSIONS_ROOT` (réglable avec `ADMIN_REVOKED_TOKENS_FILE`) et survivent à un redémarrage.
 
 ```bash
 sudo docker compose up -d

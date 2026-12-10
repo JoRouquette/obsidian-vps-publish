@@ -1,4 +1,7 @@
 import { createHmac } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { AdminSessionTokenService } from '../admin-session-token.service';
 
@@ -250,6 +253,77 @@ describe('AdminSessionTokenService', () => {
       expect(service.validateToken(expiresFirst).ok).toBe(true);
       expect(service.validateToken(expiresSecond)).toEqual({ ok: false, reason: 'revoked' });
       expect(service.validateToken(expiresLast)).toEqual({ ok: false, reason: 'revoked' });
+    });
+
+    describe('persistence', () => {
+      let dir: string;
+      let file: string;
+
+      beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), 'revoked-'));
+        file = join(dir, 'revoked.json');
+      });
+
+      afterEach(() => {
+        rmSync(dir, { recursive: true, force: true });
+      });
+
+      it('still refuses a revoked token after a restart', () => {
+        const first = new AdminSessionTokenService(secret, 60_000, 100, file);
+        const { token } = first.createToken();
+        first.revokeToken(token);
+
+        const restarted = new AdminSessionTokenService(secret, 60_000, 100, file);
+
+        expect(restarted.validateToken(token)).toEqual({ ok: false, reason: 'revoked' });
+        expect(restarted.revokedTokenCount).toBe(1);
+      });
+
+      it('drops expired revocations when loading, and from the file on the next write', () => {
+        const issuedAt = 1_700_000_000_000;
+        const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(issuedAt);
+        const first = new AdminSessionTokenService(secret, 1_000, 100, file);
+        first.revokeToken(first.createToken().token);
+
+        nowSpy.mockReturnValue(issuedAt + 5_000);
+        const restarted = new AdminSessionTokenService(secret, 60_000, 100, file);
+        expect(restarted.revokedTokenCount).toBe(0);
+
+        restarted.revokeToken(restarted.createToken().token);
+        const stored = JSON.parse(readFileSync(file, 'utf8')) as Record<string, number>;
+        expect(Object.keys(stored)).toHaveLength(1);
+      });
+
+      it('starts empty when the file is missing, corrupted or malformed', () => {
+        expect(new AdminSessionTokenService(secret, 60_000, 100, file).revokedTokenCount).toBe(0);
+
+        writeFileSync(file, '{not json');
+        expect(new AdminSessionTokenService(secret, 60_000, 100, file).revokedTokenCount).toBe(0);
+
+        writeFileSync(file, JSON.stringify({ a: 'x', b: Date.now() + 60_000 }));
+        expect(new AdminSessionTokenService(secret, 60_000, 100, file).revokedTokenCount).toBe(1);
+      });
+
+      it('writes atomically, leaving no temporary file behind', () => {
+        const service = new AdminSessionTokenService(secret, 60_000, 100, file);
+        service.revokeToken(service.createToken().token);
+
+        expect(readdirSync(dir)).toEqual(['revoked.json']);
+      });
+
+      it('keeps the in-memory revocation when the file cannot be written', () => {
+        const service = new AdminSessionTokenService(
+          secret,
+          60_000,
+          100,
+          join(dir, 'missing-dir', 'revoked.json')
+        );
+        const { token } = service.createToken();
+
+        service.revokeToken(token);
+
+        expect(service.validateToken(token)).toEqual({ ok: false, reason: 'revoked' });
+      });
     });
 
     it('does not record a correctly signed token that has already expired', () => {
