@@ -44,99 +44,128 @@ const announcedPollDelays = (logger: { warn: jest.Mock }): number[] =>
     .map(([, meta]) => (meta as { nextPollInMs?: number } | undefined)?.nextPollInMs)
     .filter((value): value is number => typeof value === 'number');
 
-type MockEventSourceListener = (event?: { data?: string }) => void;
+const STREAM_URL = 'http://api/events/session/s1/finalization?jobId=job-1';
 
-class MockEventSource {
-  static instances: MockEventSource[] = [];
+const REALTIME = {
+  transport: 'sse',
+  streamUrl: '/events/session/s1/finalization?jobId=job-1',
+  ticketUrl: '/api/session/s1/finalization/ticket',
+};
 
-  static reset(): void {
-    MockEventSource.instances = [];
-  }
+const queuedSseJobResponse = () =>
+  responseOk(
+    JSON.stringify({ sessionId: 's1', jobId: 'job-1', status: 'queued', realtime: REALTIME })
+  );
 
-  readonly addEventListener = jest.fn((type: string, listener: MockEventSourceListener) => {
-    const listeners = this.listeners.get(type) ?? new Set<MockEventSourceListener>();
-    listeners.add(listener);
-    this.listeners.set(type, listeners);
+const ticketResponse = () =>
+  responseOk(JSON.stringify({ ticket: 'tkt-1', expiresAt: '2099-01-01T00:00:00.000Z' }));
+
+const completedPollResponse = (notesPublished: number) =>
+  responseOk(
+    JSON.stringify({
+      jobId: 'job-1',
+      sessionId: 's1',
+      status: 'completed',
+      progress: 100,
+      result: {
+        promotionStats: {
+          notesPublished,
+          notesDeduplicated: 0,
+          notesDeleted: 0,
+          assetsPublished: 0,
+          assetsDeduplicated: 0,
+        },
+      },
+    })
+  );
+
+const statsWith = (notesPublished: number, notesDeduplicated = 0) => ({
+  promotionStats: {
+    notesPublished,
+    notesDeduplicated,
+    notesDeleted: 0,
+    assetsPublished: 0,
+    assetsDeduplicated: 0,
+  },
+});
+
+const sseEvent = (name: string, payload: unknown = {}) =>
+  `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
+
+/**
+ * A streamed SSE response: the test pushes text chunks, ends or breaks the stream,
+ * and reads back whether the client cancelled its reader.
+ */
+function sseStream(status = 200) {
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const cancel = jest.fn();
+  const body = new ReadableStream<Uint8Array>({
+    start: (c) => {
+      controller = c;
+    },
+    cancel,
   });
 
-  readonly removeEventListener = jest.fn((type: string, listener: MockEventSourceListener) => {
-    this.listeners.get(type)?.delete(listener);
-  });
-
-  readonly close = jest.fn(() => {
-    this.closed = true;
-  });
-
-  private readonly listeners = new Map<string, Set<MockEventSourceListener>>();
-  private closed = false;
-
-  constructor(readonly url: string) {
-    MockEventSource.instances.push(this);
-  }
-
-  emit(type: string, event?: { data?: string }): void {
-    if (this.closed) {
-      return;
-    }
-
-    for (const listener of this.listeners.get(type) ?? []) {
-      listener(event);
-    }
-  }
-
-  emitJson(type: string, payload: unknown): void {
-    this.emit(type, { data: JSON.stringify(payload) });
-  }
+  return {
+    response: { ok: status >= 200 && status < 300, status, body } as unknown as Response,
+    push: (...chunks: string[]) => chunks.forEach((c) => controller.enqueue(encoder.encode(c))),
+    fail: () => controller.error(new Error('socket hang up')),
+    cancel,
+  };
 }
 
-const originalEventSource = (globalThis as { EventSource?: unknown }).EventSource;
+const originalFetch = globalThis.fetch;
 
-function installMockEventSource(): typeof MockEventSource {
-  (globalThis as { EventSource?: unknown }).EventSource = MockEventSource as unknown;
-  return MockEventSource;
-}
-
-function restoreEventSource(): void {
-  if (originalEventSource === undefined) {
-    delete (globalThis as { EventSource?: unknown }).EventSource;
-    return;
+/**
+ * Starts a finish whose server answers with realtime metadata. Handler responses are
+ * consumed in order: the finish answer, the ticket answer, then any status poll.
+ */
+async function finishWithSse(options: {
+  stream?: Response;
+  fetchImpl?: jest.Mock;
+  ticket?: unknown;
+  polls?: unknown[];
+  onFinalizationUpdate?: jest.Mock;
+  logger?: ReturnType<typeof mockLogger>;
+}) {
+  const requestUrlWithRetry = jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '' });
+  const handleResponseAsync = jest.fn();
+  for (const response of [
+    queuedSseJobResponse(),
+    options.ticket ?? ticketResponse(),
+    ...(options.polls ?? []),
+  ]) {
+    handleResponseAsync.mockResolvedValueOnce(response);
   }
+  const fetchMock = options.fetchImpl ?? jest.fn().mockResolvedValue(options.stream);
+  globalThis.fetch = fetchMock;
+  const logger = options.logger ?? mockLogger();
 
-  (globalThis as { EventSource?: unknown }).EventSource = originalEventSource;
+  jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
+  jest.doMock('../lib/utils/request-with-retry.util', () => ({ requestUrlWithRetry }));
+
+  const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+  const client = new Client('http://api', 'k', { handleResponseAsync } as any, logger);
+  const result = client.finishSession(
+    's1',
+    { notesProcessed: 1, assetsProcessed: 0 },
+    { onFinalizationUpdate: options.onFinalizationUpdate }
+  );
+
+  return { result, requestUrlWithRetry, fetchMock, logger };
 }
 
-async function getCreatedEventSource(): Promise<MockEventSource> {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    await Promise.resolve();
-    await new Promise((resolve) => setImmediate(resolve));
-
-    const eventSource = MockEventSource.instances[0];
-    if (eventSource) {
-      return eventSource;
-    }
-  }
-
-  throw new Error('Expected EventSource instance to be created');
-}
-
-async function getCreatedEventSourceWithFakeTimers(): Promise<MockEventSource> {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    await Promise.resolve();
-    await jest.advanceTimersByTimeAsync(0);
-
-    const eventSource = MockEventSource.instances[0];
-    if (eventSource) {
-      return eventSource;
-    }
-  }
-
-  throw new Error('Expected EventSource instance to be created');
-}
+const fallbackReason = (logger: { warn: jest.Mock }) =>
+  (
+    logger.warn.mock.calls.find(
+      ([message]) => message === 'SSE finalization failed, falling back to polling'
+    )?.[1] as { reason?: string } | undefined
+  )?.reason;
 
 describe('SessionApiClient', () => {
   afterEach(() => {
-    restoreEventSource();
-    MockEventSource.reset();
+    globalThis.fetch = originalFetch;
     jest.useRealTimers();
     jest.resetModules();
     jest.resetAllMocks();
@@ -860,190 +889,113 @@ describe('SessionApiClient', () => {
     expect(announcedPollDelays(logger)).toEqual([3000, 3000]);
   });
 
-  it('uses SSE finalization events when realtime metadata is returned', async () => {
-    installMockEventSource();
-
-    const requestUrlWithRetry = jest.fn().mockResolvedValueOnce({
-      status: 202,
-      headers: {},
-      text: JSON.stringify({
-        sessionId: 's1',
+  it('asks a stream ticket with the API key, then opens the stream with the ticket', async () => {
+    const stream = sseStream();
+    stream.push(
+      sseEvent('connected', { jobId: 'job-1', sessionId: 's1', status: 'pending', progress: 0 }),
+      sseEvent('status', { jobId: 'job-1', sessionId: 's1', status: 'processing', progress: 85 }),
+      sseEvent('heartbeat', { timestamp: '2026-12-10T00:00:00.000Z' }),
+      sseEvent('completed', {
         jobId: 'job-1',
-        status: 'queued',
-        realtime: {
-          transport: 'sse',
-          streamUrl: '/events/session/s1/finalization?jobId=job-1',
-          token: 'signed-token',
-          expiresAt: '2099-01-01T00:00:00.000Z',
-        },
-      }),
-    });
-    const handler = {
-      handleResponseAsync: jest.fn().mockResolvedValueOnce({
-        isError: false,
-        text: JSON.stringify({
-          sessionId: 's1',
-          jobId: 'job-1',
-          status: 'queued',
-          realtime: {
-            transport: 'sse',
-            streamUrl: '/events/session/s1/finalization?jobId=job-1',
-            token: 'signed-token',
-            expiresAt: '2099-01-01T00:00:00.000Z',
-          },
-        }),
-      }),
-    };
-
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
-
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession('s1', {
-      notesProcessed: 1,
-      assetsProcessed: 0,
-    });
-
-    const eventSource = await getCreatedEventSource();
-    expect(eventSource.url).toBe(
-      'http://api/events/session/s1/finalization?jobId=job-1&token=signed-token'
+        sessionId: 's1',
+        status: 'completed',
+        progress: 100,
+        result: statsWith(3, 1),
+      })
     );
-    expect(eventSource.url).not.toContain('x-api-key');
-    expect(eventSource.url).not.toContain('very-secret-api-key');
 
-    eventSource.emitJson('connected', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'pending',
-      progress: 0,
+    const { result, requestUrlWithRetry, fetchMock } = await finishWithSse({
+      stream: stream.response,
     });
-    eventSource.emitJson('status', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'processing',
-      progress: 85,
-    });
-    eventSource.emit('heartbeat');
-    eventSource.emitJson('completed', {
+
+    await expect(result).resolves.toEqual(statsWith(3, 1));
+
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(2);
+    const [ticketRequest] = requestUrlWithRetry.mock.calls[1];
+    expect(ticketRequest).toEqual(
+      expect.objectContaining({
+        url: 'http://api/api/session/s1/finalization/ticket',
+        method: 'POST',
+        headers: expect.objectContaining({ 'x-api-key': 'k' }),
+      })
+    );
+    expect(JSON.parse(ticketRequest.body)).toEqual({ jobId: 'job-1' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(STREAM_URL);
+    expect(url).not.toContain('token=');
+    expect(init.headers).toEqual(
+      expect.objectContaining({ Authorization: 'Bearer tkt-1', Accept: 'text/event-stream' })
+    );
+    expect(init.headers).not.toHaveProperty('x-api-key');
+    expect(init.credentials).toBe('omit');
+
+    expect(stream.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads events split across chunks, CRLF line ends and comment lines', async () => {
+    const stream = sseStream();
+    const completed = JSON.stringify({
       jobId: 'job-1',
       sessionId: 's1',
       status: 'completed',
       progress: 100,
-      result: {
-        promotionStats: {
-          notesPublished: 3,
-          notesDeduplicated: 1,
-          notesDeleted: 0,
-          assetsPublished: 0,
-          assetsDeduplicated: 0,
-        },
-      },
+      result: statsWith(4),
     });
+    stream.push(
+      ': keep-alive\r\n\r\nevent: sta',
+      'tus\r\ndata: {"jobId":"job-1","sessionId":"s1","status":"processing","pro',
+      'gress":40}\r',
+      '\n\r\nevent: completed\ndata: ',
+      completed.slice(0, 20),
+      completed.slice(20),
+      '\n',
+      '\n'
+    );
+    const onFinalizationUpdate = jest.fn();
 
-    await expect(resultPromise).resolves.toEqual({
-      promotionStats: {
-        notesPublished: 3,
-        notesDeduplicated: 1,
-        notesDeleted: 0,
-        assetsPublished: 0,
-        assetsDeduplicated: 0,
-      },
-    });
-    expect(requestUrlWithRetry).toHaveBeenCalledTimes(1);
-    expect(eventSource.close).toHaveBeenCalledTimes(1);
+    const { result } = await finishWithSse({ stream: stream.response, onFinalizationUpdate });
+
+    await expect(result).resolves.toEqual(statsWith(4));
+    expect(onFinalizationUpdate).toHaveBeenCalledTimes(3);
+    expect(onFinalizationUpdate).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ status: 'processing', progress: 40 })
+    );
   });
 
   it('forwards backend finalization phases from SSE updates', async () => {
-    installMockEventSource();
-
-    const requestUrlWithRetry = jest.fn().mockResolvedValueOnce({
-      status: 202,
-      headers: {},
-      text: JSON.stringify({
-        sessionId: 's1',
+    const stream = sseStream();
+    stream.push(
+      sseEvent('connected', {
         jobId: 'job-1',
-        status: 'queued',
-        realtime: {
-          transport: 'sse',
-          streamUrl: '/events/session/s1/finalization?jobId=job-1',
-          token: 'signed-token',
-          expiresAt: '2099-01-01T00:00:00.000Z',
-        },
+        sessionId: 's1',
+        status: 'processing',
+        progress: 20,
+        phase: 'rebuilding_notes',
       }),
-    });
-    const handler = {
-      handleResponseAsync: jest
-        .fn()
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}'
-          )
-        ),
-    };
+      sseEvent('status', {
+        jobId: 'job-1',
+        sessionId: 's1',
+        status: 'processing',
+        progress: 45,
+        phase: 'rendering_html',
+      }),
+      sseEvent('completed', {
+        jobId: 'job-1',
+        sessionId: 's1',
+        status: 'completed',
+        progress: 100,
+        phase: 'completed',
+        result: statsWith(3),
+      })
+    );
     const onFinalizationUpdate = jest.fn();
 
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
+    const { result } = await finishWithSse({ stream: stream.response, onFinalizationUpdate });
 
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession(
-      's1',
-      {
-        notesProcessed: 1,
-        assetsProcessed: 0,
-      },
-      { onFinalizationUpdate }
-    );
-
-    const eventSource = await getCreatedEventSource();
-    eventSource.emitJson('connected', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'processing',
-      progress: 20,
-      phase: 'rebuilding_notes',
-    });
-    eventSource.emitJson('status', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'processing',
-      progress: 45,
-      phase: 'rendering_html',
-    });
-    eventSource.emitJson('completed', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'completed',
-      progress: 100,
-      phase: 'completed',
-      result: {
-        promotionStats: {
-          notesPublished: 3,
-          notesDeduplicated: 0,
-          notesDeleted: 0,
-          assetsPublished: 0,
-          assetsDeduplicated: 0,
-        },
-      },
-    });
-
-    await expect(resultPromise).resolves.toEqual({
-      promotionStats: {
-        notesPublished: 3,
-        notesDeduplicated: 0,
-        notesDeleted: 0,
-        assetsPublished: 0,
-        assetsDeduplicated: 0,
-      },
-    });
+    await expect(result).resolves.toEqual(statsWith(3));
 
     expect(onFinalizationUpdate).toHaveBeenNthCalledWith(
       1,
@@ -1063,128 +1015,23 @@ describe('SessionApiClient', () => {
     );
   });
 
-  it('resolves the publish flow when SSE emits completed', async () => {
-    installMockEventSource();
-
-    const requestUrlWithRetry = jest.fn().mockResolvedValueOnce({
-      status: 202,
-      headers: {},
-      text: JSON.stringify({
-        sessionId: 's1',
+  it('rejects when SSE emits failed, without polling, and closes the reader', async () => {
+    const stream = sseStream();
+    stream.push(
+      sseEvent('failed', {
         jobId: 'job-1',
-        status: 'queued',
-        realtime: {
-          transport: 'sse',
-          streamUrl: '/events/session/s1/finalization?jobId=job-1',
-          token: 'signed-token',
-          expiresAt: '2099-01-01T00:00:00.000Z',
-        },
-      }),
-    });
-    const handler = {
-      handleResponseAsync: jest
-        .fn()
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}'
-          )
-        ),
-    };
-
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
-
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession('s1', {
-      notesProcessed: 1,
-      assetsProcessed: 0,
-    });
-
-    const eventSource = await getCreatedEventSource();
-    eventSource.emitJson('completed', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'completed',
-      progress: 100,
-      result: {
-        promotionStats: {
-          notesPublished: 5,
-          notesDeduplicated: 0,
-          notesDeleted: 0,
-          assetsPublished: 0,
-          assetsDeduplicated: 0,
-        },
-      },
-    });
-
-    await expect(resultPromise).resolves.toEqual({
-      promotionStats: {
-        notesPublished: 5,
-        notesDeduplicated: 0,
-        notesDeleted: 0,
-        assetsPublished: 0,
-        assetsDeduplicated: 0,
-      },
-    });
-  });
-
-  it('rejects when SSE emits failed', async () => {
-    installMockEventSource();
-
-    const requestUrlWithRetry = jest.fn().mockResolvedValueOnce({
-      status: 202,
-      headers: {},
-      text: JSON.stringify({
         sessionId: 's1',
-        jobId: 'job-1',
-        status: 'queued',
-        realtime: {
-          transport: 'sse',
-          streamUrl: '/events/session/s1/finalization?jobId=job-1',
-          token: 'signed-token',
-          expiresAt: '2099-01-01T00:00:00.000Z',
-        },
-      }),
-    });
-    const handler = {
-      handleResponseAsync: jest
-        .fn()
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}'
-          )
-        ),
-    };
+        status: 'failed',
+        progress: 100,
+        error: 'finalization exploded',
+      })
+    );
 
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
+    const { result, requestUrlWithRetry } = await finishWithSse({ stream: stream.response });
 
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession('s1', {
-      notesProcessed: 1,
-      assetsProcessed: 0,
-    });
-
-    const eventSource = await getCreatedEventSource();
-    eventSource.emitJson('failed', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'failed',
-      progress: 100,
-      error: 'finalization exploded',
-    });
-
-    await expect(resultPromise).rejects.toThrow('finalization exploded');
-    expect(requestUrlWithRetry).toHaveBeenCalledTimes(1);
-    expect(eventSource.close).toHaveBeenCalledTimes(1);
+    await expect(result).rejects.toThrow('finalization exploded');
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(2);
+    expect(stream.cancel).toHaveBeenCalledTimes(1);
   });
 
   describe('files refused by an assets upload', () => {
@@ -1252,393 +1099,174 @@ describe('SessionApiClient', () => {
     });
 
     it('shows the dedicated message when SSE reports STALE_BASE_REVISION', async () => {
-      installMockEventSource();
-      const queuedSse =
-        '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}';
-      const requestUrlWithRetry = jest
-        .fn()
-        .mockResolvedValueOnce({ status: 202, headers: {}, text: queuedSse });
-      const handler = {
-        handleResponseAsync: jest.fn().mockResolvedValueOnce(responseOk(queuedSse)),
-      };
-      jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-      jest.doMock('../lib/utils/request-with-retry.util', () => ({ requestUrlWithRetry }));
+      const stream = sseStream();
+      stream.push(
+        sseEvent('failed', {
+          jobId: 'job-1',
+          sessionId: 's1',
+          status: 'failed',
+          progress: 100,
+          error: STALE_ERROR,
+        })
+      );
 
-      const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-      const client = new Client('http://api', 'k', handler as any, mockLogger());
-      const resultPromise = client.finishSession('s1', { notesProcessed: 1, assetsProcessed: 0 });
+      const { result } = await finishWithSse({ stream: stream.response });
 
-      const eventSource = await getCreatedEventSource();
-      eventSource.emitJson('failed', {
-        jobId: 'job-1',
-        sessionId: 's1',
-        status: 'failed',
-        progress: 100,
-        error: STALE_ERROR,
-      });
-
-      await expect(resultPromise).rejects.toThrow(
+      await expect(result).rejects.toThrow(
         'The site was published in the meantime: publish again.'
       );
     });
   });
 
-  it('falls back to polling when SSE connection errors before terminal state', async () => {
-    installMockEventSource();
+  it('falls back to polling when the stream breaks before any event', async () => {
+    const stream = sseStream();
+    stream.fail();
 
-    const requestUrlWithRetry = jest
-      .fn()
-      .mockResolvedValueOnce({
-        status: 202,
-        headers: {},
-        text: JSON.stringify({
-          sessionId: 's1',
-          jobId: 'job-1',
-          status: 'queued',
-          realtime: {
-            transport: 'sse',
-            streamUrl: '/events/session/s1/finalization?jobId=job-1',
-            token: 'signed-token',
-            expiresAt: '2099-01-01T00:00:00.000Z',
-          },
-        }),
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        headers: {},
-        text: JSON.stringify({
-          jobId: 'job-1',
-          sessionId: 's1',
-          status: 'completed',
-          progress: 100,
-          result: {
-            promotionStats: {
-              notesPublished: 7,
-              notesDeduplicated: 0,
-              notesDeleted: 0,
-              assetsPublished: 0,
-              assetsDeduplicated: 0,
-            },
-          },
-        }),
-      });
-    const handler = {
-      handleResponseAsync: jest
-        .fn()
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}'
-          )
-        )
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"jobId":"job-1","sessionId":"s1","status":"completed","progress":100,"result":{"promotionStats":{"notesPublished":7,"notesDeduplicated":0,"notesDeleted":0,"assetsPublished":0,"assetsDeduplicated":0}}}'
-          )
-        ),
-    };
-
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
-
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession('s1', {
-      notesProcessed: 1,
-      assetsProcessed: 0,
+    const { result, requestUrlWithRetry, logger } = await finishWithSse({
+      stream: stream.response,
+      polls: [completedPollResponse(7)],
     });
 
-    const eventSource = await getCreatedEventSource();
-    eventSource.emit('error');
-
-    await expect(resultPromise).resolves.toEqual({
-      promotionStats: {
-        notesPublished: 7,
-        notesDeduplicated: 0,
-        notesDeleted: 0,
-        assetsPublished: 0,
-        assetsDeduplicated: 0,
-      },
-    });
-    expect(requestUrlWithRetry).toHaveBeenCalledTimes(2);
-    expect(eventSource.close).toHaveBeenCalledTimes(1);
+    await expect(result).resolves.toEqual(statsWith(7));
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(3);
+    expect(requestUrlWithRetry.mock.calls[2][0]).toEqual(
+      expect.objectContaining({ url: 'http://api/api/session/s1/status', method: 'GET' })
+    );
+    expect(fallbackReason(logger)).toBe('connection_error');
   });
 
   it('falls back to polling when SSE disconnects after the stream was connected', async () => {
-    installMockEventSource();
+    const stream = sseStream();
+    stream.push(
+      sseEvent('connected', { jobId: 'job-1', sessionId: 's1', status: 'processing', progress: 20 })
+    );
 
-    const requestUrlWithRetry = jest
-      .fn()
-      .mockResolvedValueOnce({
-        status: 202,
-        headers: {},
-        text: JSON.stringify({
-          sessionId: 's1',
-          jobId: 'job-1',
-          status: 'queued',
-          realtime: {
-            transport: 'sse',
-            streamUrl: '/events/session/s1/finalization?jobId=job-1',
-            token: 'signed-token',
-            expiresAt: '2099-01-01T00:00:00.000Z',
-          },
-        }),
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        headers: {},
-        text: JSON.stringify({
-          jobId: 'job-1',
-          sessionId: 's1',
-          status: 'completed',
-          progress: 100,
-          result: {
-            promotionStats: {
-              notesPublished: 9,
-              notesDeduplicated: 0,
-              notesDeleted: 0,
-              assetsPublished: 0,
-              assetsDeduplicated: 0,
-            },
-          },
-        }),
-      });
-    const handler = {
-      handleResponseAsync: jest
-        .fn()
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}'
-          )
-        )
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"jobId":"job-1","sessionId":"s1","status":"completed","progress":100,"result":{"promotionStats":{"notesPublished":9,"notesDeduplicated":0,"notesDeleted":0,"assetsPublished":0,"assetsDeduplicated":0}}}'
-          )
-        ),
-    };
+    const onFinalizationUpdate = jest.fn();
 
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
-
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession('s1', {
-      notesProcessed: 1,
-      assetsProcessed: 0,
+    const { result, requestUrlWithRetry, logger } = await finishWithSse({
+      stream: stream.response,
+      polls: [completedPollResponse(9)],
+      onFinalizationUpdate,
     });
+    // Erroring a stream drops its queued chunks: break it only once `connected` was read.
+    for (let attempt = 0; attempt < 20 && onFinalizationUpdate.mock.calls.length < 2; attempt++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(onFinalizationUpdate).toHaveBeenCalledTimes(2);
+    stream.fail();
 
-    const eventSource = await getCreatedEventSource();
-    eventSource.emitJson('connected', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'processing',
-      progress: 20,
-    });
-    eventSource.emitJson('status', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'processing',
-      progress: 60,
-    });
-    eventSource.emit('error');
-
-    await expect(resultPromise).resolves.toEqual({
-      promotionStats: {
-        notesPublished: 9,
-        notesDeduplicated: 0,
-        notesDeleted: 0,
-        assetsPublished: 0,
-        assetsDeduplicated: 0,
-      },
-    });
-    expect(requestUrlWithRetry).toHaveBeenCalledTimes(2);
-    expect(eventSource.close).toHaveBeenCalledTimes(1);
+    await expect(result).resolves.toEqual(statsWith(9));
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(3);
+    expect(fallbackReason(logger)).toBe('network_error');
   });
 
-  it('falls back to polling when SSE emits malformed payloads', async () => {
-    installMockEventSource();
+  it('falls back to polling when SSE emits malformed payloads, and closes the reader', async () => {
+    const stream = sseStream();
+    stream.push(
+      sseEvent('connected', {
+        jobId: 'job-1',
+        sessionId: 's1',
+        status: 'processing',
+        progress: 10,
+      }),
+      'event: status\ndata: {bad-json\n\n'
+    );
 
-    const requestUrlWithRetry = jest
-      .fn()
-      .mockResolvedValueOnce({
-        status: 202,
-        headers: {},
-        text: JSON.stringify({
-          sessionId: 's1',
-          jobId: 'job-1',
-          status: 'queued',
-          realtime: {
-            transport: 'sse',
-            streamUrl: '/events/session/s1/finalization?jobId=job-1',
-            token: 'signed-token',
-            expiresAt: '2099-01-01T00:00:00.000Z',
-          },
-        }),
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        headers: {},
-        text: JSON.stringify({
-          jobId: 'job-1',
-          sessionId: 's1',
-          status: 'completed',
-          progress: 100,
-          result: {
-            promotionStats: {
-              notesPublished: 10,
-              notesDeduplicated: 0,
-              notesDeleted: 0,
-              assetsPublished: 0,
-              assetsDeduplicated: 0,
-            },
-          },
-        }),
-      });
-    const handler = {
-      handleResponseAsync: jest
-        .fn()
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}'
-          )
-        )
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"jobId":"job-1","sessionId":"s1","status":"completed","progress":100,"result":{"promotionStats":{"notesPublished":10,"notesDeduplicated":0,"notesDeleted":0,"assetsPublished":0,"assetsDeduplicated":0}}}'
-          )
-        ),
-    };
-
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
-
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession('s1', {
-      notesProcessed: 1,
-      assetsProcessed: 0,
+    const { result, requestUrlWithRetry, logger } = await finishWithSse({
+      stream: stream.response,
+      polls: [completedPollResponse(10)],
     });
 
-    const eventSource = await getCreatedEventSource();
-    eventSource.emitJson('connected', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'processing',
-      progress: 10,
-    });
-    eventSource.emit('status', { data: '{bad-json' });
-
-    await expect(resultPromise).resolves.toEqual({
-      promotionStats: {
-        notesPublished: 10,
-        notesDeduplicated: 0,
-        notesDeleted: 0,
-        assetsPublished: 0,
-        assetsDeduplicated: 0,
-      },
-    });
-    expect(requestUrlWithRetry).toHaveBeenCalledTimes(2);
-    expect(eventSource.close).toHaveBeenCalledTimes(1);
+    await expect(result).resolves.toEqual(statsWith(10));
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(3);
+    expect(fallbackReason(logger)).toBe('invalid_payload');
+    expect(stream.cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to polling when SSE stalls without a terminal event', async () => {
+  it('falls back to polling when SSE stalls without a terminal event, and cancels the reader', async () => {
     jest.useFakeTimers();
-    installMockEventSource();
+    const stream = sseStream();
+    stream.push(
+      sseEvent('connected', { jobId: 'job-1', sessionId: 's1', status: 'processing', progress: 30 })
+    );
+    const onFinalizationUpdate = jest.fn();
 
-    const requestUrlWithRetry = jest
-      .fn()
-      .mockResolvedValueOnce({
-        status: 202,
-        headers: {},
-        text: JSON.stringify({
-          sessionId: 's1',
-          jobId: 'job-1',
-          status: 'queued',
-          realtime: {
-            transport: 'sse',
-            streamUrl: '/events/session/s1/finalization?jobId=job-1',
-            token: 'signed-token',
-            expiresAt: '2099-01-01T00:00:00.000Z',
-          },
-        }),
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        headers: {},
-        text: JSON.stringify({
-          jobId: 'job-1',
-          sessionId: 's1',
-          status: 'completed',
-          progress: 100,
-          result: {
-            promotionStats: {
-              notesPublished: 12,
-              notesDeduplicated: 0,
-              notesDeleted: 0,
-              assetsPublished: 0,
-              assetsDeduplicated: 0,
-            },
-          },
-        }),
-      });
-    const handler = {
-      handleResponseAsync: jest
-        .fn()
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}'
-          )
-        )
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"jobId":"job-1","sessionId":"s1","status":"completed","progress":100,"result":{"promotionStats":{"notesPublished":12,"notesDeduplicated":0,"notesDeleted":0,"assetsPublished":0,"assetsDeduplicated":0}}}'
-          )
-        ),
-    };
-
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
-
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession('s1', {
-      notesProcessed: 1,
-      assetsProcessed: 0,
+    const { result, requestUrlWithRetry, logger } = await finishWithSse({
+      stream: stream.response,
+      polls: [completedPollResponse(12)],
+      onFinalizationUpdate,
     });
-
-    const eventSource = await getCreatedEventSourceWithFakeTimers();
-    eventSource.emitJson('connected', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'processing',
-      progress: 30,
-    });
+    for (let attempt = 0; attempt < 20 && onFinalizationUpdate.mock.calls.length < 2; attempt++) {
+      await jest.advanceTimersByTimeAsync(0);
+    }
+    expect(onFinalizationUpdate).toHaveBeenCalledTimes(2);
 
     await jest.advanceTimersByTimeAsync(45000);
 
-    await expect(resultPromise).resolves.toEqual({
-      promotionStats: {
-        notesPublished: 12,
-        notesDeduplicated: 0,
-        notesDeleted: 0,
-        assetsPublished: 0,
-        assetsDeduplicated: 0,
-      },
+    await expect(result).resolves.toEqual(statsWith(12));
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(3);
+    expect(fallbackReason(logger)).toBe('timeout');
+    expect(stream.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts the stream request and polls when the connection is not established in time', async () => {
+    jest.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const fetchImpl = jest.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          signal = init.signal ?? undefined;
+          signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        })
+    );
+
+    const { result, requestUrlWithRetry, logger } = await finishWithSse({
+      fetchImpl,
+      polls: [completedPollResponse(14)],
     });
-    expect(requestUrlWithRetry).toHaveBeenCalledTimes(2);
-    expect(eventSource.close).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(10000);
+
+    await expect(result).resolves.toEqual(statsWith(14));
+    expect(signal?.aborted).toBe(true);
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(3);
+    expect(fallbackReason(logger)).toBe('timeout');
+  });
+
+  it('falls back to polling without opening the stream when the ticket request fails', async () => {
+    const { result, requestUrlWithRetry, fetchMock, logger } = await finishWithSse({
+      ticket: { isError: true, httpStatus: '404 Not Found', text: '', error: new Error('404') },
+      polls: [completedPollResponse(15)],
+    });
+
+    await expect(result).resolves.toEqual(statsWith(15));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(3);
+    expect(fallbackReason(logger)).toBe('connection_error');
+  });
+
+  it('falls back to polling when the server grants no ticket', async () => {
+    const { result, fetchMock, logger } = await finishWithSse({
+      ticket: responseOk('{}'),
+      polls: [completedPollResponse(16)],
+    });
+
+    await expect(result).resolves.toEqual(statsWith(16));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fallbackReason(logger)).toBe('invalid_metadata');
+  });
+
+  it('falls back to polling when the stream refuses the ticket (401)', async () => {
+    const stream = sseStream(401);
+
+    const { result, requestUrlWithRetry, logger } = await finishWithSse({
+      stream: stream.response,
+      polls: [completedPollResponse(17)],
+    });
+
+    await expect(result).resolves.toEqual(statsWith(17));
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(3);
+    expect(fallbackReason(logger)).toBe('auth_expired');
+    expect(stream.cancel).toHaveBeenCalledTimes(1);
   });
 
   it('uses polling only when realtime metadata is absent', async () => {
@@ -1678,6 +1306,8 @@ describe('SessionApiClient', () => {
           )
         ),
     };
+    const fetchMock = jest.fn();
+    globalThis.fetch = fetchMock;
 
     jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
     jest.doMock('../lib/utils/request-with-retry.util', () => ({
@@ -1702,7 +1332,7 @@ describe('SessionApiClient', () => {
       },
     });
 
-    expect(MockEventSource.instances).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(requestUrlWithRetry).toHaveBeenCalledTimes(2);
   });
 
@@ -1803,80 +1433,28 @@ describe('SessionApiClient', () => {
     );
   });
 
-  it('ignores duplicate terminal SSE events safely', async () => {
-    installMockEventSource();
-
-    const requestUrlWithRetry = jest.fn().mockResolvedValueOnce({
-      status: 202,
-      headers: {},
-      text: JSON.stringify({
-        sessionId: 's1',
+  it('ignores events after the terminal one', async () => {
+    const stream = sseStream();
+    stream.push(
+      sseEvent('completed', {
         jobId: 'job-1',
-        status: 'queued',
-        realtime: {
-          transport: 'sse',
-          streamUrl: '/events/session/s1/finalization?jobId=job-1',
-          token: 'signed-token',
-          expiresAt: '2099-01-01T00:00:00.000Z',
-        },
-      }),
-    });
-    const handler = {
-      handleResponseAsync: jest
-        .fn()
-        .mockResolvedValueOnce(
-          responseOk(
-            '{"sessionId":"s1","jobId":"job-1","status":"queued","realtime":{"transport":"sse","streamUrl":"/events/session/s1/finalization?jobId=job-1","token":"signed-token","expiresAt":"2099-01-01T00:00:00.000Z"}}'
-          )
-        ),
-    };
+        sessionId: 's1',
+        status: 'completed',
+        progress: 100,
+        result: statsWith(13),
+      }) +
+        sseEvent('failed', {
+          jobId: 'job-1',
+          sessionId: 's1',
+          status: 'failed',
+          progress: 100,
+          error: 'ignored',
+        })
+    );
 
-    jest.doMock('obsidian', () => ({ requestUrl: jest.fn() }));
-    jest.doMock('../lib/utils/request-with-retry.util', () => ({
-      requestUrlWithRetry,
-    }));
+    const { result } = await finishWithSse({ stream: stream.response });
 
-    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
-    const client = new Client('http://api', 'k', handler as any, mockLogger());
-
-    const resultPromise = client.finishSession('s1', {
-      notesProcessed: 1,
-      assetsProcessed: 0,
-    });
-
-    const eventSource = await getCreatedEventSource();
-    eventSource.emitJson('completed', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'completed',
-      progress: 100,
-      result: {
-        promotionStats: {
-          notesPublished: 13,
-          notesDeduplicated: 0,
-          notesDeleted: 0,
-          assetsPublished: 0,
-          assetsDeduplicated: 0,
-        },
-      },
-    });
-    eventSource.emitJson('failed', {
-      jobId: 'job-1',
-      sessionId: 's1',
-      status: 'failed',
-      progress: 100,
-      error: 'ignored',
-    });
-
-    await expect(resultPromise).resolves.toEqual({
-      promotionStats: {
-        notesPublished: 13,
-        notesDeduplicated: 0,
-        notesDeleted: 0,
-        assetsPublished: 0,
-        assetsDeduplicated: 0,
-      },
-    });
-    expect(eventSource.close).toHaveBeenCalledTimes(1);
+    await expect(result).resolves.toEqual(statsWith(13));
+    expect(stream.cancel).toHaveBeenCalledTimes(1);
   });
 });

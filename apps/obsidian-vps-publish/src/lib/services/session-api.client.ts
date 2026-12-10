@@ -50,11 +50,14 @@ interface FinalizationStatusResponse {
   };
 }
 
+/**
+ * The stream is opened with a single-use ticket asked from `ticketUrl` with the API key, sent
+ * in the `Authorization` header: no credential travels in the stream URL.
+ */
 interface FinalizationRealtimeMetadata {
   transport: 'sse';
   streamUrl: string;
-  token: string;
-  expiresAt: string;
+  ticketUrl: string;
 }
 
 interface FinishSessionResponse {
@@ -69,19 +72,10 @@ interface FinishSessionResponse {
   realtime?: FinalizationRealtimeMetadata;
 }
 
-type FinalizationEventName = 'connected' | 'status' | 'completed' | 'failed' | 'heartbeat';
-
-interface EventSourceMessageLike {
-  data?: string;
+interface SseEvent {
+  name: string;
+  data: string;
 }
-
-interface EventSourceLike {
-  addEventListener(type: string, listener: (event: EventSourceMessageLike) => void): void;
-  removeEventListener(type: string, listener: (event: EventSourceMessageLike) => void): void;
-  close(): void;
-}
-
-type EventSourceConstructor = new (url: string) => EventSourceLike;
 
 /**
  * Retries for a single finalization status request. `requestUrlWithRetry` already
@@ -602,243 +596,204 @@ export class SessionApiClient {
       assetsDeduplicated: number;
     };
   }> {
-    const eventSourceCtor = this.getEventSourceConstructor();
-    if (!eventSourceCtor) {
-      throw new FinalizationRealtimeError(
-        'unsupported',
-        'EventSource is not available in this runtime'
-      );
+    // Détection de capacité : le plugin tourne dans le renderer Electron, où `fetch` est porté
+    // par `window`. `requestUrl` d'Obsidian ne sait pas lire une réponse en flux.
+    if (typeof window.fetch !== 'function') {
+      throw new FinalizationRealtimeError('unsupported', 'fetch is not available in this runtime');
     }
 
-    if (!realtime.streamUrl || !realtime.token) {
+    if (!realtime.streamUrl || !realtime.ticketUrl) {
       throw new FinalizationRealtimeError('invalid_metadata', 'Realtime metadata is incomplete');
     }
 
-    const expiresAtMs = Date.parse(realtime.expiresAt);
-    if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
-      throw new FinalizationRealtimeError('auth_expired', 'Realtime token is already expired');
-    }
-
-    const streamUrl = new URL(this.buildUrl(realtime.streamUrl));
-    streamUrl.searchParams.set('token', realtime.token);
+    const ticket = await this.requestStreamTicket(realtime.ticketUrl, jobId);
+    const streamUrl = this.buildUrl(realtime.streamUrl);
 
     this.logger.debug('Connecting to finalization SSE stream', {
       sessionId,
       jobId,
-      streamUrl: streamUrl.pathname,
+      streamUrl: new URL(streamUrl).pathname,
     });
 
-    return new Promise((resolve, reject) => {
-      const eventSource = new eventSourceCtor(streamUrl.toString());
-      let settled = false;
-      let connected = false;
-      let connectTimeout: ReturnType<Window['setTimeout']> | null = null;
-      let idleTimeout: ReturnType<Window['setTimeout']> | null = null;
+    const abortController = new AbortController();
+    let body: ReadableStream<Uint8Array> | null = null;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let connected = false;
+    let timeoutError: FinalizationRealtimeError | undefined;
+    let timer: number | undefined;
 
-      const cleanup = () => {
-        if (connectTimeout) {
-          window.clearTimeout(connectTimeout);
-          connectTimeout = null;
-        }
+    // A stream already closed or errored rejects `cancel()`: there is nothing left to release.
+    const closeStream = () => void (reader ?? body)?.cancel().catch(() => undefined);
 
-        if (idleTimeout) {
-          window.clearTimeout(idleTimeout);
-          idleTimeout = null;
-        }
+    // On timeout, aborting ends a pending `fetch` and cancelling ends a pending `read()`: the
+    // loop below then rethrows `timeoutError`.
+    const armTimeout = (delayMs: number, message: string) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timeoutError = new FinalizationRealtimeError('timeout', message);
+        abortController.abort();
+        closeStream();
+      }, delayMs);
+    };
 
-        eventSource.removeEventListener('connected', handleConnected);
-        eventSource.removeEventListener('status', handleStatus);
-        eventSource.removeEventListener('completed', handleCompleted);
-        eventSource.removeEventListener('failed', handleFailed);
-        eventSource.removeEventListener('heartbeat', handleHeartbeat);
-        eventSource.removeEventListener('error', handleError);
-        eventSource.close();
-      };
+    const streamLostError = (): FinalizationRealtimeError =>
+      timeoutError ??
+      (connected
+        ? new FinalizationRealtimeError(
+            'network_error',
+            'Finalization SSE stream disconnected before terminal status'
+          )
+        : new FinalizationRealtimeError(
+            'connection_error',
+            'Finalization SSE connection could not be established'
+          ));
 
-      const settle = (callback: () => void, error?: Error, onBeforeSettle?: () => void): void => {
-        if (settled) {
-          return;
-        }
+    const markConnected = () => {
+      connected = true;
+      armTimeout(
+        FINALIZATION_SSE_IDLE_TIMEOUT_MS,
+        `SSE finalization stream timed out after ${FINALIZATION_SSE_IDLE_TIMEOUT_MS}ms`
+      );
+    };
 
-        settled = true;
-        onBeforeSettle?.();
-        cleanup();
-        callback();
+    const parseStatusEvent = (event: SseEvent): FinalizationStatusResponse => {
+      try {
+        return JSON.parse(event.data) as FinalizationStatusResponse;
+      } catch {
+        throw new FinalizationRealtimeError(
+          'invalid_payload',
+          `SSE ${event.name} event contained invalid JSON`
+        );
+      }
+    };
 
-        if (error) {
-          reject(error);
-        }
-      };
-
-      const resetIdleTimeout = () => {
-        if (idleTimeout) {
-          window.clearTimeout(idleTimeout);
-        }
-
-        idleTimeout = window.setTimeout(() => {
-          settle(
-            () => undefined,
-            new FinalizationRealtimeError(
-              'timeout',
-              `SSE finalization stream timed out after ${FINALIZATION_SSE_IDLE_TIMEOUT_MS}ms`
-            )
-          );
-        }, FINALIZATION_SSE_IDLE_TIMEOUT_MS);
-      };
-
-      const markConnected = () => {
-        connected = true;
-        if (connectTimeout) {
-          window.clearTimeout(connectTimeout);
-          connectTimeout = null;
-        }
-        resetIdleTimeout();
-      };
-
-      const parseStatusEvent = (
-        eventName: FinalizationEventName,
-        event: EventSourceMessageLike
-      ): FinalizationStatusResponse => {
-        if (typeof event.data !== 'string') {
-          throw new FinalizationRealtimeError(
-            'invalid_payload',
-            `SSE ${eventName} event did not include JSON data`
-          );
-        }
-
-        try {
-          return JSON.parse(event.data) as FinalizationStatusResponse;
-        } catch {
-          throw new FinalizationRealtimeError(
-            'invalid_payload',
-            `SSE ${eventName} event contained invalid JSON`
-          );
-        }
-      };
-
-      const logStatus = (source: FinalizationEventName, payload: FinalizationStatusResponse) => {
-        onFinalizationUpdate?.(payload);
-        this.logger.debug('Finalization SSE event received', {
-          sessionId,
-          jobId,
-          source,
-          status: payload.status,
-          progress: payload.progress,
-          phase: payload.phase,
-        });
-      };
-
-      const handleConnected = (event: EventSourceMessageLike) => {
-        try {
-          const payload = parseStatusEvent('connected', event);
-          markConnected();
-          logStatus('connected', payload);
-        } catch (error) {
-          settle(
-            () => undefined,
-            error instanceof Error
-              ? error
-              : new FinalizationRealtimeError(
-                  'invalid_payload',
-                  'Failed to parse SSE connected event'
-                )
-          );
-        }
-      };
-
-      const handleStatus = (event: EventSourceMessageLike) => {
-        try {
-          const payload = parseStatusEvent('status', event);
-          markConnected();
-          logStatus('status', payload);
-        } catch (error) {
-          settle(
-            () => undefined,
-            error instanceof Error
-              ? error
-              : new FinalizationRealtimeError('invalid_payload', 'Failed to parse SSE status event')
-          );
-        }
-      };
-
-      const handleCompleted = (event: EventSourceMessageLike) => {
-        try {
-          const payload = parseStatusEvent('completed', event);
-          markConnected();
-          logStatus('completed', payload);
-          settle(() => resolve({ promotionStats: payload.result?.promotionStats }));
-        } catch (error) {
-          settle(
-            () => undefined,
-            error instanceof Error
-              ? error
-              : new FinalizationRealtimeError(
-                  'invalid_payload',
-                  'Failed to parse SSE completed event'
-                )
-          );
-        }
-      };
-
-      const handleFailed = (event: EventSourceMessageLike) => {
-        try {
-          const payload = parseStatusEvent('failed', event);
-          markConnected();
-          logStatus('failed', payload);
-          settle(
-            () => undefined,
-            new FinalizationTerminalError(this.finalizationFailureMessage(payload.error, jobId))
-          );
-        } catch (error) {
-          settle(
-            () => undefined,
-            error instanceof Error
-              ? error
-              : new FinalizationRealtimeError('invalid_payload', 'Failed to parse SSE failed event')
-          );
-        }
-      };
-
-      const handleHeartbeat = () => {
+    /** Returns the result on `completed`, throws on `failed`, and `undefined` otherwise. */
+    const handleEvent = (
+      event: SseEvent
+    ): { promotionStats?: FinishSessionResponse['promotionStats'] } | undefined => {
+      if (event.name === 'heartbeat') {
         markConnected();
         this.logger.debug('Finalization SSE heartbeat received', { sessionId, jobId });
-      };
+        return undefined;
+      }
 
-      const handleError = () => {
-        const reason = connected ? 'network_error' : 'connection_error';
-        const message = connected
-          ? 'Finalization SSE stream disconnected before terminal status'
-          : 'Finalization SSE connection could not be established';
+      if (!['connected', 'status', 'completed', 'failed'].includes(event.name)) {
+        return undefined;
+      }
 
-        settle(() => undefined, new FinalizationRealtimeError(reason, message));
-      };
+      const payload = parseStatusEvent(event);
+      markConnected();
+      onFinalizationUpdate?.(payload);
+      this.logger.debug('Finalization SSE event received', {
+        sessionId,
+        jobId,
+        source: event.name,
+        status: payload.status,
+        progress: payload.progress,
+        phase: payload.phase,
+      });
 
-      eventSource.addEventListener('connected', handleConnected);
-      eventSource.addEventListener('status', handleStatus);
-      eventSource.addEventListener('completed', handleCompleted);
-      eventSource.addEventListener('failed', handleFailed);
-      eventSource.addEventListener('heartbeat', handleHeartbeat);
-      eventSource.addEventListener('error', handleError);
+      if (event.name === 'completed') {
+        return { promotionStats: payload.result?.promotionStats };
+      }
 
-      connectTimeout = window.setTimeout(() => {
-        settle(
-          () => undefined,
-          new FinalizationRealtimeError(
-            'timeout',
-            `SSE connection was not established within ${FINALIZATION_SSE_CONNECT_TIMEOUT_MS}ms`
-          )
+      if (event.name === 'failed') {
+        throw new FinalizationTerminalError(this.finalizationFailureMessage(payload.error, jobId));
+      }
+
+      return undefined;
+    };
+
+    armTimeout(
+      FINALIZATION_SSE_CONNECT_TIMEOUT_MS,
+      `SSE connection was not established within ${FINALIZATION_SSE_CONNECT_TIMEOUT_MS}ms`
+    );
+
+    try {
+      let response: Response;
+      try {
+        response = await window.fetch(streamUrl, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${ticket}`, Accept: 'text/event-stream' },
+          credentials: 'omit',
+          cache: 'no-store',
+          signal: abortController.signal,
+        });
+      } catch {
+        throw streamLostError();
+      }
+
+      body = response.body;
+      if (response.status === 401) {
+        throw new FinalizationRealtimeError(
+          'auth_expired',
+          'Finalization SSE stream refused the ticket'
         );
-      }, FINALIZATION_SSE_CONNECT_TIMEOUT_MS);
-    });
+      }
+      if (!response.ok || !body) {
+        throw new FinalizationRealtimeError(
+          'connection_error',
+          `Finalization SSE stream answered HTTP ${response.status}`
+        );
+      }
+
+      reader = body.getReader();
+      const decoder = new TextDecoder();
+      const parse = createSseParser();
+
+      for (;;) {
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = await reader.read();
+        } catch {
+          throw streamLostError();
+        }
+
+        if (chunk.done) {
+          throw streamLostError();
+        }
+
+        for (const event of parse(decoder.decode(chunk.value, { stream: true }))) {
+          const result = handleEvent(event);
+          if (result) {
+            return result;
+          }
+        }
+      }
+    } finally {
+      window.clearTimeout(timer);
+      closeStream();
+    }
   }
 
-  private getEventSourceConstructor(): EventSourceConstructor | undefined {
-    // Détection de capacité : le plugin tourne dans le renderer Electron, où
-    // EventSource est porté par `window`. Le test `typeof === 'function'` couvre
-    // les environnements qui ne l'exposent pas (les tests s'exécutent en Node).
-    const candidate = window.EventSource;
+  /**
+   * Asks the single-use ticket (valid 30 s) that opens the finalization stream. The request
+   * carries the API key like any other call; the ticket alone then opens the stream.
+   */
+  private async requestStreamTicket(ticketUrl: string, jobId: string): Promise<string> {
+    const result = await this.postJson(ticketUrl, { jobId });
+    if (result.isError) {
+      throw new FinalizationRealtimeError(
+        'connection_error',
+        `Stream ticket request failed (${result.httpStatus ?? 'no status'})`
+      );
+    }
 
-    return typeof candidate === 'function' ? candidate : undefined;
+    let ticket: unknown;
+    try {
+      ticket = (JSON.parse(result.text ?? '') as { ticket?: unknown } | null)?.ticket;
+    } catch {
+      ticket = undefined;
+    }
+
+    if (typeof ticket !== 'string' || ticket === '') {
+      throw new FinalizationRealtimeError(
+        'invalid_metadata',
+        'Stream ticket response carries no ticket'
+      );
+    }
+
+    return ticket;
   }
 }
 
@@ -1069,6 +1024,50 @@ function readStringRecord(value: unknown): Record<string, string> | undefined {
   }
 
   return record;
+}
+
+/**
+ * Incremental parser for a `text/event-stream` body: feed it the text decoded so far, get back
+ * the events it completes. Reads the `event` and `data` fields, skips comment lines (`:`) and
+ * the other fields, and accepts LF, CRLF or CR line ends. A CR that ends a chunk waits for the
+ * next one, so a CRLF split across two chunks is not read as two line ends.
+ */
+function createSseParser(): (text: string) => SseEvent[] {
+  let pending = '';
+  let name = '';
+  let data: string[] = [];
+
+  return (text) => {
+    const lines = (pending + text).split(/\r\n|\r(?!$)|\n/);
+    pending = lines.pop() ?? '';
+
+    const events: SseEvent[] = [];
+    for (const line of lines) {
+      if (line === '') {
+        if (data.length > 0) {
+          events.push({ name: name || 'message', data: data.join('\n') });
+        }
+        name = '';
+        data = [];
+        continue;
+      }
+
+      if (line.startsWith(':')) {
+        continue;
+      }
+
+      const colon = line.indexOf(':');
+      const field = colon === -1 ? line : line.slice(0, colon);
+      const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+      if (field === 'event') {
+        name = value;
+      } else if (field === 'data') {
+        data.push(value);
+      }
+    }
+
+    return events;
+  };
 }
 
 function sleep(ms: number): Promise<void> {
