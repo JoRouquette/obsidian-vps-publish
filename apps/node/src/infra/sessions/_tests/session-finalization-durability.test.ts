@@ -68,6 +68,8 @@ describe('SessionFinalizationJobService - durable state', () => {
     staging = {
       promoteSession: jest.fn().mockResolvedValue(undefined),
       releaseStaging: jest.fn().mockResolvedValue(undefined),
+      loadVaultPaths: jest.fn().mockResolvedValue(undefined),
+      saveVaultPaths: jest.fn().mockResolvedValue(undefined),
       contentRootPath: '/tmp/test-content-durability',
       contentStagingPath: jest.fn().mockReturnValue('/tmp/test-content-durability/.staging/s1'),
     } as unknown as jest.Mocked<StagingManager>;
@@ -101,7 +103,7 @@ describe('SessionFinalizationJobService - durable state', () => {
       .spyOn(SessionFinalizationJobService.prototype as any, 'rebuildProductionSearchIndex')
       .mockResolvedValue(undefined);
     jest
-      .spyOn(SessionFinalizationJobService.prototype as any, 'loadStagingRoutes')
+      .spyOn(SessionFinalizationJobService.prototype as any, 'loadCollectedRoutes')
       .mockResolvedValue([]);
     jest
       .spyOn(SessionFinalizationJobService.prototype as any, 'appendHistory')
@@ -350,7 +352,7 @@ describe('SessionFinalizationJobService - durable state', () => {
           .mockResolvedValue(undefined);
       }
       jest
-        .spyOn(SessionFinalizationJobService.prototype as any, 'loadStagingRoutes')
+        .spyOn(SessionFinalizationJobService.prototype as any, 'loadCollectedRoutes')
         .mockResolvedValue([]);
     };
 
@@ -401,7 +403,7 @@ describe('SessionFinalizationJobService - durable state', () => {
           .mockResolvedValue(undefined);
       }
       jest
-        .spyOn(SessionFinalizationJobService.prototype as any, 'loadStagingRoutes')
+        .spyOn(SessionFinalizationJobService.prototype as any, 'loadCollectedRoutes')
         .mockResolvedValue([]);
     };
 
@@ -524,7 +526,7 @@ describe('SessionFinalizationJobService - durable state', () => {
           .mockResolvedValue(undefined);
       }
       jest
-        .spyOn(SessionFinalizationJobService.prototype as any, 'loadStagingRoutes')
+        .spyOn(SessionFinalizationJobService.prototype as any, 'loadCollectedRoutes')
         .mockResolvedValue([]);
       jest
         .spyOn(SessionFinalizationJobService.prototype as any, 'writeHistoryEntry')

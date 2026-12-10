@@ -305,6 +305,7 @@ export class SessionApiClient {
     payload: {
       notesProcessed: number;
       assetsProcessed: number;
+      vaultPaths?: string[];
     },
     options?: {
       onFinalizationUpdate?: (status: FinalizationStatusResponse) => void;

@@ -535,4 +535,27 @@ describe('StagingManager - Manifest Merge', () => {
       '/old-guides/guide-a': '/guides/guide-a',
     });
   });
+
+  describe('vault inventory of a session', () => {
+    it('gives back the inventory that was saved', async () => {
+      await stagingManager.saveVaultPaths('s1', ['Vault/A.md', 'Vault/B.md']);
+
+      await expect(stagingManager.loadVaultPaths('s1')).resolves.toEqual([
+        'Vault/A.md',
+        'Vault/B.md',
+      ]);
+    });
+
+    it('answers undefined when no inventory was saved', async () => {
+      await expect(stagingManager.loadVaultPaths('unknown')).resolves.toBeUndefined();
+    });
+
+    it('answers undefined when the stored inventory is not a list of paths', async () => {
+      await stagingManager.saveVaultPaths('s2', ['Vault/A.md']);
+      const file = path.join(contentRoot, '.session-notes', 's2', '_vault-paths.json');
+      await fs.writeFile(file, JSON.stringify({ not: 'a list' }), 'utf8');
+
+      await expect(stagingManager.loadVaultPaths('s2')).resolves.toBeUndefined();
+    });
+  });
 });

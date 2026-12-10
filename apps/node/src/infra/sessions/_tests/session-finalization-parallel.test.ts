@@ -42,6 +42,8 @@ describe('SessionFinalizationJobService - Parallel Execution', () => {
 
     mockStagingManager = {
       promoteSession: jest.fn().mockResolvedValue(undefined),
+      loadVaultPaths: jest.fn().mockResolvedValue(undefined),
+      saveVaultPaths: jest.fn().mockResolvedValue(undefined),
       contentRootPath: '/tmp/test-content',
       contentStagingPath: jest
         .fn()

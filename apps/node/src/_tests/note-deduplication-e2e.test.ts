@@ -199,7 +199,10 @@ describe('E2E: Inter-publication Note Deduplication', () => {
     });
 
     // Step 4: Queue finalization and wait for completion
-    const jobId = await finalizationJobService.queueFinalization(sessionId);
+    // The plugin sends the inventory of the vault: it is what tells a deleted note from an unchanged one.
+    const jobId = await finalizationJobService.queueFinalization(sessionId, undefined, {
+      vaultPaths: notes.map((note) => note.vaultPath),
+    });
 
     // Wait for job completion (poll status)
     await new Promise<void>((resolve, reject) => {

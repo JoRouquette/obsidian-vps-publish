@@ -552,6 +552,18 @@ describe('sessionController', () => {
       expect(res.body).toMatchObject({ jobId: 'job-1', status: 'queued' });
     });
 
+    it('hands the vault inventory of the plugin to the finalization job', async () => {
+      const app = buildApp();
+
+      await request(app)
+        .post('/session/abc/finish')
+        .send({ notesProcessed: 1, assetsProcessed: 0, vaultPaths: ['Vault/Blog/Alpha.md'] });
+
+      expect(lastFinalizationJobService.queueFinalization).toHaveBeenCalledWith('abc', undefined, {
+        vaultPaths: ['Vault/Blog/Alpha.md'],
+      });
+    });
+
     it('queues the job id recorded by the finish handler', async () => {
       const app = buildApp();
       finishSessionHandler.handle.mockResolvedValueOnce({
@@ -566,7 +578,8 @@ describe('sessionController', () => {
 
       expect(lastFinalizationJobService.queueFinalization).toHaveBeenCalledWith(
         'abc',
-        'pre-recorded-job'
+        'pre-recorded-job',
+        { vaultPaths: undefined }
       );
     });
   });

@@ -89,6 +89,32 @@ export class StagingManager {
     return path.join(this.contentRoot, '.staging', sessionId);
   }
 
+  private vaultPathsFile(sessionId: string): string {
+    return path.join(sessionNotesRoot(this.contentRoot, sessionId), '_vault-paths.json');
+  }
+
+  /**
+   * Keeps the vault inventory sent at finish next to the raw notes, so a finalization replayed
+   * after a restart still knows which published notes are still in the vault.
+   */
+  async saveVaultPaths(sessionId: string, vaultPaths: readonly string[]): Promise<void> {
+    const file = this.vaultPathsFile(sessionId);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify(vaultPaths), 'utf8');
+  }
+
+  /** The vault inventory of a session, or undefined when none was sent (old plugin). */
+  async loadVaultPaths(sessionId: string): Promise<string[] | undefined> {
+    try {
+      const parsed: unknown = JSON.parse(await fs.readFile(this.vaultPathsFile(sessionId), 'utf8'));
+      return Array.isArray(parsed) && parsed.every((p) => typeof p === 'string')
+        ? (parsed as string[])
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   assetsStagingPath(sessionId: string): string {
     return path.join(this.assetsRoot, '.staging', sessionId);
   }

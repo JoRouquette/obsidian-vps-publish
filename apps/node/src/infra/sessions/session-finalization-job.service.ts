@@ -101,7 +101,11 @@ export class SessionFinalizationJobService {
    * Queue a session finalization job
    * Returns job ID immediately for status polling
    */
-  async queueFinalization(sessionId: string, existingJobId?: string): Promise<string> {
+  async queueFinalization(
+    sessionId: string,
+    existingJobId?: string,
+    options?: { vaultPaths?: string[] }
+  ): Promise<string> {
     // One active job per session: a second finish arriving while the first one is queued or
     // running gets that job back. This check and the registration below run without awaiting,
     // so two simultaneous calls cannot both pass it.
@@ -115,6 +119,11 @@ export class SessionFinalizationJobService {
     }
 
     const jobId = existingJobId ?? randomUUID();
+
+    // Stored before the job exists: a replay after a restart reads it back from disk.
+    if (options?.vaultPaths && options.vaultPaths.length > 0) {
+      await this.stagingManager.saveVaultPaths(sessionId, options.vaultPaths);
+    }
 
     const job: FinalizationJob = {
       jobId,
@@ -463,7 +472,7 @@ export class SessionFinalizationJobService {
         transitionToPhase
       );
 
-      const allCollectedRoutes = await this.loadStagingRoutes(job.sessionId);
+      const allCollectedRoutes = await this.loadCollectedRoutes(job.sessionId);
 
       // STEP 2: Promote staging to production (with deleted page detection and pipelineSignature injection)
       transitionToPhase('promoting_content');
@@ -795,14 +804,47 @@ export class SessionFinalizationJobService {
     });
   }
 
-  private async loadStagingRoutes(sessionId: string): Promise<string[] | undefined> {
-    const stagingManifestStorage = new ManifestFileSystem(
+  /**
+   * Routes of the notes that are still in the vault, used by the promotion to tell a deleted note
+   * from an unchanged one. The staging only holds the notes of this publication, so without the
+   * vault inventory the promotion must not conclude anything: it gets undefined and keeps every
+   * published page (an old plugin sends no inventory).
+   */
+  private async loadCollectedRoutes(sessionId: string): Promise<string[] | undefined> {
+    const vaultPaths = await this.stagingManager.loadVaultPaths(sessionId);
+    if (!vaultPaths || vaultPaths.length === 0) {
+      return undefined;
+    }
+
+    const stagingManifest = await new ManifestFileSystem(
       this.stagingManager.contentStagingPath(sessionId),
       this.logger
-    );
-    const stagingManifest = await stagingManifestStorage.load();
-    const routes = stagingManifest?.pages.map((page) => page.route).filter(Boolean);
-    return routes && routes.length > 0 ? routes : undefined;
+    ).load();
+    const productionManifest = await new ManifestFileSystem(
+      this.stagingManager.contentRootPath,
+      this.logger
+    ).load();
+
+    const inVault = new Set(vaultPaths);
+    const stagingPages = stagingManifest?.pages ?? [];
+    const stagingRoutes = new Set(stagingPages.map((page) => page.route));
+    const stagingVaultPaths = new Set(stagingPages.flatMap((page) => page.vaultPath ?? []));
+    const routes = new Set<string>();
+    for (const page of stagingPages) {
+      if (page.route) routes.add(page.route);
+    }
+    for (const page of productionManifest?.pages ?? []) {
+      if (!page.route) continue;
+      // A note re-uploaded under another route (folder settings changed) replaces the page it
+      // had: the previous route is not an unchanged page and must go.
+      const replaced =
+        !!page.vaultPath && stagingVaultPaths.has(page.vaultPath) && !stagingRoutes.has(page.route);
+      // A page without a vault path cannot be matched to the inventory: it is kept.
+      if (!replaced && (!page.vaultPath || inVault.has(page.vaultPath))) {
+        routes.add(page.route);
+      }
+    }
+    return routes.size > 0 ? [...routes] : undefined;
   }
 
   /**
