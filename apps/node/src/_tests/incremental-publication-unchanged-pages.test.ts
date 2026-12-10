@@ -5,11 +5,12 @@
  * those that left it. Without an inventory (old plugin) it removes nothing.
  */
 
-import { CreateSessionHandler, FinishSessionHandler, UploadNotesHandler } from '@core-application';
-import { LogLevel, type LoggerPort, type PublishableNote } from '@core-domain';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+import { CreateSessionHandler, FinishSessionHandler, UploadNotesHandler } from '@core-application';
+import { type LoggerPort, LogLevel, type PublishableNote } from '@core-domain';
 
 import { FileSystemSessionRepository } from '../infra/filesystem/file-system-session.repository';
 import { ManifestFileSystem } from '../infra/filesystem/manifest-file-system';
