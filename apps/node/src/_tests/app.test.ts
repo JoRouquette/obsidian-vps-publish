@@ -51,6 +51,8 @@ jest.mock('../infra/config/env-config', () => ({
     adminSessionSecret: jest.fn(() => undefined),
     adminDashboardEnabled: jest.fn(() => false),
     adminRevokedTokensFile: jest.fn(() => undefined),
+    adminBearerScriptsEnabled: jest.fn(() => false),
+    adminSecureCookie: jest.fn(() => false),
     trustProxy: jest.fn(() => 0),
     port: jest.fn(() => 3000),
     maxActiveRequests: jest.fn(() => 100),
@@ -274,17 +276,23 @@ describe('createApp', () => {
       (EnvConfig.adminUsernameHash as jest.Mock).mockReturnValue('');
       (EnvConfig.adminPasswordHash as jest.Mock).mockReturnValue('');
       (EnvConfig.adminSessionSecret as jest.Mock).mockReturnValue(undefined);
+      (EnvConfig.adminBearerScriptsEnabled as jest.Mock).mockReturnValue(false);
+      (EnvConfig.adminSecureCookie as jest.Mock).mockReturnValue(false);
     });
 
+    /** Se connecte et renvoie la paire `admin_session=<jeton>` à repasser en en-tête Cookie. */
     async function login(app: express.Express): Promise<string> {
       const res = await request(app)
         .post('/admin-api/login')
         .send({ user: ADMIN_USER, mdp: ADMIN_PASSWORD });
       expect(res.status).toBe(200);
-      return res.body.token as string;
+      const cookies = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
+      const cookie = cookies.find((c) => c.startsWith('admin_session='));
+      expect(cookie).toBeDefined();
+      return (cookie as string).split(';')[0];
     }
 
-    it('rejects an admin route without a bearer token', async () => {
+    it('rejects an admin route without a session', async () => {
       const { app } = createApp();
 
       const res = await request(app).get(summaryPath);
@@ -292,59 +300,115 @@ describe('createApp', () => {
       expect(res.status).toBe(401);
     });
 
-    it('issues a token on login', async () => {
+    it('sets the session cookie on the admin API path, without the token in the body', async () => {
       const { app } = createApp();
 
-      const token = await login(app);
+      const res = await request(app)
+        .post('/admin-api/login')
+        .send({ user: ADMIN_USER, mdp: ADMIN_PASSWORD });
 
-      expect(token.length).toBeGreaterThan(0);
+      expect(res.body.token).toBeUndefined();
+      const cookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).join('\n');
+      expect(cookie).toMatch(/admin_session=[^;]+;.*Path=\/admin-api;.*HttpOnly/);
+      expect(cookie).toMatch(/SameSite=Strict/);
+      expect(cookie).not.toMatch(/Secure/);
     });
 
-    it('lets a bearer token through the admin middleware', async () => {
+    it('marks the session cookie Secure when EnvConfig requires it', async () => {
+      (EnvConfig.adminSecureCookie as jest.Mock).mockReturnValue(true);
       const { app } = createApp();
-      const token = await login(app);
 
-      const res = await request(app).get(summaryPath).set('Authorization', `Bearer ${token}`);
+      const res = await request(app)
+        .post('/admin-api/login')
+        .send({ user: ADMIN_USER, mdp: ADMIN_PASSWORD });
+
+      expect(([] as string[]).concat(res.headers['set-cookie'] ?? []).join('\n')).toMatch(/Secure/);
+    });
+
+    it('lets the session cookie through the admin middleware', async () => {
+      const { app } = createApp();
+      const cookie = await login(app);
+
+      const res = await request(app).get(summaryPath).set('Cookie', cookie);
 
       expect(res.status).not.toBe(401);
     });
 
-    it('refuses the token once the session is logged out', async () => {
+    it('refuses a modifying admin request through the cookie without the CSRF header', async () => {
       const { app } = createApp();
-      const token = await login(app);
+      const cookie = await login(app);
+
+      const refused = await request(app)
+        .post('/admin-api/logs/rotate')
+        .set('Cookie', cookie)
+        .send({});
+      const accepted = await request(app)
+        .post('/admin-api/logs/rotate')
+        .set('Cookie', cookie)
+        .set('X-Admin-CSRF', '1')
+        .send({});
+
+      expect(refused.status).toBe(403);
+      expect(accepted.status).not.toBe(403);
+      expect(accepted.status).not.toBe(401);
+    });
+
+    it('refuses the session once it is logged out', async () => {
+      const { app } = createApp();
+      const cookie = await login(app);
 
       const logout = await request(app)
         .post('/admin-api/logout')
-        .set('Authorization', `Bearer ${token}`);
-      const after = await request(app).get(summaryPath).set('Authorization', `Bearer ${token}`);
+        .set('Cookie', cookie)
+        .set('X-Admin-CSRF', '1');
+      const after = await request(app).get(summaryPath).set('Cookie', cookie);
 
       expect(logout.status).toBe(204);
       expect(after.status).toBe(401);
+    });
+
+    it('refuses a bearer token by default', async () => {
+      const { app } = createApp();
+      const token = (await login(app)).split('=')[1];
+
+      const res = await request(app).get(summaryPath).set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(401);
+    });
+
+    it('accepts a bearer token from login when ADMIN_BEARER_SCRIPTS_ENABLED is set', async () => {
+      (EnvConfig.adminBearerScriptsEnabled as jest.Mock).mockReturnValue(true);
+      const { app } = createApp();
+      const loginRes = await request(app)
+        .post('/admin-api/login')
+        .send({ user: ADMIN_USER, mdp: ADMIN_PASSWORD });
+      const token = loginRes.body.token as string;
+
+      const res = await request(app).get(summaryPath).set('Authorization', `Bearer ${token}`);
+
+      expect(token.length).toBeGreaterThan(0);
+      expect(res.status).not.toBe(401);
     });
 
     describe('with a configured session secret', () => {
       const SECRET = 'integration-session-secret-0123456789';
       const OTHER_SECRET = 'another-session-secret-9876543210-xyz';
 
-      it('accepts, on a second app with the same secret, a token issued by the first', async () => {
+      it('accepts, on a second app with the same secret, a session issued by the first', async () => {
         (EnvConfig.adminSessionSecret as jest.Mock).mockReturnValue(SECRET);
-        const token = await login(createApp().app);
+        const cookie = await login(createApp().app);
 
-        const res = await request(createApp().app)
-          .get(summaryPath)
-          .set('Authorization', `Bearer ${token}`);
+        const res = await request(createApp().app).get(summaryPath).set('Cookie', cookie);
 
         expect(res.status).not.toBe(401);
       });
 
-      it('refuses, on a second app with another secret, a token issued by the first', async () => {
+      it('refuses, on a second app with another secret, a session issued by the first', async () => {
         (EnvConfig.adminSessionSecret as jest.Mock).mockReturnValue(SECRET);
-        const token = await login(createApp().app);
+        const cookie = await login(createApp().app);
         (EnvConfig.adminSessionSecret as jest.Mock).mockReturnValue(OTHER_SECRET);
 
-        const res = await request(createApp().app)
-          .get(summaryPath)
-          .set('Authorization', `Bearer ${token}`);
+        const res = await request(createApp().app).get(summaryPath).set('Cookie', cookie);
 
         expect(res.status).toBe(401);
       });
@@ -356,7 +420,7 @@ describe('createApp', () => {
         `${EnvConfig.adminUsernameHash()}:${EnvConfig.adminPasswordHash()}`
       ).createToken().token;
 
-      const res = await request(app).get(summaryPath).set('Authorization', `Bearer ${forged}`);
+      const res = await request(app).get(summaryPath).set('Cookie', `admin_session=${forged}`);
 
       expect(res.status).toBe(401);
     });

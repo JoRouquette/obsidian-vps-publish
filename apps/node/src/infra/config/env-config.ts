@@ -168,6 +168,20 @@ export class EnvConfig {
     return this.nonNegativeInteger(process.env.TRUST_PROXY, 0);
   }
 
+  /**
+   * Accepte `Authorization: Bearer` sur l'API admin, pour les scripts, et renvoie le jeton dans
+   * la réponse du login. Défaut : false (seul le cookie de session HttpOnly est accepté).
+   */
+  static adminBearerScriptsEnabled(): boolean {
+    const val = this.norm(process.env.ADMIN_BEARER_SCRIPTS_ENABLED).toLowerCase();
+    return val === 'true' || val === '1';
+  }
+
+  /** Cookie de session admin toujours `Secure` en production ; ailleurs, seulement en https. */
+  static adminSecureCookie(): boolean {
+    return this.nodeEnv() === 'production';
+  }
+
   static adminDashboardEnabled(): boolean {
     return Boolean(this.adminApiPath() && this.adminUsernameHash() && this.adminPasswordHash());
   }

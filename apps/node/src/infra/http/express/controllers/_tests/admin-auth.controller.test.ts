@@ -276,12 +276,17 @@ describe('admin auth controller credential length', () => {
 });
 
 describe('admin auth controller logout', () => {
+  // Ces cas passent par le jeton bearer : il n'est accepté que si les scripts sont autorisés.
+  // La déconnexion par cookie est couverte par admin-auth-flow.integration.test.ts.
   function buildLogoutApp() {
     const tokenService = new AdminSessionTokenService('test-secret');
     const app = express();
     app.use(express.json());
     app.use(
-      createAdminAuthController({ usernameHash: 'admin', passwordHash: 'good' }, tokenService)
+      createAdminAuthController(
+        { usernameHash: 'admin', passwordHash: 'good', bearerScriptsEnabled: true },
+        tokenService
+      )
     );
     return { app, tokenService };
   }

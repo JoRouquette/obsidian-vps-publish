@@ -118,6 +118,7 @@ services:
 > `BASE_URL` must be a valid absolute URL: it is the trusted origin for SSR rendering (without it the origin comes from the forgeable `Host` header).
 > If you enable the admin dashboard (`ADMIN_USERNAME_HASH`, `ADMIN_PASSWORD_HASH`), also set `ADMIN_SESSION_SECRET` (32 or more random characters, for example `openssl rand -base64 48`). Without it a random key is generated at every start and admin sessions do not survive a restart.
 > Behind caddy, set `TRUST_PROXY=1` (number of trusted proxies, 0 by default): the admin login attempt limit is per client IP, and without this setting every client shares the same limit (`req.ip` is then the proxy). Do not set more hops than real proxies: `X-Forwarded-For` would be forgeable. Revoked admin tokens (logout) are kept in `_admin-revoked-tokens.json` in the `SESSIONS_ROOT` folder (override with `ADMIN_REVOKED_TOKENS_FILE`) and survive a restart.
+> The admin session is an `HttpOnly; SameSite=Strict` cookie scoped to the `ADMIN_API_PATH` path, `Secure` in production (`NODE_ENV=production`); the UI never sees the token. Modifying admin requests (POST, PUT, PATCH, DELETE) authenticated by this cookie must carry the `X-Admin-CSRF` header, otherwise they are refused (403). The `Authorization: Bearer` token for scripts is disabled by default: `ADMIN_BEARER_SCRIPTS_ENABLED=true` re-enables it, and login then also returns the token in its response. An admin UI from an earlier version no longer works with this server: the admin and the server ship in the same image.
 
 ```bash
 sudo docker compose up -d

@@ -437,13 +437,21 @@ export function createApp(rootLogger?: LoggerPort) {
       EnvConfig.adminRevokedTokensFile()
     );
 
+    // Session en cookie HttpOnly ; le bearer n'est accepté que si les scripts sont autorisés.
+    const adminTransport = { bearerScriptsEnabled: EnvConfig.adminBearerScriptsEnabled() };
     const adminRouter = express.Router();
     // Unauthenticated login endpoint that exchanges credentials for a token.
     adminRouter.use(
-      createAdminAuthController(adminCredentials, adminSessionTokenService, rootLogger)
+      createAdminAuthController(
+        { ...adminCredentials, ...adminTransport, secureCookie: EnvConfig.adminSecureCookie() },
+        adminSessionTokenService,
+        rootLogger
+      )
     );
     // Every other admin route requires a valid session token.
-    adminRouter.use(createAdminTokenAuthMiddleware(adminSessionTokenService, rootLogger));
+    adminRouter.use(
+      createAdminTokenAuthMiddleware(adminSessionTokenService, rootLogger, adminTransport)
+    );
     adminRouter.use(createAdminDashboardController(adminDashboardService, rootLogger));
     app.use(EnvConfig.adminApiPath(), adminRouter);
   }
