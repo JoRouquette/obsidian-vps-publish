@@ -5,10 +5,8 @@ on:
     branches:
       - main
       - develop
+  # Every pull request is checked, including stacked ones that target another branch.
   pull_request:
-    branches:
-      - main
-      - develop
   workflow_dispatch:
 
 env:
@@ -18,7 +16,8 @@ env:
 
 concurrency:
   group: pipeline-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a run that may be releasing: only superseded pull request runs are dropped.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quality:
@@ -204,6 +203,9 @@ jobs:
       contents: write
       issues: write
       pull-requests: write
+    outputs:
+      sha: ${{ steps.released.outputs.sha }}
+      version: ${{ steps.released.outputs.version }}
 
     steps:
       - name: Checkout
@@ -229,6 +231,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: npx semantic-release
 
+      # `version` stays empty when this run did not produce a stable release.
+      - name: Expose the released commit
+        id: released
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$(git tag --points-at HEAD | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)" >> "$GITHUB_OUTPUT"
+
   docker-images:
     name: Build and publish Docker images
     needs: semantic-release
@@ -239,16 +248,14 @@ jobs:
       packages: write
 
     steps:
-      - name: Checkout latest release commit
+      - name: Checkout the released commit
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ needs.semantic-release.outputs.sha }}
 
-      - name: Sync to latest branch state
-        run: |
-          git fetch origin "${GITHUB_REF_NAME}"
-          git checkout "origin/${GITHUB_REF_NAME}"
-          git fetch --tags --force
+      - name: Refuse to publish behind the latest release
+        run: bash scripts/ci/assert-not-behind-release.sh "$(git rev-parse HEAD)"
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -269,8 +276,9 @@ jobs:
 
       - name: Compute image tags
         id: vars
+        env:
+          VERSION: ${{ needs.semantic-release.outputs.version }}
         run: |
-          VERSION=$(git describe --tags --abbrev=0 || node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
@@ -297,7 +305,7 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-            ${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.version }}
+            ${{ steps.vars.outputs.version && format('{0}/{1}:{2}', env.REGISTRY_URL, env.IMAGE_NAME, steps.vars.outputs.version) || '' }}
             ${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
             ${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:latest
           cache-from: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache
@@ -310,9 +318,8 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.version }}
+            ${{ steps.vars.outputs.version && format('docker.io/{0}/{1}:{2}', secrets.DOCKERHUB_USERNAME, env.IMAGE_NAME, steps.vars.outputs.version) || '' }}
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
           cache-from: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache
           cache-to: type=registry,ref=docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
-
