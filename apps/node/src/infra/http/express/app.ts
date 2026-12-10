@@ -45,8 +45,8 @@ import { createContentVersionController } from './controllers/content-version.co
 import {
   createFinalizationEventsController,
   createFinalizationStreamAuthorizer,
-  finalizationStreamPreflight,
   type FinalizationStreamAuth,
+  finalizationStreamPreflight,
 } from './controllers/finalization-events.controller';
 import { createHealthCheckController } from './controllers/health-check.controller';
 import { createMaintenanceController } from './controllers/maintenance-controller';
