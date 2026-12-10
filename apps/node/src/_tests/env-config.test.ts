@@ -318,6 +318,40 @@ describe('EnvConfig', () => {
     });
   });
 
+  describe('trustProxy', () => {
+    it('defaults to 0 hops', () => {
+      delete process.env.TRUST_PROXY;
+      expect(EnvConfig.trustProxy()).toBe(0);
+    });
+
+    it('returns the configured number of hops', () => {
+      process.env.TRUST_PROXY = ' 2 ';
+      expect(EnvConfig.trustProxy()).toBe(2);
+    });
+
+    it.each(['-1', '1.5', 'true', 'abc', ''])('falls back to 0 for %j', (value) => {
+      process.env.TRUST_PROXY = value;
+      expect(EnvConfig.trustProxy()).toBe(0);
+    });
+  });
+
+  describe('adminRevokedTokensFile', () => {
+    it('defaults to a file ignored by the session listing, next to the sessions', () => {
+      delete process.env.ADMIN_REVOKED_TOKENS_FILE;
+      process.env.SESSIONS_ROOT = path.resolve('/data/sessions');
+
+      expect(EnvConfig.adminRevokedTokensFile()).toBe(
+        path.join(path.resolve('/data/sessions'), '_admin-revoked-tokens.json')
+      );
+    });
+
+    it('can be overridden', () => {
+      process.env.ADMIN_REVOKED_TOKENS_FILE = path.resolve('/x/revoked.json');
+
+      expect(EnvConfig.adminRevokedTokensFile()).toBe(path.resolve('/x/revoked.json'));
+    });
+  });
+
   it('should resolve relative paths from the workspace root even if cwd changes', () => {
     process.chdir(path.join(originalCwd, 'apps', 'node'));
     process.env.CONTENT_ROOT = './tmp/site-content';

@@ -10,11 +10,13 @@ export interface LoginThrottleOptions {
 
 export interface LoginThrottle {
   tryAcquire(): LoginAttempt;
+  /** True when it holds no failure inside the window and no attempt in flight: safe to discard. */
+  isIdle(): boolean;
 }
 
 /**
- * Sliding-window limiter on failed logins. A single instance guards every
- * client (see the admin auth controller for why). In-flight attempts count
+ * Sliding-window limiter on failed logins. One instance guards one client
+ * (see the admin auth controller). In-flight attempts count
  * against the limit so parallel requests cannot all slip through before the
  * first failure is recorded.
  */
@@ -24,12 +26,20 @@ export function createLoginThrottle(options: LoginThrottleOptions): LoginThrottl
   let attemptsInFlight = 0;
   let blocked = false;
 
+  const dropExpired = (current: number): void => {
+    while (failureTimestamps.length > 0 && failureTimestamps[0] <= current - windowMs) {
+      failureTimestamps.shift();
+    }
+  };
+
   return {
+    isIdle(): boolean {
+      dropExpired(now());
+      return failureTimestamps.length === 0 && attemptsInFlight === 0;
+    },
     tryAcquire(): LoginAttempt {
       const current = now();
-      while (failureTimestamps.length > 0 && failureTimestamps[0] <= current - windowMs) {
-        failureTimestamps.shift();
-      }
+      dropExpired(current);
       if (failureTimestamps.length + attemptsInFlight >= maxFailures) {
         const blockStarted = !blocked;
         blocked = true;

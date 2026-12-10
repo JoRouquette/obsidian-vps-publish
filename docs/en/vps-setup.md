@@ -117,6 +117,7 @@ services:
 
 > `BASE_URL` must be a valid absolute URL: it is the trusted origin for SSR rendering (without it the origin comes from the forgeable `Host` header).
 > If you enable the admin dashboard (`ADMIN_USERNAME_HASH`, `ADMIN_PASSWORD_HASH`), also set `ADMIN_SESSION_SECRET` (32 or more random characters, for example `openssl rand -base64 48`). Without it a random key is generated at every start and admin sessions do not survive a restart.
+> Behind caddy, set `TRUST_PROXY=1` (number of trusted proxies, 0 by default): the admin login attempt limit is per client IP, and without this setting every client shares the same limit (`req.ip` is then the proxy). Do not set more hops than real proxies: `X-Forwarded-For` would be forgeable. Revoked admin tokens (logout) are kept in `_admin-revoked-tokens.json` in the `SESSIONS_ROOT` folder (override with `ADMIN_REVOKED_TOKENS_FILE`) and survive a restart.
 
 ```bash
 sudo docker compose up -d

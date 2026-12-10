@@ -29,6 +29,8 @@ services:
       ADMIN_PASSWORD_HASH: 'scrypt$$CHANGE_ME_SALT$$CHANGE_ME_HASH'
       # Optional: keeps admin sessions valid across restarts (32+ random characters)
       # ADMIN_SESSION_SECRET: CHANGE_ME_RANDOM_SECRET
+      # Reverse proxies in front of node (caddy: 1). Required for a per-client admin login limit.
+      # TRUST_PROXY: '1'
       MAX_ACTIVE_REQUESTS: '200'
       MAX_CONCURRENT_FINALIZATION_JOBS: '8'
       MAX_ASSET_SIZE_BYTES: '10485760'

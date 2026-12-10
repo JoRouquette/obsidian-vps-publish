@@ -17,8 +17,9 @@ const BAD = { user: 'admin', mdp: 'bad' };
 
 let now: number;
 
-function buildApp(logger?: LoggerPort) {
+function buildApp(logger?: LoggerPort, trustProxy = 0) {
   const app = express();
+  app.set('trust proxy', trustProxy);
   app.use(express.json());
   app.use(
     createAdminAuthController(
@@ -192,6 +193,45 @@ describe('admin auth controller rate limiting', () => {
     expect(
       warn.mock.calls.filter(([message]) => message === 'Admin login rate limited')
     ).toHaveLength(1);
+  });
+});
+
+describe('admin auth controller per-client rate limiting', () => {
+  beforeEach(() => {
+    now = 1_000_000;
+    verifyMock.mockReset();
+    verifyMock.mockImplementation(async (secret, storedHash) => secret === storedHash);
+  });
+
+  const login = (app: express.Express, forwardedFor: string, body = BAD) =>
+    request(app).post('/login').set('X-Forwarded-For', forwardedFor).send(body);
+
+  it('does not let one client block another behind a trusted proxy', async () => {
+    const app = buildApp(undefined, 1);
+    for (let i = 0; i < 5; i++) {
+      expect((await login(app, '203.0.113.1')).status).toBe(403);
+    }
+
+    expect((await login(app, '203.0.113.1', GOOD)).status).toBe(429);
+    expect((await login(app, '203.0.113.2', GOOD)).status).toBe(200);
+  });
+
+  it('ignores a forged X-Forwarded-For prefix when one proxy hop is trusted', async () => {
+    const app = buildApp(undefined, 1);
+    for (let i = 0; i < 5; i++) {
+      expect((await login(app, `10.0.0.${i}, 203.0.113.9`)).status).toBe(403);
+    }
+
+    expect((await login(app, '10.0.0.99, 203.0.113.9', GOOD)).status).toBe(429);
+  });
+
+  it('ignores X-Forwarded-For entirely when no proxy is trusted', async () => {
+    const app = buildApp();
+    for (let i = 0; i < 5; i++) {
+      expect((await login(app, `10.0.0.${i}`)).status).toBe(403);
+    }
+
+    expect((await login(app, '10.0.0.200', GOOD)).status).toBe(429);
   });
 });
 

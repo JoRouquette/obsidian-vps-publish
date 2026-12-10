@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 
 export interface AdminSessionTokenPayload {
   sub: 'admin';
@@ -29,8 +30,9 @@ const DEFAULT_MAX_REVOKED_TOKENS = 10_000;
  * automatically invalidates every previously issued token while the hashes
  * alone are never enough to forge one.
  *
- * Logged-out tokens are kept in an in-memory deny list until they expire. The
- * list is lost on restart, which is acceptable given the short token lifetime.
+ * Logged-out tokens are kept in a deny list until they expire. When a file is
+ * given the list is persisted there (atomic rewrite) and reloaded at startup,
+ * expired entries being dropped, so a restart does not re-allow a revoked token.
  */
 export class AdminSessionTokenService {
   // jti -> exp, so entries can be dropped once the token would be refused as expired anyway.
@@ -39,8 +41,11 @@ export class AdminSessionTokenService {
   constructor(
     private readonly secret: string | Buffer,
     private readonly ttlMs: number = DEFAULT_TTL_MS,
-    private readonly maxRevokedTokens: number = DEFAULT_MAX_REVOKED_TOKENS
-  ) {}
+    private readonly maxRevokedTokens: number = DEFAULT_MAX_REVOKED_TOKENS,
+    private readonly revocationsFile?: string
+  ) {
+    this.loadRevocations();
+  }
 
   get revokedTokenCount(): number {
     return this.revokedTokens.size;
@@ -91,6 +96,42 @@ export class AdminSessionTokenService {
       this.evictRevocationClosestToExpiry();
     }
     this.revokedTokens.set(result.payload.jti, result.payload.exp);
+    this.saveRevocations();
+  }
+
+  private loadRevocations(): void {
+    if (!this.revocationsFile) {
+      return;
+    }
+    try {
+      const stored: unknown = JSON.parse(readFileSync(this.revocationsFile, 'utf8'));
+      if (typeof stored !== 'object' || stored === null) {
+        return;
+      }
+      const now = Date.now();
+      for (const [jti, exp] of Object.entries(stored)) {
+        if (typeof exp === 'number' && exp > now) {
+          this.revokedTokens.set(jti, exp);
+        }
+      }
+    } catch {
+      // Missing or corrupted file: start with an empty deny list.
+    }
+  }
+
+  // ponytail: synchronous rewrite of the whole list; logouts are rare and the list is capped.
+  private saveRevocations(): void {
+    if (!this.revocationsFile) {
+      return;
+    }
+    const tmp = `${this.revocationsFile}.${process.pid}.tmp`;
+    try {
+      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.revokedTokens)), { mode: 0o600 });
+      renameSync(tmp, this.revocationsFile);
+    } catch {
+      // A logout must not fail because the disk does: the revocation stays in memory.
+      rmSync(tmp, { force: true });
+    }
   }
 
   private evictRevocationClosestToExpiry(): void {

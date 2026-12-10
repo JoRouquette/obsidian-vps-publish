@@ -3,7 +3,7 @@ import { type Request, type Response, Router } from 'express';
 
 import { verifyAdminSecret } from '../../../admin/admin-credential.util';
 import type { AdminSessionTokenService } from '../../../admin/admin-session-token.service';
-import { createLoginThrottle } from '../../../admin/login-throttle';
+import { createLoginThrottle, type LoginThrottle } from '../../../admin/login-throttle';
 import { extractBearerToken } from '../utils/bearer-token.util';
 import { asyncRoute } from './async-route.util';
 
@@ -11,6 +11,8 @@ const MAX_LOGIN_FAILURES = 5;
 const LOGIN_FAILURE_WINDOW_MS = 60_000;
 // Bounds the work scrypt does on attacker-controlled input.
 const MAX_CREDENTIAL_LENGTH = 1024;
+// Size above which idle per-IP limiters are purged on the next new client.
+const MAX_TRACKED_CLIENTS = 1000;
 
 interface AdminAuthConfig {
   usernameHash: string;
@@ -43,14 +45,30 @@ export function createAdminAuthController(
   const router = Router();
   const log = logger?.child({ module: 'adminAuthController' });
 
-  // Global limiter, not per client: node runs as a single process and req.ip is always the
-  // reverse proxy. As a result, anyone can keep the admin login blocked by failing 5 times a
-  // minute. Move to per-IP once `trust proxy` is configured.
-  const throttle = createLoginThrottle({
-    maxFailures: MAX_LOGIN_FAILURES,
-    windowMs: LOGIN_FAILURE_WINDOW_MS,
-    now,
-  });
+  // One limiter per client IP. `req.ip` is the real client only when the app's `trust proxy`
+  // matches the proxies in front of node (TRUST_PROXY); otherwise it is the proxy itself and
+  // every client shares one limiter.
+  const throttles = new Map<string, LoginThrottle>();
+  const throttleFor = (ip: string): LoginThrottle => {
+    let throttle = throttles.get(ip);
+    if (!throttle) {
+      // Idle limiters hold nothing worth keeping: drop them so the map follows recent failures.
+      if (throttles.size >= MAX_TRACKED_CLIENTS) {
+        for (const [key, candidate] of throttles) {
+          if (candidate.isIdle()) {
+            throttles.delete(key);
+          }
+        }
+      }
+      throttle = createLoginThrottle({
+        maxFailures: MAX_LOGIN_FAILURES,
+        windowMs: LOGIN_FAILURE_WINDOW_MS,
+        now,
+      });
+      throttles.set(ip, throttle);
+    }
+    return throttle;
+  };
 
   router.post(
     '/login',
@@ -66,7 +84,7 @@ export function createAdminAuthController(
         return res.status(400).json({ ok: false, error: 'admin credentials too long' });
       }
 
-      const attempt = throttle.tryAcquire();
+      const attempt = throttleFor(req.ip ?? 'unknown').tryAcquire();
       if (!attempt.ok) {
         if (attempt.blockStarted) {
           log?.warn('Admin login rate limited');
