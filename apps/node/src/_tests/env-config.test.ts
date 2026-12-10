@@ -352,6 +352,23 @@ describe('EnvConfig', () => {
     });
   });
 
+  describe('adminLegacyStreamTokenEnabled', () => {
+    it('is disabled by default', () => {
+      delete process.env.ADMIN_LEGACY_STREAM_TOKEN;
+      expect(EnvConfig.adminLegacyStreamTokenEnabled()).toBe(false);
+    });
+
+    it.each(['true', ' TRUE ', '1'])('is enabled for %j', (value) => {
+      process.env.ADMIN_LEGACY_STREAM_TOKEN = value;
+      expect(EnvConfig.adminLegacyStreamTokenEnabled()).toBe(true);
+    });
+
+    it.each(['false', '0', 'yes', ''])('stays disabled for %j', (value) => {
+      process.env.ADMIN_LEGACY_STREAM_TOKEN = value;
+      expect(EnvConfig.adminLegacyStreamTokenEnabled()).toBe(false);
+    });
+  });
+
   describe('adminSecureCookie', () => {
     it('is on in production', () => {
       process.env.NODE_ENV = 'production';

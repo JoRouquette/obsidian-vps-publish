@@ -48,6 +48,26 @@ export function allowObsidianDesktopOrigin(req: Request, res: Response, next: Ne
   next();
 }
 
+/**
+ * Answers the preflight of a stream opened with `fetch` and an `Authorization` header, for the
+ * Obsidian origin only; any other origin goes on to the global middleware, unchanged. Like
+ * {@link allowObsidianDesktopOrigin} it never emits `Access-Control-Allow-Credentials`, and it
+ * is mounted on one route (see `finalizationStreamPreflight`), before the global middleware,
+ * which answers every `OPTIONS` itself.
+ */
+export function answerObsidianDesktopPreflight(req: Request, res: Response, next: NextFunction) {
+  if (req.header('origin') !== OBSIDIAN_DESKTOP_ORIGIN) {
+    return next();
+  }
+
+  res.vary('Origin');
+  res.header('Access-Control-Allow-Origin', OBSIDIAN_DESKTOP_ORIGIN);
+  res.header('Access-Control-Allow-Methods', 'GET');
+  res.header('Access-Control-Allow-Headers', 'Authorization');
+  res.header('Access-Control-Max-Age', '600');
+  return res.sendStatus(204);
+}
+
 export function createCorsMiddleware(allowedOrigins: string[], logger?: LoggerPort) {
   const allowAll = allowedOrigins.includes('*');
 

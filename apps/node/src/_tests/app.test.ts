@@ -8,8 +8,13 @@ jest.mock('../infra/http/express/middleware/api-key-auth.middleware', () => ({
   createApiKeyAuthMiddleware: () => (_req: any, _res: any, next: any) => next(),
 }));
 
+// Kept to reach the stream ticket service createApp builds and hands the session controller.
+const mockSessionControllerDeps: { current?: { finalizationStreamAuth: FinalizationStreamAuth } } =
+  {};
+
 jest.mock('../infra/http/express/controllers/session-controller', () => ({
-  createSessionController: () => {
+  createSessionController: (deps: { finalizationStreamAuth: FinalizationStreamAuth }) => {
+    mockSessionControllerDeps.current = deps;
     const router = express.Router();
     router.get('/session/mock', (_req, res) => res.json({ ok: true }));
     return router;
@@ -52,6 +57,7 @@ jest.mock('../infra/config/env-config', () => ({
     adminDashboardEnabled: jest.fn(() => false),
     adminRevokedTokensFile: jest.fn(() => undefined),
     adminBearerScriptsEnabled: jest.fn(() => false),
+    adminLegacyStreamTokenEnabled: jest.fn(() => false),
     adminSecureCookie: jest.fn(() => false),
     trustProxy: jest.fn(() => 0),
     port: jest.fn(() => 3000),
@@ -88,6 +94,7 @@ import { AdminSessionTokenService } from '../infra/admin/admin-session-token.ser
 import { EnvConfig } from '../infra/config/env-config';
 import { FileSystemSessionRepository } from '../infra/filesystem/file-system-session.repository';
 import { createApp } from '../infra/http/express/app';
+import { type FinalizationStreamAuth } from '../infra/http/express/controllers/finalization-events.controller';
 import { FinalizationStreamTokenService } from '../infra/http/express/finalization-stream-token.service';
 import { readFirstChunk } from './helpers/read-first-chunk';
 
@@ -467,7 +474,9 @@ describe('createApp', () => {
   describe('finalization stream under a full request quota', () => {
     const streamPath = '/events/session/session-1/finalization';
 
-    async function requestStream(token: string) {
+    async function requestStream(
+      credential: (auth: FinalizationStreamAuth) => { ticket?: string; queryToken?: string }
+    ) {
       (EnvConfig.maxActiveRequests as jest.Mock).mockReturnValueOnce(0);
       const setIntervalSpy = jest
         .spyOn(global, 'setInterval')
@@ -478,37 +487,89 @@ describe('createApp', () => {
 
       try {
         const { app } = createApp();
-        return await request(app)
-          .get(`${streamPath}?jobId=job-1&token=${token}`)
+        const { ticket, queryToken } = credential(
+          mockSessionControllerDeps.current!.finalizationStreamAuth
+        );
+        const query = queryToken ? `&token=${queryToken}` : '';
+        const req = request(app)
+          .get(`${streamPath}?jobId=job-1${query}`)
           .set('Accept', 'text/event-stream');
+        return await (ticket ? req.set('Authorization', `Bearer ${ticket}`) : req);
       } finally {
         setIntervalSpy.mockRestore();
       }
     }
 
-    it('lets a stream with a valid token reach the stream handler', async () => {
-      // Same secret derivation as createApp, from the mocked API key.
-      const token = new FinalizationStreamTokenService('secret:finalization-sse').createToken(
+    // Same secret derivation as createApp, from the mocked API key.
+    const legacyToken = () =>
+      new FinalizationStreamTokenService('secret:finalization-sse').createToken(
         'session-1',
         'job-1'
       ).token;
 
-      const res = await requestStream(token);
+    it('lets a stream with a valid ticket reach the stream handler', async () => {
+      const res = await requestStream(({ tickets }) => ({
+        ticket: tickets.issue('session-1', 'job-1').ticket,
+      }));
 
       expect(res.status).toBe(404);
       expect(res.body.error).toBe('job_not_found');
     });
 
-    it('sheds a stream with a forged token', async () => {
-      const token = new FinalizationStreamTokenService('another-secret').createToken(
-        'session-1',
-        'job-1'
-      ).token;
-
-      const res = await requestStream(token);
+    it('sheds a stream with a forged ticket', async () => {
+      const res = await requestStream(() => ({ ticket: 'not-a-ticket' }));
 
       expect(res.status).toBe(429);
       expect(res.body.cause).toBe('active_requests');
+    });
+
+    it('sheds a stream with a legacy query token by default', async () => {
+      const res = await requestStream(() => ({ queryToken: legacyToken() }));
+
+      expect(res.status).toBe(429);
+    });
+
+    it('lets a legacy query token through when ADMIN_LEGACY_STREAM_TOKEN is set', async () => {
+      (EnvConfig.adminLegacyStreamTokenEnabled as jest.Mock).mockReturnValueOnce(true);
+
+      const res = await requestStream(() => ({ queryToken: legacyToken() }));
+
+      expect(res.status).toBe(404);
+      expect(res.body.error).toBe('job_not_found');
+    });
+  });
+
+  // The plugin opens the stream with fetch and an Authorization header, which
+  // makes the browser send a preflight first. The global CORS middleware answers
+  // every OPTIONS before routing, so createApp must let this route answer its own.
+  describe('finalization stream preflight', () => {
+    const preflight = async (path: string, origin: string) => {
+      (EnvConfig.allowedOrigins as jest.Mock).mockReturnValueOnce([]);
+      const { app } = createApp();
+      return request(app)
+        .options(path)
+        .set('Origin', origin)
+        .set('Access-Control-Request-Method', 'GET')
+        .set('Access-Control-Request-Headers', 'authorization');
+    };
+
+    it('lets the Obsidian origin send the Authorization header to the stream', async () => {
+      const res = await preflight('/events/session/session-1/finalization', 'app://obsidian.md');
+
+      expect(res.status).toBe(204);
+      expect(res.headers['access-control-allow-origin']).toBe('app://obsidian.md');
+      expect(res.headers['access-control-allow-headers']).toMatch(/\bauthorization\b/i);
+      expect(res.headers['access-control-allow-methods']).toBe('GET');
+      expect(res.headers['access-control-allow-credentials']).toBeUndefined();
+    });
+
+    it('does not extend the Obsidian allowance to other routes', async () => {
+      const res = await preflight(
+        '/api/session/session-1/finalization/ticket',
+        'app://obsidian.md'
+      );
+
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
     });
   });
 });

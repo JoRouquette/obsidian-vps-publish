@@ -45,12 +45,15 @@ import { createContentVersionController } from './controllers/content-version.co
 import {
   createFinalizationEventsController,
   createFinalizationStreamAuthorizer,
+  finalizationStreamPreflight,
+  type FinalizationStreamAuth,
 } from './controllers/finalization-events.controller';
 import { createHealthCheckController } from './controllers/health-check.controller';
 import { createMaintenanceController } from './controllers/maintenance-controller';
 import { createPingController } from './controllers/ping.controller';
 import { createSeoController } from './controllers/seo.controller';
 import { createSessionController } from './controllers/session-controller';
+import { FinalizationStreamTicketService } from './finalization-stream-ticket.service';
 import { FinalizationStreamTokenService } from './finalization-stream-token.service';
 import { createAdminTokenAuthMiddleware } from './middleware/admin-token-auth.middleware';
 import { createApiKeyAuthMiddleware } from './middleware/api-key-auth.middleware';
@@ -118,6 +121,8 @@ export function createApp(rootLogger?: LoggerPort) {
   // Disable X-Powered-By header for security
   app.disable('x-powered-by');
 
+  // Before the global CORS, which answers every OPTIONS: the stream route answers its own.
+  app.use(finalizationStreamPreflight);
   app.use(createCorsMiddleware(EnvConfig.allowedOrigins()));
   const apiKeyMiddleware = createApiKeyAuthMiddleware(EnvConfig.apiKey());
 
@@ -312,11 +317,16 @@ export function createApp(rootLogger?: LoggerPort) {
     EnvConfig.maxConcurrentFinalizationJobs(),
     { historyMaxBytes: EnvConfig.finalizationHistoryMaxBytes() }
   );
-  const finalizationStreamTokenService = new FinalizationStreamTokenService(
-    `${EnvConfig.apiKey()}:finalization-sse`
-  );
+  // Single-use tickets open the stream; the signed token in the query only under
+  // ADMIN_LEGACY_STREAM_TOKEN, for plugins older than the ticket.
+  const finalizationStreamAuth: FinalizationStreamAuth = {
+    tickets: new FinalizationStreamTicketService(),
+    legacyTokens: EnvConfig.adminLegacyStreamTokenEnabled()
+      ? new FinalizationStreamTokenService(`${EnvConfig.apiKey()}:finalization-sse`)
+      : undefined,
+  };
   backpressure.authorizeFinalizationStreams(
-    createFinalizationStreamAuthorizer(finalizationStreamTokenService)
+    createFinalizationStreamAuthorizer(finalizationStreamAuth)
   );
 
   // Content version service for PWA cache invalidation
@@ -393,7 +403,7 @@ export function createApp(rootLogger?: LoggerPort) {
       stagingManager,
       calloutRenderer,
       finalizationJobService,
-      finalizationStreamTokenService,
+      finalizationStreamAuth,
       sessionRepository,
       finalizationRealtimeEnabled: EnvConfig.finalizationSseEnabled(),
       logger: rootLogger,
@@ -461,11 +471,7 @@ export function createApp(rootLogger?: LoggerPort) {
   const contentVersionRouter = createContentVersionController(contentVersionService, rootLogger);
   app.use(contentVersionRouter);
   app.use(
-    createFinalizationEventsController(
-      finalizationJobService,
-      finalizationStreamTokenService,
-      rootLogger
-    )
+    createFinalizationEventsController(finalizationJobService, finalizationStreamAuth, rootLogger)
   );
 
   // SEO routes (sitemap.xml, robots.txt)

@@ -27,8 +27,8 @@ import { CreateSessionBodyDto } from '../dto/create-session-body.dto';
 import { FinishSessionBodyDto } from '../dto/finish-session-body.dto';
 import { ApiAssetsBodyDto } from '../dto/upload-assets.dto';
 import { UploadSessionNotesBodyDto } from '../dto/upload-session-notes-body.dto';
-import { type FinalizationStreamTokenService } from '../finalization-stream-token.service';
 import { asyncRoute } from './async-route.util';
+import { type FinalizationStreamAuth } from './finalization-events.controller';
 
 export type SessionControllerDependencies = {
   createSessionHandler: CreateSessionHandler;
@@ -39,7 +39,7 @@ export type SessionControllerDependencies = {
   stagingManager: StagingManager;
   calloutRenderer: CalloutRendererService;
   finalizationJobService: SessionFinalizationJobService;
-  finalizationStreamTokenService: FinalizationStreamTokenService;
+  finalizationStreamAuth: FinalizationStreamAuth;
   sessionRepository: SessionRepository;
   finalizationRealtimeEnabled?: boolean;
   logger?: LoggerPort;
@@ -98,10 +98,8 @@ export class SessionControllerBuilder {
     return this;
   }
 
-  withFinalizationStreamTokenService(
-    finalizationStreamTokenService: FinalizationStreamTokenService
-  ): this {
-    this.dependencies.finalizationStreamTokenService = finalizationStreamTokenService;
+  withFinalizationStreamAuth(finalizationStreamAuth: FinalizationStreamAuth): this {
+    this.dependencies.finalizationStreamAuth = finalizationStreamAuth;
     return this;
   }
 
@@ -144,7 +142,7 @@ export function createSessionController({
   stagingManager,
   calloutRenderer,
   finalizationJobService,
-  finalizationStreamTokenService,
+  finalizationStreamAuth,
   sessionRepository,
   finalizationRealtimeEnabled = true,
   logger,
@@ -152,6 +150,18 @@ export function createSessionController({
   uploadAcknowledgements,
 }: SessionControllerDependencies): Router {
   const router = Router();
+
+  // What the plugin needs to open the stream: where, and where to get its ticket. The signed
+  // token of older plugins is added only under ADMIN_LEGACY_STREAM_TOKEN.
+  const realtimeInfo = (sessionId: string, jobId: string) => {
+    const session = encodeURIComponent(sessionId);
+    return {
+      transport: 'sse',
+      streamUrl: `/events/session/${session}/finalization?jobId=${encodeURIComponent(jobId)}`,
+      ticketUrl: `/api/session/${session}/finalization/ticket`,
+      ...finalizationStreamAuth.legacyTokens?.createToken(sessionId, jobId),
+    };
+  };
   const log = logger?.child({ module: 'sessionController' });
 
   /**
@@ -525,24 +535,12 @@ export function createSessionController({
             status: state,
           };
           if (finalizationRealtimeEnabled && state !== 'completed' && state !== 'failed') {
-            const realtimeToken = finalizationStreamTokenService.createToken(
-              req.params.sessionId,
-              jobId
-            );
-            replayBody.realtime = {
-              transport: 'sse',
-              streamUrl: `/events/session/${encodeURIComponent(req.params.sessionId)}/finalization?jobId=${encodeURIComponent(jobId)}`,
-              token: realtimeToken.token,
-              expiresAt: realtimeToken.expiresAt,
-            };
+            replayBody.realtime = realtimeInfo(req.params.sessionId, jobId);
           }
           return res.status(state === 'completed' ? 200 : 202).json(replayBody);
         }
 
         const { jobId } = outcome;
-        const realtimeToken = finalizationRealtimeEnabled
-          ? finalizationStreamTokenService.createToken(req.params.sessionId, jobId)
-          : null;
 
         routeLogger?.info('Session finalization queued', {
           sessionId: req.params.sessionId,
@@ -558,12 +556,7 @@ export function createSessionController({
         };
 
         if (finalizationRealtimeEnabled) {
-          responseBody.realtime = {
-            transport: 'sse',
-            streamUrl: `/events/session/${encodeURIComponent(req.params.sessionId)}/finalization?jobId=${encodeURIComponent(jobId)}`,
-            token: realtimeToken!.token,
-            expiresAt: realtimeToken!.expiresAt,
-          };
+          responseBody.realtime = realtimeInfo(req.params.sessionId, jobId);
         }
 
         // Return immediately and let clients poll /status.
@@ -586,6 +579,23 @@ export function createSessionController({
       }
     })
   );
+
+  // A single-use ticket, valid 30 s, that opens the finalization stream of one job. Behind the
+  // API key like the rest of this router; the stream itself takes the ticket in `Authorization`.
+  router.post('/session/:sessionId/finalization/ticket', (req: Request, res: Response) => {
+    const { sessionId } = req.params;
+    const jobId: unknown = req.body?.jobId;
+    if (!finalizationRealtimeEnabled) {
+      return res.status(404).json({ status: 'not_found' });
+    }
+    if (typeof jobId !== 'string' || !jobId) {
+      return res.status(400).json({ status: 'missing_job_id' });
+    }
+    if (finalizationJobService.getJobStatus(jobId)?.sessionId !== sessionId) {
+      return res.status(404).json({ status: 'job_not_found' });
+    }
+    return res.status(200).json(finalizationStreamAuth.tickets.issue(sessionId, jobId));
+  });
 
   // Batches already processed in a session, by uploadId: a resuming client skips them.
   router.get(
@@ -759,7 +769,7 @@ function ensureDependencies(
   if (!dependencies.stagingManager) missing.push('stagingManager');
   if (!dependencies.calloutRenderer) missing.push('calloutRenderer');
   if (!dependencies.finalizationJobService) missing.push('finalizationJobService');
-  if (!dependencies.finalizationStreamTokenService) missing.push('finalizationStreamTokenService');
+  if (!dependencies.finalizationStreamAuth) missing.push('finalizationStreamAuth');
   if (!dependencies.sessionRepository) missing.push('sessionRepository');
 
   if (missing.length > 0) {
