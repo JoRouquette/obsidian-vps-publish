@@ -96,6 +96,7 @@ jest.mock('../infra/config/env-config', () => ({
   EnvConfig: {
     allowedOrigins: jest.fn(() => ['*']),
     apiKey: jest.fn(() => 'secret'),
+    apiKeys: jest.fn(() => []),
     assetsRoot: jest.fn(() => assetsDir),
     contentRoot: jest.fn(() => contentDir),
     sessionsRoot: jest.fn(() => `${contentDir}-sessions`),

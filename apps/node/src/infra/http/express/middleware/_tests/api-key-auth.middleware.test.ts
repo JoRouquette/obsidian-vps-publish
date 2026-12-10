@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { type LoggerPort, LogLevel } from '@core-domain';
 
 import { createApiKeyAuthMiddleware } from '../api-key-auth.middleware';
@@ -51,7 +53,7 @@ describe('createApiKeyAuthMiddleware', () => {
       headers: { 'x-request-id': 'req-1' },
       get: jest.fn(() => undefined),
     };
-    mockRes = { status: statusMock };
+    mockRes = { status: statusMock, locals: {} };
     mockNext = jest.fn();
     logger = createLoggerStub();
   });
@@ -141,5 +143,67 @@ describe('createApiKeyAuthMiddleware', () => {
 
     expect(allLoggedArgs).not.toContain(expectedKey);
     expect(allLoggedArgs).not.toContain(expectedHex);
+  });
+
+  describe('per-client keys (API_KEYS)', () => {
+    const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+    const clients = [
+      { id: 'laptop', label: 'Laptop', hash: sha256('laptop-key') },
+      { id: 'desktop', hash: sha256('desktop-key') },
+    ];
+
+    it('records the default client id when the single API_KEY matches', () => {
+      givenApiKeyHeader(expectedKey);
+      const handler = createApiKeyAuthMiddleware(expectedKey, logger, clients);
+
+      handler(mockReq, mockRes, mockNext);
+
+      expect(mockNext).toHaveBeenCalledTimes(1);
+      expect(mockRes.locals.apiClientId).toBe('default');
+    });
+
+    it('accepts a client key and records its id', () => {
+      givenApiKeyHeader('desktop-key');
+      const handler = createApiKeyAuthMiddleware(expectedKey, logger, clients);
+
+      handler(mockReq, mockRes, mockNext);
+
+      expect(mockNext).toHaveBeenCalledTimes(1);
+      expect(mockRes.locals.apiClientId).toBe('desktop');
+    });
+
+    it('works with client keys only, without API_KEY', () => {
+      givenApiKeyHeader('laptop-key');
+      const handler = createApiKeyAuthMiddleware('', logger, clients);
+
+      handler(mockReq, mockRes, mockNext);
+
+      expect(mockNext).toHaveBeenCalledTimes(1);
+      expect(mockRes.locals.apiClientId).toBe('laptop');
+    });
+
+    it('refuses a key whose entry was removed (revocation) and keeps the others', () => {
+      const withoutLaptop = clients.filter((client) => client.id !== 'laptop');
+      const handler = createApiKeyAuthMiddleware('', logger, withoutLaptop);
+
+      givenApiKeyHeader('laptop-key');
+      handler(mockReq, mockRes, mockNext);
+      expect(statusMock).toHaveBeenCalledWith(403);
+      expect(mockNext).not.toHaveBeenCalled();
+
+      givenApiKeyHeader('desktop-key');
+      handler(mockReq, mockRes, mockNext);
+      expect(mockNext).toHaveBeenCalledTimes(1);
+      expect(mockRes.locals.apiClientId).toBe('desktop');
+    });
+
+    it('responds 500 when neither API_KEY nor client keys are configured', () => {
+      givenApiKeyHeader('laptop-key');
+      const handler = createApiKeyAuthMiddleware('', logger, []);
+
+      handler(mockReq, mockRes, mockNext);
+
+      expect(statusMock).toHaveBeenCalledWith(500);
+    });
   });
 });

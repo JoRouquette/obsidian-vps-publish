@@ -66,6 +66,58 @@ describe('EnvConfig', () => {
     expect(EnvConfig.maxMemoryUsageMB()).toBe(768);
   });
 
+  describe('apiKeys (API_KEYS)', () => {
+    const HASH = 'A'.repeat(64);
+
+    it('is empty when API_KEYS is not set', () => {
+      delete process.env.API_KEYS;
+      expect(EnvConfig.apiKeys()).toEqual([]);
+    });
+
+    it('parses the JSON list and lowercases the hashes', () => {
+      process.env.API_KEYS = JSON.stringify([
+        { id: 'laptop', label: 'Laptop', hash: HASH },
+        { id: 'desktop', hash: 'b'.repeat(64) },
+      ]);
+      expect(EnvConfig.apiKeys()).toEqual([
+        { id: 'laptop', label: 'Laptop', hash: 'a'.repeat(64) },
+        { id: 'desktop', hash: 'b'.repeat(64) },
+      ]);
+    });
+
+    it.each([
+      ['not JSON', 'nope'],
+      ['not a list', JSON.stringify({ id: 'a', hash: HASH })],
+      ['an empty id', JSON.stringify([{ id: ' ', hash: HASH }])],
+      ['a hash that is not sha256 hex', JSON.stringify([{ id: 'a', hash: 'abc' }])],
+      [
+        'a duplicated id',
+        JSON.stringify([
+          { id: 'a', hash: HASH },
+          { id: 'a', hash: HASH },
+        ]),
+      ],
+      ['the id reserved for API_KEY', JSON.stringify([{ id: 'default', hash: HASH }])],
+    ])('throws on %s', (_case, value) => {
+      process.env.API_KEYS = value;
+      expect(() => EnvConfig.apiKeys()).toThrow(/API_KEYS/);
+    });
+
+    it('lets API_KEY be absent in production when API_KEYS is set', () => {
+      delete process.env.API_KEY;
+      process.env.NODE_ENV = 'production';
+      process.env.API_KEYS = JSON.stringify([{ id: 'a', hash: HASH }]);
+      expect(EnvConfig.apiKey()).toBe('');
+    });
+
+    it('still requires a key in production when neither is set', () => {
+      delete process.env.API_KEY;
+      delete process.env.API_KEYS;
+      process.env.NODE_ENV = 'production';
+      expect(() => EnvConfig.apiKey()).toThrow(/API_KEY/);
+    });
+  });
+
   describe('sessionLockWaitWarnSeconds', () => {
     it('defaults to 30 seconds', () => {
       delete process.env.SESSION_LOCK_WAIT_WARN_SECONDS;

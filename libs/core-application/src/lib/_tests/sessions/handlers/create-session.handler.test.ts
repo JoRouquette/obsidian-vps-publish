@@ -61,6 +61,19 @@ describe('CreateSessionHandler', () => {
     expect(infoLogs[0].meta).toMatchObject({ sessionId: 'session-123' });
   });
 
+  it('records the API client id on the session', async () => {
+    await handler.handle({
+      notesPlanned: 1,
+      assetsPlanned: 0,
+      batchConfig: { maxBytesPerRequest: 10 },
+      apiClientId: 'laptop',
+    });
+
+    expect(sessionRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({ apiClientId: 'laptop' })
+    );
+  });
+
   it('should persist deduplicationEnabled=false on the session', async () => {
     const command: CreateSessionCommand = {
       notesPlanned: 5,

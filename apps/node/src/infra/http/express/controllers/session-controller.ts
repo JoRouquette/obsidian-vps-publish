@@ -248,6 +248,8 @@ export function createSessionController({
         pipelineSignature,
         locale,
         deduplicationEnabled,
+        apiClientId:
+          typeof res.locals.apiClientId === 'string' ? res.locals.apiClientId : undefined,
       };
 
       try {

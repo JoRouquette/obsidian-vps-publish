@@ -132,6 +132,18 @@ describe('SessionFinalizationJobService - finalization outcome', () => {
     expect(job.result?.warnings).toBeUndefined();
   });
 
+  it('records the API client id of the session in the job and its history line', async () => {
+    stored.set('s1', session({ apiClientId: 'laptop' }));
+    await givenProduction(['/a']);
+
+    const job = await finalize();
+    await (service as unknown as { historyWrites: Promise<void> }).historyWrites;
+
+    expect(job.apiClientId).toBe('laptop');
+    const [entry] = await service.getPersistedHistory(1);
+    expect(entry.apiClientId).toBe('laptop');
+  });
+
   it('turns a failing completion callback into a warning, the publication staying a success', async () => {
     await givenProduction(['/a']);
     service.onJobCompleted(async () => {

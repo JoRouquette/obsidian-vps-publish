@@ -97,6 +97,11 @@ export interface Session {
    * session if production changed since. Undefined (older session, no revision yet): no check.
    */
   baseRevision?: string;
+  /**
+   * Id of the publication key that created the session (`default` for `API_KEY`, else the id of
+   * its `API_KEYS` entry). Undefined for an older session.
+   */
+  apiClientId?: string;
   /** Set once the session is finished and its finalization job is queued. */
   finalization?: SessionFinalization;
 }
