@@ -1,3 +1,10 @@
+## [6.28.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.0...6.28.1) (2026-12-15)
+
+### Bug Fixes
+
+* **publication:** keep the links to the unchanged published notes ([125a50e](https://github.com/JoRouquette/obsidian-vps-publish/commit/125a50e81a926955bf12994e602c03c8c2abe4de))
+* **publication:** keep the unchanged assets on incremental publication ([7495309](https://github.com/JoRouquette/obsidian-vps-publish/commit/7495309685a92450df760f67d0b30d2163e27a20))
+
 ## [6.28.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.27.0...6.28.0) (2026-12-15)
 
 ### Features
