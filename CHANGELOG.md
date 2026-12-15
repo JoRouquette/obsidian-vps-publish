@@ -1,3 +1,23 @@
+## [6.27.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.26.1...6.27.0) (2026-12-15)
+
+### Features
+
+* **sessions:** supprimer les sessions closes après 30 jours et borner l'historique ([3088cba](https://github.com/JoRouquette/obsidian-vps-publish/commit/3088cba539a7f175a233a8c9732df0fa5d420dba))
+
+### Bug Fixes
+
+* **finalization:** distinguer succès, avertissements et échec et corriger le décompte d'octets ([d21a652](https://github.com/JoRouquette/obsidian-vps-publish/commit/d21a6522e687b8042b7662781b3938a1125cd2b1))
+* **finalization:** garder les pages inchangées, persister le résultat, échouer les orphelines ([c36b19c](https://github.com/JoRouquette/obsidian-vps-publish/commit/c36b19c407c52d38927447a75a02eae241b22218))
+* **node:** signaler les échecs d'écriture du fichier de logs et sonder le dossier au démarrage ([8592440](https://github.com/JoRouquette/obsidian-vps-publish/commit/859244081617e79bcd6d7c7f466e5ebeef0a9408))
+* **node:** versionner l'état de session et le manifeste avec schemaVersion ([c98b97f](https://github.com/JoRouquette/obsidian-vps-publish/commit/c98b97fc87db39626f73fbd58ed86b8336451027))
+* **notes:** écrire un lot de notes en tout ou rien ([3a492ae](https://github.com/JoRouquette/obsidian-vps-publish/commit/3a492aeede0bd39e16fb7b5c088157146d9d3831))
+* **plugin:** afficher un message dédié quand la base de publication est périmée ([f7683f2](https://github.com/JoRouquette/obsidian-vps-publish/commit/f7683f2e40b25f79c7c0e72a8cfec90a872f789b))
+* **plugin:** retirer les commentaires %% avant l'envoi ([92d7a40](https://github.com/JoRouquette/obsidian-vps-publish/commit/92d7a40a8cf422acef7aa77b77adf3e0c5424621))
+* **promotion:** écrire le manifeste de façon atomique et poser une intention de promotion ([dbf1734](https://github.com/JoRouquette/obsidian-vps-publish/commit/dbf17340b0ba55279fbe1d6ea1718394e46927c4))
+* **promotion:** garder l'intention de promotion jusqu'à l'enregistrement de completed ([d95da54](https://github.com/JoRouquette/obsidian-vps-publish/commit/d95da546302202e3740b309c9f2514e829f48dd4))
+* **sessions:** journaliser l'attente du verrou et sérialiser l'envoi d'assets ([e970535](https://github.com/JoRouquette/obsidian-vps-publish/commit/e970535f18b768b33fe1c7d31d7e0859b3d32f2d))
+* **sessions:** refuser la promotion d'une session ouverte sur une révision périmée ([3eacdbb](https://github.com/JoRouquette/obsidian-vps-publish/commit/3eacdbbf4f661c479c038c909aba6d3f035ca760))
+
 ## [6.26.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.26.0...6.26.1) (2026-12-02)
 
 ### Bug Fixes
