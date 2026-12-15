@@ -1,6 +1,8 @@
+import { createHash } from 'crypto';
 import { gunzipSync } from 'zlib';
 
 import { AssetsUploaderAdapter } from '../lib/infra/assets-uploader.adapter';
+import { AssetHashService } from '../lib/infra/crypto/asset-hash.service';
 
 const makeLogger = () =>
   ({
@@ -340,5 +342,92 @@ describe('AssetsUploaderAdapter', () => {
 
     expect(batchInfo.batchCount).toBeGreaterThan(0);
     expect(buildApiAssetSpy).toHaveBeenCalledTimes(2);
+  });
+
+  describe('preparation cost with an incremental publication', () => {
+    const makeAsset = (name: string): any => ({
+      relativeAssetPath: `img/${name}`,
+      vaultPath: `/vault/img/${name}`,
+      fileName: name,
+      content: new TextEncoder().encode(name),
+    });
+    const makeHasher = () =>
+      ({
+        computeHash: jest.fn(
+          async (buffer: Uint8Array) => `hash-${new TextDecoder().decode(buffer)}`
+        ),
+      }) as any;
+    const makeAdapter = (hasher: any, existing: string[], sources: string[] = []) =>
+      new AssetsUploaderAdapter(
+        sessionClient,
+        's1',
+        hasher,
+        makeLogger(),
+        10_000,
+        undefined,
+        1,
+        existing,
+        true,
+        sources
+      );
+
+    beforeEach(() => {
+      sessionClient.registerSkippedImages = jest.fn().mockResolvedValue([]);
+    });
+
+    it('encodes in base64 only the assets that are sent', async () => {
+      const adapter = makeAdapter(makeHasher(), ['hash-a.png'], ['hash-b.png']);
+      const encode = jest.spyOn(adapter as any, 'toBase64');
+
+      await adapter.upload([makeAsset('a.png'), makeAsset('b.png'), makeAsset('c.png')]);
+
+      expect(encode).toHaveBeenCalledTimes(1);
+    });
+
+    it('encodes nothing when the server already holds every asset', async () => {
+      const adapter = makeAdapter(makeHasher(), ['hash-a.png', 'hash-b.png']);
+      const encode = jest.spyOn(adapter as any, 'toBase64');
+
+      await adapter.upload([makeAsset('a.png'), makeAsset('b.png')]);
+
+      expect(encode).not.toHaveBeenCalled();
+      expect(sessionClient.uploadAssetChunk).not.toHaveBeenCalled();
+    });
+
+    it('hashes the raw bytes of the asset', async () => {
+      const hasher = makeHasher();
+      const adapter = makeAdapter(hasher, ['hash-a.png']);
+
+      await adapter.getUnchangedAssetHashes([makeAsset('a.png')]);
+
+      const hashed = hasher.computeHash.mock.calls[0][0];
+      expect(Buffer.from(hashed).toString()).toBe('a.png');
+    });
+
+    it('hashes a view of a larger buffer like the server hashes the decoded bytes', async () => {
+      const whole = new Uint8Array(32).map((_, index) => index);
+      const view = new Uint8Array(whole.buffer, 7, 5);
+      const expected = createHash('sha256').update(Buffer.from(view)).digest('hex');
+      const asset = { ...makeAsset('a.png'), content: view };
+      const adapter = makeAdapter(new AssetHashService(), [expected]);
+
+      await expect(adapter.getUnchangedAssetHashes([asset])).resolves.toEqual([expected]);
+    });
+
+    it('rejects an asset without content when the deduplication is active', async () => {
+      const adapter = makeAdapter(makeHasher(), ['hash-a.png']);
+      const bad = { ...makeAsset('b.png'), content: undefined };
+
+      await expect(adapter.upload([bad])).rejects.toThrow('ResolvedAssetFile has no content');
+    });
+    it('encodes a skipped image only when the server cannot resolve it', async () => {
+      sessionClient.registerSkippedImages.mockResolvedValue(['img/a.png']);
+      const adapter = makeAdapter(makeHasher(), [], ['hash-a.png']);
+      const encode = jest.spyOn(adapter as any, 'toBase64');
+
+      await adapter.upload([makeAsset('a.png'), makeAsset('b.png')]);
+
+      expect(encode).toHaveBeenCalledTimes(2);
+    });
   });
 });
