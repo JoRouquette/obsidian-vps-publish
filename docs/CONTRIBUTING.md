@@ -44,6 +44,7 @@ Cette commande :
 
 - Installe toutes les dépendances du monorepo
 - Configure Husky (hooks Git) pour le linting des commits
+- Lance, avant chaque `git push`, ESLint sur les projets touchés (hook `pre-push`, plus la revue du répertoire Obsidian si le plugin est touché ; sans `node_modules` le hook ne fait rien ; contournable avec `--no-verify`)
 
 ### 3. Configurer l'environnement
 
@@ -409,6 +410,7 @@ This command:
 
 - Installs all monorepo dependencies
 - Configures Husky (Git hooks) for commit linting
+- Runs ESLint on the affected projects before every `git push` (`pre-push` hook, plus the Obsidian directory review when the plugin is touched; the hook does nothing without `node_modules`; bypass with `--no-verify`)
 
 ### 3. Configure Environment
 

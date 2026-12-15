@@ -1,0 +1,62 @@
+#!/usr/bin/env sh
+
+# pre-push : lint des projets touchés depuis origin/main, comme l'étape « Lint (Nx) » de la CI.
+# Ni tests ni build ici (ils restent en CI). Contournement : git push --no-verify.
+# Limite : le lint porte sur l'arbre de travail et sur HEAD, pas sur les commits réellement poussés.
+# Il vaut pour un push de la branche extraite, arbre propre ; un push d'une autre branche ou un arbre modifié
+# donne un résultat sur ce qui est extrait.
+
+set -eu
+export NX_DAEMON="${NX_DAEMON:-false}"
+
+# Sur stdin, git donne une ligne par référence poussée : réf. locale, sha local, réf. distante, sha distant.
+# Une suppression (sha local nul) ou un tag n'a rien à linter.
+HAS_CODE_PUSH=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_ref" in
+    refs/tags/*) continue ;;
+  esac
+  case "$local_sha" in
+    *[!0]*) HAS_CODE_PUSH=1 ;;
+  esac
+done
+
+if [ "$HAS_CODE_PUSH" -eq 0 ]; then
+  echo "pre-push: aucune branche à vérifier (suppression ou tag)"
+  exit 0
+fi
+
+# Sans dépendances installées, npx téléchargerait nx : on s'arrête avant.
+NX_BIN="node_modules/nx/bin/nx.js"
+if [ ! -f "$NX_BIN" ]; then
+  echo "pre-push: dépendances absentes (npm ci), lint non lancé ; la CI le fera"
+  exit 0
+fi
+
+fail() {
+  echo ""
+  echo "pre-push: lint en échec. Corrige avec 'npm run lint:fix', recommite, puis repousse."
+  echo "pre-push: contournement possible avec 'git push --no-verify' (la CI lancera le lint)."
+  exit 1
+}
+
+if git rev-parse --verify --quiet origin/main > /dev/null; then
+  echo "pre-push: lint des projets touchés depuis origin/main..."
+  node "$NX_BIN" affected -t lint --base=origin/main --head=HEAD --parallel=1 --output-style=static || fail
+  AFFECTED_PROJECTS=$(node "$NX_BIN" show projects --affected --base=origin/main --head=HEAD) || { echo "pre-push: impossible de lister les projets touchés"; fail; }
+  RUN_DIRECTORY_LINT=0
+  if printf '%s\n' "$AFFECTED_PROJECTS" | grep -qx "obsidian-vps-publish"; then
+    RUN_DIRECTORY_LINT=1
+  fi
+else
+  echo "pre-push: origin/main introuvable, lint de tous les projets..."
+  npm run lint || fail
+  RUN_DIRECTORY_LINT=1
+fi
+
+if [ "$RUN_DIRECTORY_LINT" -eq 1 ]; then
+  echo "pre-push: lint de la revue du répertoire Obsidian..."
+  node "$NX_BIN" run obsidian-vps-publish:lint:directory --output-style=static || fail
+fi
+
+echo "pre-push: lint réussi"
