@@ -21,6 +21,17 @@ export interface ManifestAsset {
   mimeType: string;
   /** Upload timestamp */
   uploadedAt: Date;
+  /**
+   * SHA256 hash of the bytes the plugin sent, set only when the server changed them (an image
+   * converted to WebP, resized or recompressed). The plugin hashes the source file, so this is
+   * the hash it can match without sending the file again.
+   */
+  sourceHash?: string;
+  /**
+   * Settings the image was optimized with (see getImageOptimizationFingerprint). The published
+   * file stands for the source only while the server still runs the same settings.
+   */
+  optimizerFingerprint?: string;
 }
 
 export interface Manifest {

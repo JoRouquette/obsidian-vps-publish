@@ -1,6 +1,7 @@
 import {
   type AssetHashPort,
   type AssetValidatorPort,
+  getImageOptimizationFingerprint,
   type ImageOptimizerPort,
   type LoggerPort,
   type ManifestAsset,
@@ -8,6 +9,7 @@ import {
 
 import { type CommandHandler } from '../../common/command-handler';
 import {
+  type SkippedImage,
   type UploadAssetsCommand,
   type UploadAssetsResult,
 } from '../commands/upload-assets.command';
@@ -30,7 +32,9 @@ export class UploadAssetsHandler implements CommandHandler<
     private readonly assetValidator?: AssetValidatorPort,
     private readonly maxAssetSizeBytes?: number,
     private readonly imageOptimizer?: ImageOptimizerPort,
-    logger?: LoggerPort
+    logger?: LoggerPort,
+    /** Production manifest: where the published image of a skipped source is found. */
+    private readonly productionManifest?: ManifestPort
   ) {
     this._logger = logger?.child({
       handler: 'UploadAssetHandler',
@@ -89,6 +93,13 @@ export class UploadAssetsHandler implements CommandHandler<
           let finalFilename = filename;
           const isOptimizableImage =
             !!this.imageOptimizer && this.imageOptimizer.isOptimizable(filename);
+
+          // The plugin hashes the file it read: keep that hash when the optimization changes the
+          // bytes, so the plugin can match the published image without sending the file again.
+          const sourceHash =
+            isOptimizableImage && this.assetHasher
+              ? await this.assetHasher.computeHash(content)
+              : undefined;
 
           // Validate original asset before any transformation.
           // For optimizable images, defer the size limit check until after optimization
@@ -194,6 +205,9 @@ export class UploadAssetsHandler implements CommandHandler<
               size: content.length,
               mimeType: asset.mimeType,
               uploadedAt: new Date(),
+              ...(sourceHash && sourceHash !== hash
+                ? { sourceHash, optimizerFingerprint: this.optimizerFingerprint() }
+                : {}),
             };
             allStagedAssets.push(manifestAsset);
 
@@ -230,15 +244,26 @@ export class UploadAssetsHandler implements CommandHandler<
       }
     });
 
+    const skippedImages = Array.isArray(command.skippedImages) ? command.skippedImages : [];
+    const resolvedImages =
+      skippedImages.length > 0
+        ? await this.resolveSkippedImages(skippedImages, skippedAssets, renamedAssets, errors)
+        : [];
+
     const published = results.filter((r) => r.status === 'fulfilled' && !r.value.skipped).length;
     const skipped = skippedAssets.length;
 
     // Update manifest with all staged assets (existing + new)
     // This ensures the staging manifest contains all referenced assets
     if (manifest && allStagedAssets.length > 0 && existingManifest) {
+      // A session sends its assets in several requests: keep what the earlier ones staged.
+      const stagedByPath = new Map<string, ManifestAsset>();
+      for (const asset of existingManifest.assets ?? []) stagedByPath.set(asset.path, asset);
+      for (const asset of allStagedAssets) stagedByPath.set(asset.path, asset);
+
       await manifest.save({
         ...existingManifest,
-        assets: allStagedAssets,
+        assets: [...stagedByPath.values()],
         lastUpdatedAt: new Date(),
       });
 
@@ -247,6 +272,22 @@ export class UploadAssetsHandler implements CommandHandler<
         newCount: published,
         skippedCount: skipped,
       });
+    }
+
+    // The skipped images are not uploaded again: their published asset joins the staging manifest,
+    // otherwise the promotion would drop it.
+    if (manifest && resolvedImages.length > 0) {
+      const current = (await manifest.load().catch(() => null)) ?? existingManifest;
+      if (current) {
+        const byPath = new Map<string, ManifestAsset>();
+        for (const asset of current.assets ?? []) byPath.set(asset.path, asset);
+        for (const asset of resolvedImages) byPath.set(asset.path, asset);
+        await manifest.save({
+          ...current,
+          assets: [...byPath.values()],
+          lastUpdatedAt: new Date(),
+        });
+      }
     }
 
     return {
@@ -292,5 +333,67 @@ export class UploadAssetsHandler implements CommandHandler<
       svg: 'image/svg+xml',
     };
     return mimeTypes[format.toLowerCase()] ?? `image/${format}`;
+  }
+  private optimizerFingerprint(): string | undefined {
+    return this.imageOptimizer
+      ? getImageOptimizationFingerprint(this.imageOptimizer.getConfig())
+      : undefined;
+  }
+
+  private pickPublished(relativePath: string, candidates: ManifestAsset[]): ManifestAsset {
+    const stem = (value: string): string => value.replace(/\.[^./\\]+$/, '');
+    return candidates.find((c) => stem(c.path) === stem(relativePath)) ?? candidates[0];
+  }
+
+  /**
+   * Resolves the images the plugin skipped to the asset published for their source hash. Its path
+   * goes back to the plugin as a mapping when it differs from the one notes reference
+   * (image.png -> image.webp). Returns the published assets, to stage them.
+   */
+  private async resolveSkippedImages(
+    skippedImages: SkippedImage[],
+    skippedAssets: string[],
+    renamedAssets: Record<string, string>,
+    errors: { assetName: string; message: string }[]
+  ): Promise<ManifestAsset[]> {
+    const resolved = new Map<string, ManifestAsset>();
+    const fingerprint = this.optimizerFingerprint();
+    const publishedBySourceHash = new Map<string, ManifestAsset[]>();
+
+    if (fingerprint !== undefined && this.productionManifest) {
+      const production = await this.productionManifest.load().catch(() => null);
+      for (const asset of production?.assets ?? []) {
+        if (asset.sourceHash && asset.optimizerFingerprint === fingerprint) {
+          const same = publishedBySourceHash.get(asset.sourceHash) ?? [];
+          same.push(asset);
+          publishedBySourceHash.set(asset.sourceHash, same);
+        }
+      }
+    }
+
+    for (const skipped of skippedImages) {
+      const candidates = publishedBySourceHash.get(skipped.sourceHash);
+      if (!candidates || candidates.length === 0) {
+        errors.push({
+          assetName: skipped.relativePath,
+          message: 'The skipped image no longer matches a published asset',
+        });
+        this._logger?.warn('Skipped image has no published asset', {
+          relativePath: skipped.relativePath,
+          sourceHash: skipped.sourceHash,
+        });
+        continue;
+      }
+
+      // Identical sources published under several names: keep them all, since notes that are not
+      // re-rendered still point to each of them, and map to the one that matches the source name.
+      for (const candidate of candidates) resolved.set(candidate.path, candidate);
+      const published = this.pickPublished(skipped.relativePath, candidates);
+      skippedAssets.push(published.path);
+      if (skipped.relativePath !== published.path) {
+        renamedAssets[skipped.relativePath] = published.path;
+      }
+    }
+    return [...resolved.values()];
   }
 }

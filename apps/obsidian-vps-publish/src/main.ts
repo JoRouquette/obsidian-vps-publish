@@ -1015,6 +1015,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       sessionId = started.sessionId;
       const serverRequestLimit = started.maxBytesPerRequest;
       const existingAssetHashes = deduplicationEnabled ? (started.existingAssetHashes ?? []) : [];
+      const existingSourceHashes = deduplicationEnabled ? (started.existingSourceHashes ?? []) : [];
       const existingSourceNoteHashesByVaultPath = deduplicationEnabled
         ? (started.existingSourceNoteHashesByVaultPath ?? {})
         : {};
@@ -1178,7 +1179,8 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
           stepProgressManager,
           uploadConcurrency,
           existingAssetHashes,
-          deduplicationEnabled
+          deduplicationEnabled,
+          existingSourceHashes
         );
 
         // Log assets to be resolved for debugging

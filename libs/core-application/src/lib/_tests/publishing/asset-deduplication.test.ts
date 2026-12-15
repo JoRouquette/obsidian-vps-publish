@@ -155,11 +155,11 @@ describe('Asset Deduplication (B4)', () => {
       expect(result.skipped).toBeUndefined();
       expect(storage.save).toHaveBeenCalledTimes(1);
 
-      // Manifest should have only the new asset (staging manifest, not cumulative)
+      // The staging manifest keeps what the earlier requests of the session staged
       expect(manifestStorage.save).toHaveBeenCalled();
       const savedManifest = manifestStorage.save.mock.calls[0][0];
-      expect(savedManifest.assets).toHaveLength(1);
-      expect(savedManifest.assets![0].hash).toBe(newHash);
+      expect(savedManifest.assets).toHaveLength(2);
+      expect(savedManifest.assets!.map((a) => a.hash)).toContain(newHash);
     });
 
     it('should upload identical assets when deduplication is disabled', async () => {
@@ -198,8 +198,8 @@ describe('Asset Deduplication (B4)', () => {
       expect(storage.save).toHaveBeenCalledTimes(1);
 
       const savedManifest = manifestStorage.save.mock.calls[0][0];
-      expect(savedManifest.assets).toHaveLength(1);
-      expect(savedManifest.assets![0].path).toBe('_assets/duplicate-image.png');
+      expect(savedManifest.assets).toHaveLength(2);
+      expect(savedManifest.assets!.map((a) => a.path)).toContain('_assets/duplicate-image.png');
     });
 
     it('should handle mixed batch: skip duplicates + upload new assets', async () => {

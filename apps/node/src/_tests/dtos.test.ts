@@ -95,6 +95,34 @@ describe('DTO validation', () => {
     expect(parsed.data).not.toHaveProperty('unchangedAssetHashes');
   });
 
+  it('accepts an upload made only of skipped images', () => {
+    const parsed = ApiAssetsBodyDto.safeParse({
+      skippedImages: [{ relativePath: 'a.png', sourceHash: 'h1' }],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.assets).toEqual([]);
+  });
+
+  it('refuses an upload without assets nor skipped images', () => {
+    expect(ApiAssetsBodyDto.safeParse({ assets: [] }).success).toBe(false);
+    expect(ApiAssetsBodyDto.safeParse({ assets: [], skippedImages: [] }).success).toBe(false);
+    expect(ApiAssetsBodyDto.safeParse({}).success).toBe(false);
+  });
+
+  it('refuses more skipped images than the limit', () => {
+    const skippedImages = Array.from({ length: 100_001 }, (_, i) => ({
+      relativePath: `a${i}.png`,
+      sourceHash: 'h',
+    }));
+    expect(ApiAssetsBodyDto.safeParse({ skippedImages }).success).toBe(false);
+  });
+
+  it('refuses a skipped image without source hash', () => {
+    const parsed = ApiAssetsBodyDto.safeParse({
+      skippedImages: [{ relativePath: 'a.png', sourceHash: '' }],
+    });
+    expect(parsed.success).toBe(false);
+  });
   it('validates ApiAssetsBodyDto', () => {
     const parsed = ApiAssetsBodyDto.safeParse({
       assets: [

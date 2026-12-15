@@ -19,6 +19,8 @@ export interface StartSessionResponse {
   sessionId: string;
   maxBytesPerRequest: number;
   existingAssetHashes?: string[];
+  /** Hashes of the original bytes of the images the server optimized with its current settings. */
+  existingSourceHashes?: string[];
   existingSourceNoteHashesByVaultPath?: Record<string, string>;
   pipelineChanged?: boolean;
 }
@@ -263,6 +265,27 @@ export class SessionApiClient {
         : 'uploadAssets failed';
       throw new Error(errorMsg, { cause: result.error });
     }
+  }
+
+  /**
+   * Declares the images the plugin does not send because the server already holds their optimized
+   * version. The server resolves each one to the path it published it under. Answers the paths of
+   * the images the server could not resolve: the caller must send their bytes.
+   */
+  async registerSkippedImages(
+    sessionId: string,
+    skippedImages: { relativePath: string; sourceHash: string }[]
+  ): Promise<string[]> {
+    const result = await this.postJson(`/api/session/${sessionId}/assets/upload`, {
+      skippedImages,
+    });
+    if (result.isError) {
+      const errorMsg = this.translations
+        ? translate(this.translations, 'sessionErrors.uploadAssetsFailed')
+        : 'registerSkippedImages failed';
+      throw new Error(errorMsg, { cause: result.error });
+    }
+    return readUnresolvedImages(result.text);
   }
 
   /**
@@ -868,6 +891,7 @@ function readStartSessionResponse(rawText: string, logger: LoggerPort): StartSes
     sessionId: readSessionId(payload),
     maxBytesPerRequest: readServerLimit(payload),
     existingAssetHashes: [],
+    existingSourceHashes: [],
     existingSourceNoteHashesByVaultPath: {},
   };
 
@@ -878,6 +902,17 @@ function readStartSessionResponse(rawText: string, logger: LoggerPort): StartSes
       logger.warn('Ignoring malformed "existingAssetHashes" in the session start response');
     } else {
       response.existingAssetHashes = read;
+    }
+  }
+
+  // Absent from an older server: the images are then sent as before.
+  const sourceHashes = payload.existingSourceHashes;
+  if (sourceHashes !== undefined && sourceHashes !== null) {
+    const read = readStringArray(sourceHashes);
+    if (read === undefined) {
+      logger.warn('Ignoring malformed "existingSourceHashes" in the session start response');
+    } else {
+      response.existingSourceHashes = read;
     }
   }
 
@@ -969,6 +1004,20 @@ function readLimit(value: unknown): number | undefined {
   if (unit === 'kb') return Math.floor(num * 1024);
 
   return Math.floor(num);
+}
+
+/** Paths of the skipped images that the server reported as unresolved ("errors" of the reply). */
+function readUnresolvedImages(rawText: string | undefined): string[] {
+  if (!rawText) return [];
+  try {
+    const parsed = JSON.parse(rawText) as { errors?: unknown } | null;
+    if (!Array.isArray(parsed?.errors)) return [];
+    return parsed.errors
+      .map((entry) => (entry as { assetName?: unknown } | null)?.assetName)
+      .filter((name): name is string => typeof name === 'string' && name.length > 0);
+  } catch {
+    return [];
+  }
 }
 
 function readStringArray(value: unknown): string[] | undefined {

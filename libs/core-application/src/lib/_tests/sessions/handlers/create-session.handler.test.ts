@@ -1,4 +1,10 @@
-import { type Manifest, type PipelineSignature, Slug } from '@core-domain';
+import {
+  getImageOptimizationFingerprint,
+  type ImageOptimizationConfig,
+  type Manifest,
+  type PipelineSignature,
+  Slug,
+} from '@core-domain';
 
 import { type IdGeneratorPort } from '../../../ports/id-generator.port';
 import { type ManifestPort } from '../../../publishing/ports/manifest-storage.port';
@@ -257,6 +263,108 @@ describe('CreateSessionHandler', () => {
       expect(result.existingSourceNoteHashesByVaultPath).toEqual({
         'notes/note-1.md': 'hash1',
         'dir/note-2.md': 'hash2',
+      });
+    });
+
+    describe('source hashes of optimized images', () => {
+      const config: ImageOptimizationConfig = {
+        enabled: true,
+        convertToWebp: true,
+        quality: 85,
+        maxWidth: 4096,
+        maxHeight: 4096,
+        maxSizeBytes: 10 * 1024 * 1024,
+        preserveFormat: false,
+      };
+      const fingerprint = getImageOptimizationFingerprint(config);
+
+      const manifestWith = (assets: Manifest['assets']): Manifest =>
+        ({
+          sessionId: 'prev-session',
+          createdAt: new Date('2024-01-01'),
+          lastUpdatedAt: new Date('2024-01-01'),
+          pages: [],
+          assets,
+        }) as Manifest;
+
+      const asset = (path: string, extra: Record<string, unknown> = {}) => ({
+        path,
+        hash: `hash:${path}`,
+        size: 1,
+        mimeType: 'image/webp',
+        uploadedAt: new Date('2024-01-01'),
+        ...extra,
+      });
+
+      const makeHandler = (optimizerConfig: ImageOptimizationConfig | undefined) =>
+        new CreateSessionHandler(
+          idGenerator,
+          sessionRepository,
+          manifestStorage,
+          logger,
+          optimizerConfig ? ({ getConfig: () => optimizerConfig } as any) : undefined
+        );
+
+      const command: CreateSessionCommand = {
+        notesPlanned: 1,
+        assetsPlanned: 1,
+        batchConfig: { maxBytesPerRequest: 10 },
+      };
+
+      it('returns the source hash of the images optimized with the current settings', async () => {
+        manifestStorage.load.mockResolvedValue(
+          manifestWith([
+            asset('a.webp', { sourceHash: 'src-a', optimizerFingerprint: fingerprint }),
+            asset('plain.webp'),
+          ])
+        );
+
+        const result = await makeHandler(config).handle(command);
+
+        expect(result.existingSourceHashes).toEqual(['src-a']);
+        expect(result.existingAssetHashes).toEqual(['hash:a.webp', 'hash:plain.webp']);
+      });
+
+      it('ignores the images optimized with other settings', async () => {
+        manifestStorage.load.mockResolvedValue(
+          manifestWith([
+            asset('a.webp', {
+              sourceHash: 'src-a',
+              optimizerFingerprint: getImageOptimizationFingerprint({ ...config, quality: 60 }),
+            }),
+          ])
+        );
+
+        const result = await makeHandler(config).handle(command);
+
+        expect(result.existingSourceHashes).toBeUndefined();
+      });
+
+      it('returns no source hash without an optimizer', async () => {
+        manifestStorage.load.mockResolvedValue(
+          manifestWith([
+            asset('a.webp', { sourceHash: 'src-a', optimizerFingerprint: fingerprint }),
+          ])
+        );
+
+        const result = await makeHandler(undefined).handle(command);
+
+        expect(result.existingSourceHashes).toBeUndefined();
+      });
+
+      it('returns no source hash when deduplication is disabled', async () => {
+        manifestStorage.load.mockResolvedValue(
+          manifestWith([
+            asset('a.webp', { sourceHash: 'src-a', optimizerFingerprint: fingerprint }),
+          ])
+        );
+
+        const result = await makeHandler(config).handle({
+          ...command,
+          deduplicationEnabled: false,
+        });
+
+        expect(result.existingSourceHashes).toBeUndefined();
       });
     });
 

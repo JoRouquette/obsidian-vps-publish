@@ -4,6 +4,11 @@ export interface CreateSessionResult {
   deduplicationEnabled?: boolean;
   existingAssetHashes?: string[];
   /**
+   * Hashes of the original bytes of the images the server optimized with its current settings.
+   * A plugin that finds one of them can skip the image and send a descriptor instead.
+   */
+  existingSourceHashes?: string[];
+  /**
    * Map of source note vault paths to their sourceHash from the production manifest.
    * Only populated if pipeline signature is unchanged.
    * Used to skip unchanged uploads without relying on client-owned route authority.

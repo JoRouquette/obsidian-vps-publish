@@ -1,3 +1,5 @@
+import { gunzipSync } from 'zlib';
+
 import { AssetsUploaderAdapter } from '../lib/infra/assets-uploader.adapter';
 
 const makeLogger = () =>
@@ -185,6 +187,130 @@ describe('AssetsUploaderAdapter', () => {
     });
   });
 
+  describe('images optimized by the server', () => {
+    const makeAsset = (name: string): any => ({
+      relativeAssetPath: `img/${name}`,
+      vaultPath: `/vault/img/${name}`,
+      fileName: name,
+      content: new TextEncoder().encode(name),
+    });
+    const makeHasher = () =>
+      ({
+        computeHash: jest.fn(
+          async (buffer: Uint8Array) => `hash-${new TextDecoder().decode(buffer)}`
+        ),
+      }) as any;
+    const makeAdapter = (existing: string[], sources: string[], deduplicationEnabled = true) =>
+      new AssetsUploaderAdapter(
+        sessionClient,
+        's1',
+        makeHasher(),
+        makeLogger(),
+        10_000,
+        undefined,
+        1,
+        existing,
+        deduplicationEnabled,
+        sources
+      );
+
+    const sentPayloads = (): string =>
+      sessionClient.uploadAssetChunk.mock.calls
+        .map(([, chunk]: [string, { data: unknown }]) => {
+          const bytes =
+            typeof chunk.data === 'string'
+              ? Buffer.from(chunk.data, 'base64')
+              : Buffer.from(chunk.data as Uint8Array);
+          try {
+            return gunzipSync(bytes).toString();
+          } catch {
+            return bytes.toString();
+          }
+        })
+        .join('');
+
+    beforeEach(() => {
+      sessionClient.registerSkippedImages = jest.fn().mockResolvedValue([]);
+    });
+
+    it('sends a descriptor instead of the bytes of an image the server optimized', async () => {
+      const adapter = makeAdapter([], ['hash-a.png']);
+
+      await adapter.upload([makeAsset('a.png'), makeAsset('b.png')]);
+
+      expect(sessionClient.registerSkippedImages).toHaveBeenCalledWith('s1', [
+        { relativePath: 'img/a.png', sourceHash: 'hash-a.png' },
+      ]);
+      const sent = sentPayloads();
+      expect(sent).toContain('img/b.png');
+      expect(sent).not.toContain('img/a.png');
+    });
+
+    it('sends the bytes again of a skipped image that the server could not resolve', async () => {
+      sessionClient.registerSkippedImages.mockResolvedValue(['img/a.png']);
+
+      await makeAdapter([], ['hash-a.png']).upload([makeAsset('a.png'), makeAsset('b.png')]);
+
+      const sent = sentPayloads();
+      expect(sent).toContain('img/a.png');
+      expect(sent).toContain('img/b.png');
+    });
+
+    it('registers the descriptors after the batches', async () => {
+      const calls: string[] = [];
+      sessionClient.uploadAssetChunk.mockImplementation(async () => {
+        calls.push('chunk');
+      });
+      sessionClient.registerSkippedImages.mockImplementation(async () => {
+        calls.push('descriptors');
+        return [];
+      });
+
+      await makeAdapter([], ['hash-a.png']).upload([makeAsset('a.png'), makeAsset('b.png')]);
+
+      expect(calls[calls.length - 1]).toBe('descriptors');
+    });
+
+    it('sends nothing for an image that only has descriptors', async () => {
+      const adapter = makeAdapter([], ['hash-a.png']);
+
+      await expect(adapter.upload([makeAsset('a.png')])).resolves.toBe(true);
+
+      expect(sessionClient.uploadAssetChunk).not.toHaveBeenCalled();
+      expect(sessionClient.registerSkippedImages).toHaveBeenCalledTimes(1);
+    });
+
+    it('prefers the published hash over the source hash', async () => {
+      const adapter = makeAdapter(['hash-a.png'], ['hash-a.png']);
+
+      await adapter.upload([makeAsset('a.png')]);
+
+      expect(sessionClient.registerSkippedImages).not.toHaveBeenCalled();
+      await expect(adapter.getUnchangedAssetHashes([makeAsset('a.png')])).resolves.toEqual([
+        'hash-a.png',
+      ]);
+    });
+
+    it('does not declare the source hashes as unchanged assets', async () => {
+      const adapter = makeAdapter([], ['hash-a.png']);
+
+      await expect(adapter.getUnchangedAssetHashes([makeAsset('a.png')])).resolves.toEqual([]);
+    });
+
+    it('sends every image when the client deduplication is off', async () => {
+      await makeAdapter([], ['hash-a.png'], false).upload([makeAsset('a.png')]);
+
+      expect(sessionClient.registerSkippedImages).not.toHaveBeenCalled();
+      expect(sessionClient.uploadAssetChunk).toHaveBeenCalled();
+    });
+
+    it('sends the image again when its source hash is unknown', async () => {
+      await makeAdapter([], ['hash-z.png']).upload([makeAsset('a.png')]);
+
+      expect(sessionClient.registerSkippedImages).not.toHaveBeenCalled();
+      expect(sessionClient.uploadAssetChunk).toHaveBeenCalled();
+    });
+  });
   it('reuses prepared asset payloads between getBatchInfo and upload', async () => {
     const adapter = new AssetsUploaderAdapter(
       sessionClient,
