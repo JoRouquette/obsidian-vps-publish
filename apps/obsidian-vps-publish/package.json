@@ -1,6 +1,6 @@
 {
   "name": "obsidian-vps-publish",
-  "version": "6.27.0",
+  "version": "6.28.0",
   "private": true,
   "scripts": {
     "dev": "node esbuild.config.mjs",

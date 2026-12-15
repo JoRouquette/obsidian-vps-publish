@@ -1,3 +1,17 @@
+## [6.28.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.27.0...6.28.0) (2026-12-15)
+
+### Features
+
+* **upload:** accuser les batchs traités et les sauter à la reprise du plugin ([3037680](https://github.com/JoRouquette/obsidian-vps-publish/commit/3037680d9d539f573a3094f48ad020b1156447f1))
+
+### Bug Fixes
+
+* **admin:** limiter de login par IP (TRUST_PROXY) et révocations de jetons persistées ([da572cf](https://github.com/JoRouquette/obsidian-vps-publish/commit/da572cfe27c3035d8b7d842bd09577034ff61251))
+* **upload:** borner et rendre asynchrone la décompression des archives reçues ([f88ff5c](https://github.com/JoRouquette/obsidian-vps-publish/commit/f88ff5c388f8d1fa5458cd2b52ad9851d55d64f8))
+* **upload:** borner l'assemblage des chunks et valider strictement les métadonnées ([a79c957](https://github.com/JoRouquette/obsidian-vps-publish/commit/a79c957944a3fbfe604c9b75bc45d4f5ddcd7b9c))
+* **upload:** ramener UPLOAD_MAX_DECOMPRESSED_BYTES à 256 Mo par défaut ([32354cc](https://github.com/JoRouquette/obsidian-vps-publish/commit/32354cc1c693efeb350722300ae39623a2e4f0f8))
+* **upload:** refuser le renvoi d'un chunk d'un envoi rejeté et ne plus retenter les 400 et 413 ([fe5c836](https://github.com/JoRouquette/obsidian-vps-publish/commit/fe5c836e5c260a136db0d13270558626afc0b01c))
+
 ## [6.27.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.26.1...6.27.0) (2026-12-15)
 
 ### Features
