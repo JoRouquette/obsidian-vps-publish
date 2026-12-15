@@ -1025,13 +1025,12 @@ export class SessionFinalizationJobService {
       warn(`production manifest is on revision ${manifest.contentRevision ?? 'none'}`);
     }
 
-    // ponytail: reads each page whole, through the same path mapping as the SSR reader; switch to
-    // an existence check in NotesFileSystemStorage if large sites make this step slow.
+    // Existence only, through the same path mapping as the SSR reader: a page is not read whole.
     const notes = new NotesFileSystemStorage(contentRoot);
     const missingOnDisk: string[] = [];
     for (const { route } of manifest.pages) {
       // A route without segment has no file name to check.
-      if (route.split('/').some(Boolean) && (await notes.read(route)) === null) {
+      if (route.split('/').some(Boolean) && !(await notes.exists(route))) {
         missingOnDisk.push(route);
       }
     }
