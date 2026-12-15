@@ -23,6 +23,7 @@ jobs:
   gate:
     name: Detect release event (stable only)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'release' && github.event.release.prerelease == false)
@@ -62,6 +63,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.is_release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -100,7 +102,7 @@ jobs:
               git config user.email "github-actions[bot]@users.noreply.github.com"
               git add -A
               git commit -q -m "chore: sync from monorepo (${SOURCE_SHA})"
-              git push -q --force \
+              bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" 3 10 --timeout 120 -- git push -q --force \
                 "https://x-access-token:${GH_PAT}@github.com/JoRouquette/${ghrepo}.git" HEAD:main )
             echo "::notice::pushed $repo -> $ghrepo"
           }
@@ -126,6 +128,7 @@ jobs:
     needs: [gate, sync-mirrors]
     if: needs.gate.outputs.is_release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -147,7 +150,7 @@ jobs:
       # ⚠️ PAS de --legacy-peer-deps : même commande que la revue du répertoire.
       - name: Install dependencies (same command as the directory review)
         working-directory: ${{ runner.temp }}/mirror-vps-publish
-        run: npm ci --no-audit --no-fund
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" 3 10 --timeout 300 -- npm ci --no-audit --no-fund
 
       - name: Build plugin (same command as the directory review)
         working-directory: ${{ runner.temp }}/mirror-vps-publish
@@ -172,6 +175,7 @@ jobs:
     needs: [gate, build-assets]
     if: needs.gate.outputs.is_release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # C'est ICI que vit l'étape d'attestation, pas dans `sync-mirrors` : les
     # permissions doivent donc être portées par ce job. Les avoir posées sur le
     # job voisin a fait échouer la release 6.23.0 sur
@@ -211,8 +215,23 @@ jobs:
           V: ${{ steps.manifest.outputs.version }}
         run: |
           set -euo pipefail
-          mirror="$(gh api 'repos/JoRouquette/vps-publish/contents/manifest.json?ref=main' --jq .content \
-            | base64 -d | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).version))")"
+          # 3 attempts, 10 s then 20 s apart. Warnings go to stderr: stdout is captured below.
+          retry() {
+            local n=1 rc
+            while true; do
+              "$@" && return 0
+              rc=$?
+              [ "$n" -ge 3 ] && return "$rc"
+              echo "::warning::attempt $n/3 failed, retrying in $((10 * n))s" >&2
+              sleep $((10 * n))
+              n=$((n + 1))
+            done
+          }
+          fetch_mirror_version() {
+            gh api 'repos/JoRouquette/vps-publish/contents/manifest.json?ref=main' --jq .content \
+              | base64 -d | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).version))"
+          }
+          mirror="$(retry fetch_mirror_version | tail -n 1)"
           newest="$(printf '%s\n%s\n' "$V" "$mirror" | sort -V | tail -n 1)"
           if [ "$mirror" != "$V" ] && [ "$newest" = "$mirror" ]; then
             echo "::warning::the mirror already holds $mirror, newer than $V: nothing to publish for $V"
@@ -250,9 +269,25 @@ jobs:
           # versions.json n'est PAS un asset de release supporté par le répertoire Obsidian :
           # il reste versionné dans le dépôt miroir, mais n'est plus attaché à la release.
           A=(plugin-assets/main.js plugin-assets/manifest.json plugin-assets/styles.css)
-          if gh release view "$V" --repo JoRouquette/vps-publish >/dev/null 2>&1; then
-            gh release upload "$V" "${A[@]}" --repo JoRouquette/vps-publish --clobber
-          else
-            gh release create "$V" "${A[@]}" --repo JoRouquette/vps-publish --target main \
-              --title "Publish to VPS v$V" --notes "Automated release synced from monorepo (obsidian-vps-publish)."
-          fi
+          retry() {
+            local n=1 rc
+            while true; do
+              "$@" && return 0
+              rc=$?
+              [ "$n" -ge 3 ] && return "$rc"
+              echo "::warning::attempt $n/3 failed, retrying in $((10 * n))s" >&2
+              sleep $((10 * n))
+              n=$((n + 1))
+            done
+          }
+          # The view is redone on each attempt: a create that failed after reaching GitHub
+          # becomes an upload on the next one.
+          publish_release() {
+            if gh release view "$V" --repo JoRouquette/vps-publish >/dev/null; then
+              gh release upload "$V" "${A[@]}" --repo JoRouquette/vps-publish --clobber
+            else
+              gh release create "$V" "${A[@]}" --repo JoRouquette/vps-publish --target main \
+                --title "Publish to VPS v$V" --notes "Automated release synced from monorepo (obsidian-vps-publish)."
+            fi
+          }
+          retry publish_release
