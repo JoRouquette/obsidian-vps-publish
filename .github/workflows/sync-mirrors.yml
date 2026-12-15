@@ -52,6 +52,8 @@ jobs:
           else
             sha="$(git rev-parse HEAD)"
           fi
+          git merge-base --is-ancestor "$sha" origin/main \
+            || { echo "::error::source commit $sha is not on main"; exit 1; }
           echo "::notice::source commit $sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
@@ -199,6 +201,26 @@ jobs:
       - name: Check the built manifest matches the repository
         run: cmp apps/obsidian-vps-publish/manifest.json plugin-assets/manifest.json
 
+      # Un autre run a pu pousser une release plus récente sur le miroir pendant la
+      # construction : on ne publie alors rien d'ancien, et ce run se termine sans erreur
+      # (le run plus récent publie sa propre release). Contrôle fait avant l'attestation.
+      - name: Check that no newer release already reached the mirror
+        id: fresh
+        env:
+          GH_TOKEN: ${{ secrets.SUBTREE_SYNC_TOKEN }}
+          V: ${{ steps.manifest.outputs.version }}
+        run: |
+          set -euo pipefail
+          mirror="$(gh api 'repos/JoRouquette/vps-publish/contents/manifest.json?ref=main' --jq .content \
+            | base64 -d | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).version))")"
+          newest="$(printf '%s\n%s\n' "$V" "$mirror" | sort -V | tail -n 1)"
+          if [ "$mirror" != "$V" ] && [ "$newest" = "$mirror" ]; then
+            echo "::warning::the mirror already holds $mirror, newer than $V: nothing to publish for $V"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # Provenance SLSA des artefacts publiés du plugin.
       # ⚠️ Limite connue : l'attestation est rattachée au dépôt qui exécute le workflow,
       # donc à obsidian-vps-publish — PAS au miroir JoRouquette/vps-publish où vit la
@@ -208,6 +230,7 @@ jobs:
       # tools/mirror/ci/vps-publish-release.yml) : le build étant reproductible, les deux
       # attestations portent la même empreinte que l'asset.
       - name: Attest plugin build provenance
+        if: steps.fresh.outputs.current == 'true'
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
@@ -215,10 +238,8 @@ jobs:
             plugin-assets/styles.css
             plugin-assets/manifest.json
 
-      - name: Refuse to publish behind the latest release
-        run: bash scripts/ci/assert-not-behind-release.sh "$(git rev-parse HEAD)"
-
       - name: Create or update GitHub Release on vps-publish
+        if: steps.fresh.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ secrets.SUBTREE_SYNC_TOKEN }}
           V: ${{ steps.manifest.outputs.version }}

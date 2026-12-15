@@ -232,16 +232,34 @@ jobs:
         run: npx semantic-release
 
       # `version` stays empty when this run did not produce a stable release.
+      # A replayed run starts from the pushed commit, not from the release commit that
+      # followed it: when the latest stable tag sits directly on top of HEAD, that release
+      # belongs to this push and is the one to publish.
       - name: Expose the released commit
         id: released
         run: |
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "version=$(git tag --points-at HEAD | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          git fetch --quiet --tags --force origin
+          sha="$(git rev-parse HEAD)"
+          version="$(git tag --points-at HEAD | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | head -n 1)"
+          if [ -z "$version" ]; then
+            latest="$(git tag --list | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+            if [ -n "$latest" ] && [ "$(git rev-parse --verify --quiet "refs/tags/${latest}^{commit}^" || true)" = "$sha" ]; then
+              version="$latest"
+              sha="$(git rev-parse "refs/tags/${latest}^{commit}")"
+            fi
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   docker-images:
     name: Build and publish Docker images
     needs: semantic-release
-    if: github.event_name == 'push' && github.ref_name == 'main'
+    # A manual run is allowed when main already carries a release whose image is missing.
+    if: >-
+      github.ref_name == 'main' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && needs.semantic-release.outputs.version != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
