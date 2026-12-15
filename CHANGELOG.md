@@ -1,3 +1,9 @@
+## [6.28.4](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.3...6.28.4) (2026-12-15)
+
+### Bug Fixes
+
+* **node:** vérifier l'existence des pages après promotion sans les relire ([cf103c5](https://github.com/JoRouquette/obsidian-vps-publish/commit/cf103c535957dc8d2d7539214a381a284bc403c4))
+
 ## [6.28.3](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.2...6.28.3) (2026-12-15)
 
 ### Bug Fixes
