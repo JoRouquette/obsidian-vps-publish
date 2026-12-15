@@ -498,8 +498,22 @@ describe('StagingManager - Selective Asset Promotion', () => {
       // ACT: Trigger both promotions concurrently WITH allCollectedRoutes
       // Each session represents the complete vault state at that moment
       const results = await Promise.allSettled([
-        stagingManager.promoteSession(sessionId1, ['/page-session-1']),
-        stagingManager.promoteSession(sessionId2, ['/page-session-2']),
+        stagingManager.promoteSession(
+          sessionId1,
+          ['/page-session-1'],
+          undefined,
+          undefined,
+          undefined,
+          { unchangedAssetHashes: [] }
+        ),
+        stagingManager.promoteSession(
+          sessionId2,
+          ['/page-session-2'],
+          undefined,
+          undefined,
+          undefined,
+          { unchangedAssetHashes: [] }
+        ),
       ]);
 
       // ASSERT: Both promotions should succeed
@@ -679,7 +693,11 @@ describe('StagingManager - Selective Asset Promotion', () => {
       // ACT: Promote all three concurrently WITH allCollectedRoutes
       // Each session represents complete vault state with only its own page
       await Promise.all(
-        sessions.map((sid) => stagingManager.promoteSession(sid, [`/page-${sid}`]))
+        sessions.map((sid) =>
+          stagingManager.promoteSession(sid, [`/page-${sid}`], undefined, undefined, undefined, {
+            unchangedAssetHashes: [],
+          })
+        )
       );
 
       // ASSERT: Final state should be consistent (last session wins, deletes others)

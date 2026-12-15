@@ -209,6 +209,51 @@ describe('FinishSessionHandler', () => {
     });
   });
 
+  describe('unchanged asset hashes sent with the finish', () => {
+    it('records the hashes on the session, in the same save as the finished status', async () => {
+      sessionRepository.findById.mockResolvedValue({ ...baseSession });
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notesProcessed: 1,
+        assetsProcessed: 0,
+        unchangedAssetHashes: ['h1', 'h2'],
+      });
+
+      expect(sessionRepository.save).toHaveBeenCalledTimes(1);
+      expect(sessionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'finished', unchangedAssetHashes: ['h1', 'h2'] })
+      );
+    });
+
+    it('records an empty list as such, not as a missing list', async () => {
+      sessionRepository.findById.mockResolvedValue({ ...baseSession });
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notesProcessed: 1,
+        assetsProcessed: 0,
+        unchangedAssetHashes: [],
+      });
+
+      expect(sessionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'finished', unchangedAssetHashes: [] })
+      );
+    });
+
+    it('leaves the hashes undefined when the client sent none', async () => {
+      sessionRepository.findById.mockResolvedValue({ ...baseSession });
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle({ sessionId: 'session-1', notesProcessed: 1, assetsProcessed: 0 });
+
+      const saved = sessionRepository.save.mock.calls[0][0] as Session;
+      expect(saved.unchangedAssetHashes).toBeUndefined();
+    });
+  });
+
   it('should throw SessionNotFoundError if session does not exist', async () => {
     sessionRepository.findById.mockResolvedValue(null);
 

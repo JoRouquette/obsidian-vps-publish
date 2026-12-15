@@ -126,6 +126,65 @@ describe('AssetsUploaderAdapter', () => {
     expect(hasher.computeHash).not.toHaveBeenCalled();
     expect(sessionClient.uploadAssetChunk).toHaveBeenCalled();
   });
+  describe('getUnchangedAssetHashes', () => {
+    const makeAsset = (name: string): any => ({
+      relativeAssetPath: `img/`,
+      vaultPath: `/vault/img/`,
+      fileName: name,
+      content: new TextEncoder().encode(name),
+    });
+    const makeHasher = () =>
+      ({
+        computeHash: jest.fn(
+          async (buffer: Uint8Array) => `hash-${new TextDecoder().decode(buffer)}`
+        ),
+      }) as any;
+    const makeAdapter = (existing: string[], deduplicationEnabled: boolean) =>
+      new AssetsUploaderAdapter(
+        sessionClient,
+        's1',
+        makeHasher(),
+        makeLogger(),
+        10_000,
+        undefined,
+        1,
+        existing,
+        deduplicationEnabled
+      );
+
+    it('answers the hashes of the assets that the server already holds', async () => {
+      const adapter = makeAdapter(['hash-a.png'], true);
+      const assets = [makeAsset('a.png'), makeAsset('b.png')];
+
+      await expect(adapter.getUnchangedAssetHashes(assets)).resolves.toEqual(['hash-a.png']);
+    });
+
+    it('lists a hash once when several assets share it', async () => {
+      const adapter = makeAdapter(['hash-a.png'], true);
+      const assets = [makeAsset('a.png'), makeAsset('a.png')];
+
+      await expect(adapter.getUnchangedAssetHashes(assets)).resolves.toEqual(['hash-a.png']);
+    });
+
+    it('answers an empty list when the client deduplication is off', async () => {
+      const adapter = makeAdapter(['hash-a.png'], false);
+
+      await expect(adapter.getUnchangedAssetHashes([makeAsset('a.png')])).resolves.toEqual([]);
+    });
+
+    it('answers an empty list when the server holds none of the assets', async () => {
+      const adapter = makeAdapter(['hash-z.png'], true);
+
+      await expect(adapter.getUnchangedAssetHashes([makeAsset('a.png')])).resolves.toEqual([]);
+    });
+
+    it('answers an empty list when there is no asset', async () => {
+      await expect(makeAdapter(['hash-a.png'], true).getUnchangedAssetHashes([])).resolves.toEqual(
+        []
+      );
+    });
+  });
+
   it('reuses prepared asset payloads between getBatchInfo and upload', async () => {
     const adapter = new AssetsUploaderAdapter(
       sessionClient,

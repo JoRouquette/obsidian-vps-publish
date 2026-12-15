@@ -550,7 +550,11 @@ export class SessionFinalizationJobService {
         contentRevision,
         // The staging stays until `completed` is recorded: a replay needs its assets.
         // A stale base fails the job with a "publish again" message, nothing promoted.
-        { keepStaging: true, baseRevision: session?.baseRevision }
+        {
+          keepStaging: true,
+          baseRevision: session?.baseRevision,
+          unchangedAssetHashes: session?.unchangedAssetHashes,
+        }
       );
 
       // STEP 2.5: Rebuild HTML indexes from PRODUCTION manifest (after merge)
