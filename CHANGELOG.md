@@ -1,3 +1,9 @@
+## [6.28.3](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.2...6.28.3) (2026-12-15)
+
+### Bug Fixes
+
+* **plugin:** ne plus encoder en base64 les assets inchangés lors d'une publication incrémentale ([2b8ccf8](https://github.com/JoRouquette/obsidian-vps-publish/commit/2b8ccf8b64c7bab9fd5bbc7812986aaf4a137b60))
+
 ## [6.28.2](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.1...6.28.2) (2026-12-15)
 
 ### Bug Fixes
