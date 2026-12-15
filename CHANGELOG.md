@@ -1,3 +1,9 @@
+## [6.28.2](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.1...6.28.2) (2026-12-15)
+
+### Bug Fixes
+
+* **publication:** skip the unchanged images that the server optimized ([2827a96](https://github.com/JoRouquette/obsidian-vps-publish/commit/2827a96e4b0b6e91911ce1ed6fa1e1f976d712e7))
+
 ## [6.28.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.0...6.28.1) (2026-12-15)
 
 ### Bug Fixes

@@ -1,6 +1,6 @@
 {
   "name": "core-application",
-  "version": "6.28.1",
+  "version": "6.28.2",
   "private": true,
   "scripts": {
     "lint": "eslint src --ext .ts",
