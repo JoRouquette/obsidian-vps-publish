@@ -431,6 +431,130 @@ describe('SessionApiClient', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('existingAssetHashes'));
   });
 
+  it('reads the source hashes of the images the server optimized', async () => {
+    const requestUrl = jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '' });
+    const handler = {
+      handleResponseAsync: jest
+        .fn()
+        .mockResolvedValue(
+          responseOk(
+            '{"sessionId":"s1","maxBytesPerRequest":1024,"existingSourceHashes":["h1","h2"]}'
+          )
+        ),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'k', handler as any, mockLogger());
+    const res = await client.startSession({
+      notesPlanned: 1,
+      assetsPlanned: 0,
+      maxBytesPerRequest: 1024,
+    });
+
+    expect(res.existingSourceHashes).toEqual(['h1', 'h2']);
+  });
+
+  it('answers no source hash when an older server does not send them', async () => {
+    const requestUrl = jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '' });
+    const handler = {
+      handleResponseAsync: jest
+        .fn()
+        .mockResolvedValue(responseOk('{"sessionId":"s1","maxBytesPerRequest":1024}')),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'k', handler as any, mockLogger());
+    const res = await client.startSession({
+      notesPlanned: 1,
+      assetsPlanned: 0,
+      maxBytesPerRequest: 1024,
+    });
+
+    expect(res.existingSourceHashes).toEqual([]);
+  });
+
+  it('ignores malformed source hashes instead of failing the session', async () => {
+    const requestUrl = jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '' });
+    const handler = {
+      handleResponseAsync: jest
+        .fn()
+        .mockResolvedValue(
+          responseOk('{"sessionId":"s1","maxBytesPerRequest":1024,"existingSourceHashes":"nope"}')
+        ),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const logger = mockLogger();
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'k', handler as any, logger);
+    const res = await client.startSession({
+      notesPlanned: 1,
+      assetsPlanned: 0,
+      maxBytesPerRequest: 1024,
+    });
+
+    expect(res.existingSourceHashes).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('existingSourceHashes'));
+  });
+
+  it('returns the skipped images that the server could not resolve', async () => {
+    const handler = {
+      handleResponseAsync: jest.fn().mockResolvedValue(
+        responseOk(
+          JSON.stringify({
+            sessionId: 's1',
+            publishedCount: 0,
+            errors: [{ assetName: 'a.png', message: 'The skipped image no longer matches' }],
+          })
+        )
+      ),
+    };
+    jest.doMock('obsidian', () => ({
+      requestUrl: jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '' }),
+    }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'k', handler as any, mockLogger());
+
+    await expect(
+      client.registerSkippedImages('s1', [{ relativePath: 'a.png', sourceHash: 'h' }])
+    ).resolves.toEqual(['a.png']);
+  });
+
+  it.each(['', 'not json', '{"errors":"nope"}', '{"errors":[{"message":"x"}]}'])(
+    'returns no unresolved image for the reply %p',
+    async (body) => {
+      const handler = {
+        handleResponseAsync: jest.fn().mockResolvedValue(responseOk(body)),
+      };
+      jest.doMock('obsidian', () => ({
+        requestUrl: jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '' }),
+      }));
+
+      const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+      const client = new Client('http://api', 'k', handler as any, mockLogger());
+
+      await expect(
+        client.registerSkippedImages('s1', [{ relativePath: 'a.png', sourceHash: 'h' }])
+      ).resolves.toEqual([]);
+    }
+  );
+  it('throws when registerSkippedImages fails', async () => {
+    const requestUrl = jest.fn().mockResolvedValue({ status: 500, headers: {}, text: 'err' });
+    const handler = {
+      handleResponseAsync: jest.fn().mockResolvedValue({ isError: true, error: new Error('fail') }),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'k', handler as any, mockLogger());
+
+    await expect(
+      client.registerSkippedImages('s1', [{ relativePath: 'a.png', sourceHash: 'h' }])
+    ).rejects.toThrow('registerSkippedImages failed');
+  });
   it('throws when uploadNotes fails', async () => {
     const requestUrl = jest.fn().mockResolvedValue({ status: 500, headers: {}, text: 'err' });
     const handler = {

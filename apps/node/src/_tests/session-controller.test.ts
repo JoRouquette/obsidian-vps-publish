@@ -421,6 +421,41 @@ describe('sessionController', () => {
     expect(uploadAssetsHandler.handle).toHaveBeenCalled();
   });
 
+  it('returns the source hashes of the images that the server optimized', async () => {
+    createSessionHandler.handle.mockResolvedValueOnce({
+      sessionId: 's1',
+      success: true,
+      existingSourceHashes: ['source-hash-a'],
+    });
+
+    const res = await request(buildApp())
+      .post('/session/start')
+      .send({ notesPlanned: 1, assetsPlanned: 1, batchConfig: { maxBytesPerRequest: 1000 } });
+
+    expect(res.status).toBe(201);
+    expect(res.body.existingSourceHashes).toEqual(['source-hash-a']);
+  });
+
+  it('answers an empty list of source hashes when the handler has none', async () => {
+    const res = await request(buildApp())
+      .post('/session/start')
+      .send({ notesPlanned: 1, assetsPlanned: 1, batchConfig: { maxBytesPerRequest: 1000 } });
+
+    expect(res.body.existingSourceHashes).toEqual([]);
+  });
+
+  it('passes the skipped images of an upload to the asset handler', async () => {
+    const skippedImages = [{ relativePath: 'a.png', sourceHash: 'source-hash-a' }];
+
+    const res = await request(buildApp())
+      .post('/session/abc/assets/upload')
+      .send({ skippedImages });
+
+    expect(res.status).toBe(200);
+    expect(uploadAssetsHandler.handle).toHaveBeenLastCalledWith(
+      expect.objectContaining({ skippedImages })
+    );
+  });
   it('propagates non-deduplicated mode to asset uploads', async () => {
     sessionRepository.findById.mockResolvedValueOnce({
       id: 'abc',

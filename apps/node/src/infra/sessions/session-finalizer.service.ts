@@ -172,6 +172,15 @@ export class SessionFinalizerService {
     // STEP 7: Reset content staging directory
     stepStart = performance.now();
     const contentStage = this.stagingManager.contentStagingPath(sessionId);
+    // The reset removes the staging manifest, which lists the assets of the session.
+    const stagedAssets = (
+      await this.manifestStorage(sessionId)
+        .load()
+        .catch((error: unknown) => {
+          log.warn('The staging manifest could not be read: staged assets are not kept', { error });
+          return null;
+        })
+    )?.assets;
     await this.resetContentStage(contentStage, log);
     timings.resetContentStage = performance.now() - stepStart;
 
@@ -198,6 +207,16 @@ export class SessionFinalizerService {
       existingPages,
     });
     timings.renderMarkdownToHtml = performance.now() - stepStart;
+
+    // The rebuilt manifest lists pages only: the assets come back, or the production manifest never
+    // holds any and the deduplication of the assets has nothing to compare with.
+    if (stagedAssets && stagedAssets.length > 0) {
+      const manifestPort = this.manifestStorage(sessionId);
+      const rebuilt = await manifestPort.load();
+      if (rebuilt) {
+        await manifestPort.save({ ...rebuilt, assets: stagedAssets });
+      }
+    }
 
     // STEP 8.5: Replace asset paths if any images were converted (e.g., .png → .webp)
     if (session?.assetPathMappings && Object.keys(session.assetPathMappings).length > 0) {

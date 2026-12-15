@@ -30,6 +30,8 @@ type PreparedAssetUpload = {
   skippedCount: number;
   /** Hashes of the assets skipped because the server already holds them. */
   skippedHashes: string[];
+  /** Images skipped because the server holds their optimized version (matched on source hash). */
+  skippedImages: { relativePath: string; sourceHash: string }[];
   batches: ApiAsset[][];
 };
 
@@ -38,6 +40,7 @@ export class AssetsUploaderAdapter implements UploaderPort {
   private readonly chunkedUploadService: ChunkedUploadService;
   private readonly concurrencyLimit: number;
   private readonly existingAssetHashes: Set<string>;
+  private readonly existingSourceHashes: Set<string>;
   private readonly deduplicationEnabled: boolean;
   private readonly preparedUploadsByAssetList = new WeakMap<
     ResolvedAssetFile[],
@@ -54,7 +57,8 @@ export class AssetsUploaderAdapter implements UploaderPort {
     private readonly progress?: ProgressPort | StepProgressManagerPort,
     concurrencyLimit?: number,
     existingAssetHashes?: string[],
-    deduplicationEnabled = true
+    deduplicationEnabled = true,
+    existingSourceHashes?: string[]
   ) {
     this._logger = logger.child({ adapter: 'AssetsUploaderAdapter' });
     this._logger.debug('AssetsUploaderAdapter initialized');
@@ -62,6 +66,9 @@ export class AssetsUploaderAdapter implements UploaderPort {
     this.deduplicationEnabled = deduplicationEnabled;
     this.existingAssetHashes = new Set(
       this.deduplicationEnabled ? (existingAssetHashes ?? []) : []
+    );
+    this.existingSourceHashes = new Set(
+      this.deduplicationEnabled ? (existingSourceHashes ?? []) : []
     );
 
     if (this.existingAssetHashes.size > 0) {
@@ -97,7 +104,7 @@ export class AssetsUploaderAdapter implements UploaderPort {
     const uploadPrepStart = performance.now();
 
     const prepared = await this.getOrPrepareUpload(assets);
-    const { apiAssets, filteredAssets, skippedCount, batches } = prepared;
+    const { apiAssets, filteredAssets, skippedCount, batches, skippedImages } = prepared;
     this._logger.debug('Asset upload preparation completed', {
       asset_upload_prep_duration_ms: performance.now() - uploadPrepStart,
       totalAssets: apiAssets.length,
@@ -170,6 +177,23 @@ export class AssetsUploaderAdapter implements UploaderPort {
         },
       }
     );
+
+    // After the batches: the server stages the published image of each skipped one.
+    if (skippedImages.length > 0) {
+      const unresolved = await this.sessionClient.registerSkippedImages(
+        this.sessionId,
+        skippedImages
+      );
+      // The server lost the optimized image: send the bytes, or the image would leave the site.
+      if (unresolved.length > 0) {
+        const lost = new Set(unresolved);
+        const fallback = apiAssets.filter((asset) => lost.has(asset.relativePath));
+        this._logger.warn('Skipped images unknown to the server, sending them', {
+          count: fallback.length,
+        });
+        await this.uploadFallback(fallback);
+      }
+    }
 
     this._logger.debug('Assets upload completed');
     return true;
@@ -279,8 +303,12 @@ export class AssetsUploaderAdapter implements UploaderPort {
     let filteredAssets = apiAssets;
     let skippedCount = 0;
     let skippedHashes: string[] = [];
+    const skippedImages: { relativePath: string; sourceHash: string }[] = [];
 
-    if (this.deduplicationEnabled && this.existingAssetHashes.size > 0) {
+    if (
+      this.deduplicationEnabled &&
+      (this.existingAssetHashes.size > 0 || this.existingSourceHashes.size > 0)
+    ) {
       this._logger.debug('Computing asset hashes for client-side deduplication');
       const assetsWithHashes = await Promise.all(
         apiAssets.map(async (apiAsset) => {
@@ -297,8 +325,14 @@ export class AssetsUploaderAdapter implements UploaderPort {
             fileName: item.apiAsset.fileName,
             hash: item.hash,
           });
+          return false;
         }
-        return !exists;
+        // The server optimized this image earlier: it holds the optimized version, not these bytes.
+        if (this.existingSourceHashes.has(item.hash)) {
+          skippedImages.push({ relativePath: item.apiAsset.relativePath, sourceHash: item.hash });
+          return false;
+        }
+        return true;
       });
 
       skippedCount = apiAssets.length - newAssets.length;
@@ -327,8 +361,24 @@ export class AssetsUploaderAdapter implements UploaderPort {
       filteredAssets,
       skippedCount,
       skippedHashes,
+      skippedImages,
       batches,
     };
+  }
+
+  private async uploadFallback(assets: ApiAsset[]): Promise<void> {
+    const batches = await batchByBytesAsync(assets, this.maxBytesPerRequest, (batch) => ({
+      assets: batch,
+    }));
+    for (const batch of batches) {
+      const uploadId = await batchUploadId('assets', this.sessionId, { assets: batch });
+      const chunks = await this.chunkedUploadService.prepareUpload(uploadId, { assets: batch });
+      await this.chunkedUploadService.uploadAll(
+        chunks,
+        new AssetChunkUploaderAdapter(this.sessionClient, this.sessionId),
+        () => undefined
+      );
+    }
   }
 
   private async getOrBuildApiAsset(asset: ResolvedAssetFile): Promise<ApiAsset> {

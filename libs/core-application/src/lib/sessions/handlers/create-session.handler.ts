@@ -1,4 +1,11 @@
-import { type LoggerPort, type Manifest, type ManifestAsset, type Session } from '@core-domain';
+import {
+  getImageOptimizationFingerprint,
+  type ImageOptimizerPort,
+  type LoggerPort,
+  type Manifest,
+  type ManifestAsset,
+  type Session,
+} from '@core-domain';
 
 import { type CommandHandler } from '../../common/command-handler';
 import { type IdGeneratorPort } from '../../ports/id-generator.port';
@@ -17,7 +24,8 @@ export class CreateSessionHandler implements CommandHandler<
     private readonly idGenerator: IdGeneratorPort,
     private readonly sessionRepository: SessionRepository,
     private readonly manifestStorage?: ManifestPort,
-    logger?: LoggerPort
+    logger?: LoggerPort,
+    private readonly imageOptimizer?: ImageOptimizerPort
   ) {
     this.logger = logger?.child({ scope: 'sessions', operation: 'createSession' });
   }
@@ -66,6 +74,7 @@ export class CreateSessionHandler implements CommandHandler<
 
     // Load existing manifest to extract hashes for client-side deduplication
     let existingAssetHashes: string[] | undefined;
+    let existingSourceHashes: string[] | undefined;
     let existingSourceNoteHashesByVaultPath: Record<string, string> | undefined;
     let pipelineChanged: boolean | undefined;
 
@@ -79,6 +88,16 @@ export class CreateSessionHandler implements CommandHandler<
           logger?.debug('Loaded existing asset hashes for deduplication', {
             count: existingAssetHashes?.length ?? 0,
           });
+
+          // Source hashes of the images the server optimized: only valid for the current settings.
+          if (this.imageOptimizer) {
+            const fingerprint = getImageOptimizationFingerprint(this.imageOptimizer.getConfig());
+            const sourceHashes = manifest.assets
+              .filter((asset: ManifestAsset) => asset.optimizerFingerprint === fingerprint)
+              .map((asset: ManifestAsset) => asset.sourceHash)
+              .filter((hash: string | undefined): hash is string => !!hash);
+            existingSourceHashes = sourceHashes.length > 0 ? sourceHashes : undefined;
+          }
         }
 
         // Compare pipeline signatures
@@ -152,6 +171,7 @@ export class CreateSessionHandler implements CommandHandler<
       success: true,
       deduplicationEnabled,
       existingAssetHashes,
+      existingSourceHashes,
       existingSourceNoteHashesByVaultPath,
       pipelineChanged,
     };

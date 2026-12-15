@@ -282,13 +282,15 @@ export function createApp(rootLogger?: LoggerPort) {
     assetValidator,
     maxAssetSizeBytes,
     imageOptimizer,
-    rootLogger
+    rootLogger,
+    productionManifest
   );
   const createSessionHandler = new CreateSessionHandler(
     idGenerator,
     sessionRepository,
     productionManifest,
-    rootLogger
+    rootLogger,
+    imageOptimizer
   );
   const finishSessionHandler = new FinishSessionHandler(sessionRepository, rootLogger, idGenerator);
   const abortSessionHandler = new AbortSessionHandler(sessionRepository, rootLogger);

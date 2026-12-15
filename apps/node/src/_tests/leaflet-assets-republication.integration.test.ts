@@ -320,16 +320,20 @@ describe('Leaflet asset republication integration', () => {
       'Ektaron.png': 'Ektaron.webp',
     });
     expect(firstPublication.postAssetsManifest?.assets?.[0].path).toBe('Ektaron.webp');
-    expect(firstPublication.postFinalizerManifest?.assets).toBeUndefined();
+    expect(firstPublication.postFinalizerManifest?.assets?.map((a) => a.path)).toEqual([
+      'Ektaron.webp',
+    ]);
     expect(
       firstPublication.postFinalizerManifest?.pages[0].leafletBlocks?.[0].imageOverlays?.[0].path
     ).toBe('Ektaron.webp');
-    expect(firstPublication.finalManifest?.assets).toBeUndefined();
+    expect(firstPublication.finalManifest?.assets?.map((a) => a.path)).toEqual(['Ektaron.webp']);
 
     expect(secondPublication.parsedNote.leafletBlocks?.[0].imageOverlays?.[0].path).toBe(
       'Ektaron.png'
     );
-    expect(secondPublication.createResult.existingAssetHashes).toBeUndefined();
+    expect(secondPublication.createResult.existingAssetHashes).toEqual([
+      await assetHasher.computeHash(webpBytes),
+    ]);
     expect(secondPublication.preAssetsManifest?.pages ?? []).toHaveLength(0);
     expect(secondPublication.uploadResult.published).toBe(1);
     expect(secondPublication.uploadResult.skipped).toBeUndefined();
@@ -337,7 +341,9 @@ describe('Leaflet asset republication integration', () => {
       'Ektaron.png': 'Ektaron.webp',
     });
     expect(secondPublication.postAssetsManifest?.assets?.[0].path).toBe('Ektaron.webp');
-    expect(secondPublication.postFinalizerManifest?.assets).toBeUndefined();
+    expect(secondPublication.postFinalizerManifest?.assets?.map((a) => a.path)).toEqual([
+      'Ektaron.webp',
+    ]);
     expect(
       secondPublication.postFinalizerManifest?.pages[0].leafletBlocks?.[0].imageOverlays?.[0].path
     ).toBe('Ektaron.webp');
@@ -347,7 +353,7 @@ describe('Leaflet asset republication integration', () => {
     expect(secondPublication.finalHtml).toContain('data-leaflet-map-id="Ektaron-map"');
     expect(secondPublication.finalHtml).not.toContain('data-leaflet-block=');
 
-    expect(secondPublication.finalManifest?.assets).toBeUndefined();
+    expect(secondPublication.finalManifest?.assets?.map((a) => a.path)).toEqual(['Ektaron.webp']);
     expect(
       secondPublication.finalManifest?.pages[0].leafletBlocks?.[0].imageOverlays?.[0].path
     ).toBe('Ektaron.webp');

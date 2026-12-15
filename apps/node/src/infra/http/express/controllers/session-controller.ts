@@ -260,6 +260,7 @@ export function createSessionController({
           success: result.success,
           maxBytesPerRequest: effectiveMaxBytesPerRequest,
           existingAssetHashes: result.existingAssetHashes ?? [],
+          existingSourceHashes: result.existingSourceHashes ?? [],
           existingSourceNoteHashesByVaultPath: result.existingSourceNoteHashesByVaultPath ?? {},
           pipelineChanged: result.pipelineChanged,
           deduplicationEnabled: result.deduplicationEnabled ?? true,
@@ -381,12 +382,14 @@ export function createSessionController({
           const command: UploadAssetsCommand = {
             sessionId: req.params.sessionId,
             assets: parsed.data.assets,
+            skippedImages: parsed.data.skippedImages,
             deduplicationEnabled: session.deduplicationEnabled !== false,
           };
 
           routeLogger?.debug('Publishing assets batch', {
             sessionId: req.params.sessionId,
             count: parsed.data.assets.length,
+            skippedImages: parsed.data.skippedImages?.length ?? 0,
           });
 
           return assetPublicationHandler.handle(command);
