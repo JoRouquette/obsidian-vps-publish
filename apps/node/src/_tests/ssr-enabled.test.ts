@@ -115,6 +115,7 @@ jest.mock('../infra/config/env-config', () => ({
     adminUsernameHash: jest.fn(() => ''),
     adminPasswordHash: jest.fn(() => ''),
     adminDashboardEnabled: jest.fn(() => false),
+    trustProxy: jest.fn(() => 0),
     port: jest.fn(() => 3000),
     maxActiveRequests: jest.fn(() => 100),
     maxEventLoopLagMs: jest.fn(() => 5000),
@@ -135,6 +136,11 @@ jest.mock('../infra/config/env-config', () => ({
     sessionAbandonAfterHours: jest.fn(() => 0), // Purge disabled: no timer, no disk scan
     sessionPurgeIntervalMinutes: jest.fn(() => 60),
     sessionRetentionDays: jest.fn(() => 0), // Deletion disabled: no timer, no disk scan
+    uploadMaxChunksPerUpload: jest.fn(() => 200),
+    uploadMaxBytesPerUpload: jest.fn(() => 512 * 1024 * 1024),
+    uploadMaxInflightBytesPerSession: jest.fn(() => 1024 * 1024 * 1024),
+    uploadMaxInflightBytesTotal: jest.fn(() => 1024 * 1024 * 1024),
+    uploadMaxDecompressedBytes: jest.fn(() => 512 * 1024 * 1024),
     finalizationHistoryMaxBytes: jest.fn(() => 0), // History rotation disabled
   },
 }));

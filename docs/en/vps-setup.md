@@ -45,6 +45,36 @@ Principles:
   sudo apt install -y docker.io docker-compose-v2 nginx certbot python3-certbot-nginx
   ```
 
+## Sizing and upload bounds
+
+Recommended VPS: **4 vCPU, 8 GB of RAM, 20 GB of disk**. This is a recommendation, never a requirement: the server runs on smaller machines once the bounds below are lowered.
+
+The plugin sends each batch of notes or assets gzip-compressed and split into chunks of about 512 KiB. The server keeps these chunks in memory until the last one, then assembles and decompresses them. Five environment variables bound this memory (`0` disables a bound):
+
+- `UPLOAD_MAX_CHUNKS_PER_UPLOAD` (default `200`): chunks an upload may announce; above it, the upload is refused (413).
+- `UPLOAD_MAX_BYTES_PER_UPLOAD` (default 512 MiB): compressed size an upload may announce; above it, the upload is refused (413).
+- `UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION` (default 1 GiB): compressed bytes being received for one session; above it, a new upload waits for its turn.
+- `UPLOAD_MAX_INFLIGHT_BYTES_TOTAL` (default 1 GiB): compressed bytes being received across all sessions; above it, a new upload waits for its turn.
+- `UPLOAD_MAX_DECOMPRESSED_BYTES` (default 256 MiB = `268435456`): decompressed size of an upload; above it, the upload is refused (guards against highly compressed archives). Do not raise it to 512 MiB or more: the decompressed text exceeds the V8 string limit.
+
+Values are in bytes (512 MiB = `536870912`, 1 GiB = `1073741824`). A waiting upload loses nothing: it resumes as soon as an upload in progress ends or expires (10 minutes without completion).
+
+Guidelines:
+
+- The largest possible upload is the smaller of `UPLOAD_MAX_BYTES_PER_UPLOAD` and `UPLOAD_MAX_CHUNKS_PER_UPLOAD` × 512 KiB. The largest published asset must fit in both, as well as in `MAX_ASSET_SIZE_BYTES`.
+- The peak memory of an upload is about twice its compressed size plus three times its decompressed size. Keep `UPLOAD_MAX_INFLIGHT_BYTES_TOTAL` around one eighth of the VPS RAM.
+- The in-flight bounds only refuse an upload larger than them on its own: lowering them slows concurrent publications down without making them fail.
+
+Suggested settings by VPS RAM (per upload, in flight per session and in total, decompressed):
+
+- 1 GB: 64 MiB, 128 MiB, 128 MiB, 64 MiB.
+- 2 GB: 128 MiB, 256 MiB, 256 MiB, 128 MiB.
+- 4 GB: 256 MiB, 512 MiB, 512 MiB, 256 MiB.
+- 8 GB (recommended): the defaults, 512 MiB, 1 GiB, 1 GiB, 256 MiB.
+- 16 GB and more: 1 GiB, 2 GiB, 2 GiB, 256 MiB (the decompressed bound stays at 256 MiB).
+
+Set `UPLOAD_MAX_CHUNKS_PER_UPLOAD` from the largest expected upload: about two chunks per MiB.
+
 ## Configuration
 
 ### 1. Directory layout and API key
@@ -87,6 +117,7 @@ services:
 
 > `BASE_URL` must be a valid absolute URL: it is the trusted origin for SSR rendering (without it the origin comes from the forgeable `Host` header).
 > If you enable the admin dashboard (`ADMIN_USERNAME_HASH`, `ADMIN_PASSWORD_HASH`), also set `ADMIN_SESSION_SECRET` (32 or more random characters, for example `openssl rand -base64 48`). Without it a random key is generated at every start and admin sessions do not survive a restart.
+> Behind caddy, set `TRUST_PROXY=1` (number of trusted proxies, 0 by default): the admin login attempt limit is per client IP, and without this setting every client shares the same limit (`req.ip` is then the proxy). Do not set more hops than real proxies: `X-Forwarded-For` would be forgeable. Revoked admin tokens (logout) are kept in `_admin-revoked-tokens.json` in the `SESSIONS_ROOT` folder (override with `ADMIN_REVOKED_TOKENS_FILE`) and survive a restart.
 
 ```bash
 sudo docker compose up -d

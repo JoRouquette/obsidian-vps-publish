@@ -76,6 +76,9 @@ export const BYTES_LIMIT = process.env.MAX_REQUEST_SIZE || '50mb';
 export function createApp(rootLogger?: LoggerPort) {
   const app = express();
 
+  // Number of trusted reverse-proxy hops (TRUST_PROXY, default 0): sets what req.ip is.
+  app.set('trust proxy', EnvConfig.trustProxy());
+
   // Initialize request correlation (must be first for request ID generation)
   const requestCorrelation = new RequestCorrelationMiddleware(rootLogger);
   app.use(requestCorrelation.handle());
@@ -393,6 +396,7 @@ export function createApp(rootLogger?: LoggerPort) {
       finalizationRealtimeEnabled: EnvConfig.finalizationSseEnabled(),
       logger: rootLogger,
       sessionLocks,
+      uploadAcknowledgements: sessionRepository,
     })
   );
 
@@ -425,7 +429,10 @@ export function createApp(rootLogger?: LoggerPort) {
       deriveAdminSessionKey(
         { configuredSecret: EnvConfig.adminSessionSecret(), ...adminCredentials },
         rootLogger
-      )
+      ),
+      undefined,
+      undefined,
+      EnvConfig.adminRevokedTokensFile()
     );
 
     const adminRouter = express.Router();

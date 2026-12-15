@@ -9,11 +9,6 @@ const makeLogger = () =>
     error: jest.fn(),
   }) as any;
 
-const makeGuidGenerator = () =>
-  ({
-    generateGuid: jest.fn().mockReturnValue('test-guid-123'),
-  }) as any;
-
 const makeAssetHasher = () =>
   ({
     computeHash: jest.fn().mockResolvedValue('mock-hash-abc123'),
@@ -23,17 +18,39 @@ describe('AssetsUploaderAdapter', () => {
   const sessionClient = {
     uploadAssets: jest.fn(),
     uploadAssetChunk: jest.fn().mockResolvedValue(undefined),
+    getUploadedBatchIds: jest.fn(),
   } as any;
 
   beforeEach(() => {
     jest.resetAllMocks();
+    sessionClient.getUploadedBatchIds.mockResolvedValue([]);
+  });
+
+  it('skips the batches the server already acknowledged in a resumed session', async () => {
+    const asset = {
+      relativeAssetPath: 'img/a.png',
+      vaultPath: '/vault/img/a.png',
+      fileName: 'a.png',
+      content: new TextEncoder().encode('data'),
+    } as any;
+    const build = () =>
+      new AssetsUploaderAdapter(sessionClient, 's1', makeAssetHasher(), makeLogger(), 10_000);
+
+    await build().upload([asset]);
+    const [, chunk] = sessionClient.uploadAssetChunk.mock.calls[0];
+    expect(chunk.metadata.uploadId).toMatch(/^assets-s1-[0-9a-f]{32}$/);
+    sessionClient.uploadAssetChunk.mockClear();
+    sessionClient.getUploadedBatchIds.mockResolvedValue([chunk.metadata.uploadId]);
+
+    await expect(build().upload([asset])).resolves.toBe(true);
+
+    expect(sessionClient.uploadAssetChunk).not.toHaveBeenCalled();
   });
 
   it('retourne false si aucun asset', async () => {
     const adapter = new AssetsUploaderAdapter(
       sessionClient,
       's1',
-      makeGuidGenerator(),
       makeAssetHasher(),
       makeLogger(),
       1024
@@ -46,7 +63,6 @@ describe('AssetsUploaderAdapter', () => {
     const adapter = new AssetsUploaderAdapter(
       sessionClient,
       's1',
-      makeGuidGenerator(),
       makeAssetHasher(),
       makeLogger(),
       200
@@ -71,7 +87,6 @@ describe('AssetsUploaderAdapter', () => {
     const adapter = new AssetsUploaderAdapter(
       sessionClient,
       's1',
-      makeGuidGenerator(),
       makeAssetHasher(),
       makeLogger(),
       200
@@ -91,7 +106,6 @@ describe('AssetsUploaderAdapter', () => {
     const adapter = new AssetsUploaderAdapter(
       sessionClient,
       's1',
-      makeGuidGenerator(),
       hasher,
       makeLogger(),
       200,
@@ -116,7 +130,6 @@ describe('AssetsUploaderAdapter', () => {
     const adapter = new AssetsUploaderAdapter(
       sessionClient,
       's1',
-      makeGuidGenerator(),
       makeAssetHasher(),
       makeLogger(),
       200

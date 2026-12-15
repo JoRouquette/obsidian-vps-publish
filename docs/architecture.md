@@ -43,6 +43,7 @@
   - `SESSION_ABANDON_AFTER_HOURS` (default `48`, `0` disables) and `SESSION_PURGE_INTERVAL_MINUTES` (default `60`, at most `35791`, a larger value falls back to `60`): purge of abandoned sessions, see below
   - `SESSION_RETENTION_DAYS` (default `30`, `0` disables): deletion of closed sessions, see below
   - `FINALIZATION_HISTORY_MAX_BYTES` (default `5242880`, `0` disables): bound of the finalization history, see below
+  - `UPLOAD_MAX_CHUNKS_PER_UPLOAD` (default `200`), `UPLOAD_MAX_BYTES_PER_UPLOAD` (default `536870912`), `UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION` and `UPLOAD_MAX_INFLIGHT_BYTES_TOTAL` (default `1073741824`), `0` disables: bounds of chunked uploads. An upload over the first two is refused (413); a new upload over the in-flight bounds waits for bytes to be released. Each chunked upload must target `/session/:sessionId/notes/upload` or `/session/:sessionId/assets/upload` with an `uploadId` prefixed by `notes-<sessionId>-` or `assets-<sessionId>-`, and identical metadata on every chunk; otherwise it is refused (400). Sizing guide: [VPS setup](./vps-setup.md)
 - Abandoned sessions purge:
   - At startup, then every `SESSION_PURGE_INTERVAL_MINUTES`, the API looks for `pending` or `active` sessions without activity for more than `SESSION_ABANDON_AFTER_HOURS`. Each accepted notes or assets batch counts as activity.
   - For each one, it deletes the raw notes, the staged content and the staged assets, then marks the session `aborted`. Each purge is logged with the session id and its age in hours.

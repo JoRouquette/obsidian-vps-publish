@@ -148,6 +148,26 @@ export class EnvConfig {
     return this.norm(process.env.ADMIN_SESSION_SECRET) || undefined;
   }
 
+  /**
+   * Where revoked admin session tokens are persisted, so a restart does not re-allow them.
+   * Default: `_admin-revoked-tokens.json` in SESSIONS_ROOT (the leading `_` keeps it out of the
+   * session listing).
+   */
+  static adminRevokedTokensFile(): string {
+    return this.resolvePath(
+      process.env.ADMIN_REVOKED_TOKENS_FILE,
+      path.join(this.sessionsRoot(), '_admin-revoked-tokens.json')
+    );
+  }
+
+  /**
+   * Number of reverse proxies in front of node whose X-Forwarded-For is trusted, so `req.ip` is
+   * the real client. 0 (default) trusts none: `req.ip` is the direct peer. Behind caddy: 1.
+   */
+  static trustProxy(): number {
+    return this.nonNegativeInteger(process.env.TRUST_PROXY, 0);
+  }
+
   static adminDashboardEnabled(): boolean {
     return Boolean(this.adminApiPath() && this.adminUsernameHash() && this.adminPasswordHash());
   }
@@ -224,6 +244,47 @@ export class EnvConfig {
     const raw = this.norm(process.env.FINALIZATION_HISTORY_MAX_BYTES);
     const val = Number(raw);
     return raw !== '' && Number.isFinite(val) && val >= 0 ? val : 5 * 1024 * 1024;
+  }
+
+  /** A non-negative integer env value, 0 included; the fallback otherwise. */
+  private static nonNegativeInteger(value: string | undefined, fallback: number): number {
+    const raw = this.norm(value);
+    const val = Number(raw);
+    return raw !== '' && Number.isSafeInteger(val) && val >= 0 ? val : fallback;
+  }
+
+  /** Chunks an upload may announce; a larger upload is refused. 0 disables. Default: 200 */
+  static uploadMaxChunksPerUpload(): number {
+    return this.nonNegativeInteger(process.env.UPLOAD_MAX_CHUNKS_PER_UPLOAD, 200);
+  }
+
+  /** Compressed bytes an upload may announce; a larger one is refused. 0 disables. Default: 512 MiB */
+  static uploadMaxBytesPerUpload(): number {
+    return this.nonNegativeInteger(process.env.UPLOAD_MAX_BYTES_PER_UPLOAD, 512 * 1024 * 1024);
+  }
+
+  /**
+   * Compressed bytes a session may hold in uploads being received; a new upload above it waits.
+   * 0 disables. Default: 1 GiB
+   */
+  static uploadMaxInflightBytesPerSession(): number {
+    return this.nonNegativeInteger(
+      process.env.UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION,
+      1024 * 1024 * 1024
+    );
+  }
+
+  /**
+   * Compressed bytes all sessions may hold in uploads being received; a new upload above it
+   * waits. 0 disables. Default: 1 GiB
+   */
+  static uploadMaxInflightBytesTotal(): number {
+    return this.nonNegativeInteger(process.env.UPLOAD_MAX_INFLIGHT_BYTES_TOTAL, 1024 * 1024 * 1024);
+  }
+
+  /** Decompressed bytes of an upload; a larger one is refused. 0 disables. Default: 256 MiB (V8 caps a string below 512 MiB) */
+  static uploadMaxDecompressedBytes(): number {
+    return this.nonNegativeInteger(process.env.UPLOAD_MAX_DECOMPRESSED_BYTES, 256 * 1024 * 1024);
   }
 
   static finalizationSseEnabled(): boolean {

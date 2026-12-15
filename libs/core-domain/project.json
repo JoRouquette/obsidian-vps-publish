@@ -27,7 +27,8 @@
       },
       "configurations": {
         "ci": {
-          "codeCoverage": true
+          "codeCoverage": true,
+          "coverageDirectory": "coverage/libs/core-domain"
         }
       }
     },

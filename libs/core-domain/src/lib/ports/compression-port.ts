@@ -16,9 +16,19 @@ export interface CompressionPort {
   /**
    * Decompress gzip data
    * @param data - Compressed data
+   * @param options.maxBytes - Decompressed size limit; 0 or absent disables it. Above it,
+   *   implementations that enforce it reject with DecompressedSizeExceededError.
    * @returns Decompressed string
    */
-  decompress(data: Uint8Array): Promise<string>;
+  decompress(data: Uint8Array, options?: { maxBytes?: number }): Promise<string>;
+}
+
+/** The decompressed output went over the `maxBytes` given to `decompress`. */
+export class DecompressedSizeExceededError extends Error {
+  constructor(readonly maxBytes: number) {
+    super(`Decompressed data exceeds the limit of ${maxBytes} bytes`);
+    this.name = 'DecompressedSizeExceededError';
+  }
 }
 
 /**
