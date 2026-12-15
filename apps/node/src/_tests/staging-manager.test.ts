@@ -535,4 +535,53 @@ describe('StagingManager - Manifest Merge', () => {
       '/old-guides/guide-a': '/guides/guide-a',
     });
   });
+
+  describe('loadProductionPages', () => {
+    const productionPage = (id: string, vaultPath?: string): ManifestPage =>
+      ({
+        id,
+        title: id,
+        route: `/${id}`,
+        relativePath: `${id}/index.html`,
+        publishedAt: new Date('2024-01-01T00:00:00Z'),
+        vaultPath,
+      }) as ManifestPage;
+
+    const writeProduction = async (pages: ManifestPage[]): Promise<void> =>
+      writeProductionManifest({
+        sessionId: 'prod-session',
+        createdAt: new Date('2024-01-01T00:00:00Z'),
+        lastUpdatedAt: new Date('2024-01-01T00:00:00Z'),
+        pages,
+      } as Manifest);
+
+    it('answers an empty list when nothing is published yet', async () => {
+      await expect(stagingManager.loadProductionPages()).resolves.toEqual([]);
+    });
+
+    it('keeps no page when no inventory is given, as the promotion keeps the staging pages only', async () => {
+      await writeProduction([productionPage('a', 'Vault/A.md'), productionPage('legacy')]);
+
+      await expect(stagingManager.loadProductionPages()).resolves.toEqual([]);
+    });
+
+    it('keeps only the pages without vault path when the inventory is empty', async () => {
+      await writeProduction([productionPage('a', 'Vault/A.md'), productionPage('legacy')]);
+
+      const pages = await stagingManager.loadProductionPages([]);
+
+      expect(pages.map((page) => page.id)).toEqual(['legacy']);
+    });
+
+    it('drops the pages whose note left the vault and keeps the pages without a vault path', async () => {
+      await writeProduction([
+        productionPage('a', 'Vault/A.md'),
+        productionPage('gone', 'Vault/Gone.md'),
+        productionPage('legacy'),
+      ]);
+      const pages = await stagingManager.loadProductionPages(['Vault/A.md']);
+
+      expect(pages.map((page) => page.id)).toEqual(['a', 'legacy']);
+    });
+  });
 });
