@@ -19,7 +19,7 @@ cd obsidian-vps-publish
 npm install --no-audit --no-fund
 ```
 
-This installs all dependencies for the monorepo and sets up **husky** git hooks for commit message linting.
+This installs all dependencies for the monorepo and sets up **husky** git hooks for commit message linting. A `pre-push` hook also runs ESLint on the projects affected since `origin/main`, plus the Obsidian directory review when the plugin is touched (bypass with `git push --no-verify`; CI lints anyway).
 
 ## Development Scripts
 
