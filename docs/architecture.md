@@ -17,6 +17,8 @@
   - `POST /api/session/:sessionId/assets/upload` uploads binary assets.
   - `POST /api/session/:sessionId/finish` marks the session complete and enqueues finalization.
   - `POST /api/session/:sessionId/abort` cancels the session and drops staged content.
+  - Calls of one session (notes upload, assets upload, finish, abort) run one at a time under a per-session lock; other sessions run in parallel. Assets batches of one session, image optimisation included, are therefore processed one after the other.
+  - The lock is in-process: run the API as a single instance, because a second instance would bypass it.
 - Publication ownership:
   - Plugin: vault reads, metadata cache extraction, Dataview block / DataviewJS execution, attachment discovery, and local settings collection.
   - API: authoritative deterministic transforms, HTML rendering, routing, slug deduplication, wikilink resolution, manifest/index rebuilds, and link validation.
@@ -37,6 +39,27 @@
   - `SSR_ENABLED`, `UI_SERVER_ROOT`
   - `SITE_NAME`, `AUTHOR`, `REPO_URL`, `REPORT_ISSUES_URL`
   - `MAX_ASSET_SIZE_BYTES`, `VIRUS_SCANNER_ENABLED`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT`
+  - `SESSION_LOCK_WAIT_WARN_SECONDS` (default `30`): wait for the per-session lock after which a warning is logged; the operation is never cancelled
+  - `SESSION_ABANDON_AFTER_HOURS` (default `48`, `0` disables) and `SESSION_PURGE_INTERVAL_MINUTES` (default `60`, at most `35791`, a larger value falls back to `60`): purge of abandoned sessions, see below
+  - `SESSION_RETENTION_DAYS` (default `30`, `0` disables): deletion of closed sessions, see below
+  - `FINALIZATION_HISTORY_MAX_BYTES` (default `5242880`, `0` disables): bound of the finalization history, see below
+- Abandoned sessions purge:
+  - At startup, then every `SESSION_PURGE_INTERVAL_MINUTES`, the API looks for `pending` or `active` sessions without activity for more than `SESSION_ABANDON_AFTER_HOURS`. Each accepted notes or assets batch counts as activity.
+  - For each one, it deletes the raw notes, the staged content and the staged assets, then marks the session `aborted`. Each purge is logged with the session id and its age in hours.
+  - It never touches finished or aborted sessions, nor a session whose lock is held (an upload, finish or abort in progress); a locked session is retried on the next purge.
+  - Rollback: set `SESSION_ABANDON_AFTER_HOURS=0` and restart the API.
+- Closed sessions deletion (same schedule as the purge):
+  - The API deletes the residual folders, then the session file, of `aborted` sessions and of finished sessions whose finalization is `completed` or `failed`, once their last activity is older than `SESSION_RETENTION_DAYS`. For a finished session, the last activity is the later of the session update and the last finalization update. Each deletion is logged with the session id and its age in days.
+  - It never deletes a `pending` or `active` session, a finished session whose finalization is queued or running, a finished session without finalization result, nor a session whose lock is held. A session aborted by the purge waits for the full retention.
+  - If the residual folders cannot be deleted, the session file is kept and the deletion is retried on the next run.
+  - **Warning:** a deleted `failed` session cannot be replayed by a new `finish`: the API answers `404 session_not_found`. Increase `SESSION_RETENTION_DAYS` if failed publications must stay replayable longer.
+  - Rollback: set `SESSION_RETENTION_DAYS=0` and restart the API. A deleted session cannot be restored.
+- Bounded finalization history:
+  - Each finalization job appends one line to `<contentRoot>/.admin/finalization-history.jsonl`.
+  - When a new line would take the file above `FINALIZATION_HISTORY_MAX_BYTES`, the API first rewrites the file atomically with the most recent complete entries that fit in half of the bound, then appends the line. Older entries are lost. A line larger than the bound replaces the whole file.
+  - A torn last line (without its newline, after a crash) is removed before the next append. With `FINALIZATION_HISTORY_MAX_BYTES=0`, the line is appended as is.
+  - A history write failure is logged as a warning and never fails the job.
+  - Rollback: set `FINALIZATION_HISTORY_MAX_BYTES=0` (unlimited history) and restart the API.
 
 ## Frontend (`apps/site`)
 

@@ -63,18 +63,30 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
   async append(sessionId: string, notes: PublishableNote[]): Promise<void> {
     if (!notes.length) return;
 
-    // Validate every id before writing anything, so a bad note cannot leave a partial batch.
+    // All or nothing: every id is validated before the first write, so a bad id writes nothing.
+    // If a write fails midway, the notes already written by this batch get their previous state
+    // back (removed if new, old content if rewritten), then the original error is rethrown.
     const dir = this.notesDir(sessionId);
     const targets = notes.map((note) => this.noteFilePath(sessionId, note.noteId));
     await fs.mkdir(dir, { recursive: true });
 
-    for (const [index, note] of notes.entries()) {
-      const filePath = targets[index];
-      const serializable = {
-        ...note,
-        publishedAt: note.publishedAt?.toISOString?.() ?? null,
-      };
-      await writeFileAtomic(filePath, JSON.stringify(serializable, null, 2));
+    // Previous state of each note written so far: null when the file did not exist.
+    const written: { filePath: string; previous: string | null }[] = [];
+    try {
+      for (const [index, note] of notes.entries()) {
+        const filePath = targets[index];
+        const previous = await this.readIfExists(filePath);
+        const serializable = {
+          ...note,
+          publishedAt: note.publishedAt?.toISOString?.() ?? null,
+        };
+        // A failed atomic write leaves its target untouched, so only completed writes are recorded.
+        await writeFileAtomic(filePath, JSON.stringify(serializable, null, 2));
+        written.push({ filePath, previous });
+      }
+    } catch (error: unknown) {
+      await this.rollback(sessionId, written);
+      throw error;
     }
 
     this.logger?.debug('Persisted raw notes for session', {
@@ -82,6 +94,44 @@ export class SessionNotesFileStorage implements SessionNotesStoragePort {
       count: notes.length,
       dir,
     });
+  }
+
+  /** Content of a file, or null when it does not exist. The old content stays in memory only. */
+  private async readIfExists(filePath: string): Promise<string | null> {
+    try {
+      return await fs.readFile(filePath, 'utf8');
+    } catch (err: unknown) {
+      if ((err as { code?: string } | undefined)?.code === 'ENOENT') {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Gives the notes written by a failed batch their previous state, newest first. A note that
+   * cannot be restored is logged and skipped: the other notes are still tried, and the caller
+   * keeps the original error.
+   */
+  private async rollback(
+    sessionId: string,
+    written: { filePath: string; previous: string | null }[]
+  ): Promise<void> {
+    for (const { filePath, previous } of [...written].reverse()) {
+      try {
+        if (previous === null) {
+          await fs.rm(filePath, { force: true });
+        } else {
+          await writeFileAtomic(filePath, previous);
+        }
+      } catch (error: unknown) {
+        this.logger?.error('Failed to roll back a raw note of a failed batch', {
+          sessionId,
+          filePath,
+          error,
+        });
+      }
+    }
   }
 
   async loadAll(sessionId: string): Promise<PublishableNote[]> {

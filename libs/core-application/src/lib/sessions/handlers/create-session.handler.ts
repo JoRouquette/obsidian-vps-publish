@@ -30,6 +30,17 @@ export class CreateSessionHandler implements CommandHandler<
 
     const now = new Date();
 
+    // Read before the session is created: its revision is the base the promotion checks.
+    let manifest: Manifest | null = null;
+    if (this.manifestStorage) {
+      try {
+        manifest = await this.manifestStorage.load();
+      } catch (err) {
+        // Manifest doesn't exist yet or can't be loaded - that's fine
+        logger?.debug('No existing manifest found (first publish)', { error: err });
+      }
+    }
+
     const session: Session = {
       id: sessionId,
       notesPlanned: command.notesPlanned,
@@ -46,6 +57,7 @@ export class CreateSessionHandler implements CommandHandler<
       folderDisplayNames: command.folderDisplayNames,
       pipelineSignature: command.pipelineSignature, // PHASE 7: Store for later injection into manifest
       locale: command.locale, // Store locale for manifest generation
+      baseRevision: manifest?.contentRevision,
     };
     (session as Session & { deduplicationEnabled?: boolean }).deduplicationEnabled =
       deduplicationEnabled;
@@ -57,71 +69,65 @@ export class CreateSessionHandler implements CommandHandler<
     let existingSourceNoteHashesByVaultPath: Record<string, string> | undefined;
     let pipelineChanged: boolean | undefined;
 
-    if (this.manifestStorage && deduplicationEnabled) {
-      try {
-        const manifest: Manifest | null = await this.manifestStorage.load();
-        if (manifest) {
-          // Extract asset hashes
-          if (manifest.assets && manifest.assets.length > 0) {
-            existingAssetHashes = manifest.assets
-              .map((asset: ManifestAsset) => asset.hash)
-              .filter((hash: string | undefined): hash is string => !!hash);
-            logger?.debug('Loaded existing asset hashes for deduplication', {
-              count: existingAssetHashes?.length ?? 0,
-            });
-          }
-
-          // Compare pipeline signatures
-          if (command.pipelineSignature && manifest.pipelineSignature) {
-            const versionChanged =
-              command.pipelineSignature.version !== manifest.pipelineSignature.version;
-            const settingsChanged =
-              command.pipelineSignature.renderSettingsHash !==
-              manifest.pipelineSignature.renderSettingsHash;
-
-            pipelineChanged = versionChanged || settingsChanged;
-
-            logger?.info('🔍 Pipeline signature comparison', {
-              currentVersion: command.pipelineSignature.version,
-              manifestVersion: manifest.pipelineSignature.version,
-              currentSettingsHash: command.pipelineSignature.renderSettingsHash,
-              manifestSettingsHash: manifest.pipelineSignature.renderSettingsHash,
-              versionChanged,
-              settingsChanged,
-              pipelineChanged,
-            });
-          } else if (command.pipelineSignature || manifest.pipelineSignature) {
-            // One side has signature, the other doesn't => changed
-            pipelineChanged = true;
-            logger?.info('⚠️ Pipeline signature missing on one side, marking as changed', {
-              hasCommandSignature: !!command.pipelineSignature,
-              hasManifestSignature: !!manifest.pipelineSignature,
-            });
-          }
-
-          // Extract note hashes only if pipeline unchanged
-          if (pipelineChanged === false && manifest.pages && manifest.pages.length > 0) {
-            existingSourceNoteHashesByVaultPath = {};
-            let sourceHashCount = 0;
-            for (const page of manifest.pages) {
-              if (page.sourceHash && page.vaultPath) {
-                existingSourceNoteHashesByVaultPath[page.vaultPath] = page.sourceHash;
-                sourceHashCount++;
-              }
-            }
-            logger?.info('✅ Loaded existing note hashes for deduplication', {
-              totalPages: manifest.pages.length,
-              pagesWithVaultPathHash: sourceHashCount,
-            });
-          } else if (pipelineChanged) {
-            logger?.info('🔄 Pipeline changed, skipping note hash extraction (full re-render)');
-          }
+    if (deduplicationEnabled) {
+      if (manifest) {
+        // Extract asset hashes
+        if (manifest.assets && manifest.assets.length > 0) {
+          existingAssetHashes = manifest.assets
+            .map((asset: ManifestAsset) => asset.hash)
+            .filter((hash: string | undefined): hash is string => !!hash);
+          logger?.debug('Loaded existing asset hashes for deduplication', {
+            count: existingAssetHashes?.length ?? 0,
+          });
         }
-      } catch (err) {
-        // Manifest doesn't exist yet or can't be loaded - that's fine
-        logger?.debug('No existing manifest found (first publish)', { error: err });
+
+        // Compare pipeline signatures
+        if (command.pipelineSignature && manifest.pipelineSignature) {
+          const versionChanged =
+            command.pipelineSignature.version !== manifest.pipelineSignature.version;
+          const settingsChanged =
+            command.pipelineSignature.renderSettingsHash !==
+            manifest.pipelineSignature.renderSettingsHash;
+
+          pipelineChanged = versionChanged || settingsChanged;
+
+          logger?.info('🔍 Pipeline signature comparison', {
+            currentVersion: command.pipelineSignature.version,
+            manifestVersion: manifest.pipelineSignature.version,
+            currentSettingsHash: command.pipelineSignature.renderSettingsHash,
+            manifestSettingsHash: manifest.pipelineSignature.renderSettingsHash,
+            versionChanged,
+            settingsChanged,
+            pipelineChanged,
+          });
+        } else if (command.pipelineSignature || manifest.pipelineSignature) {
+          // One side has signature, the other doesn't => changed
+          pipelineChanged = true;
+          logger?.info('⚠️ Pipeline signature missing on one side, marking as changed', {
+            hasCommandSignature: !!command.pipelineSignature,
+            hasManifestSignature: !!manifest.pipelineSignature,
+          });
+        }
+
+        // Extract note hashes only if pipeline unchanged
+        if (pipelineChanged === false && manifest.pages && manifest.pages.length > 0) {
+          existingSourceNoteHashesByVaultPath = {};
+          let sourceHashCount = 0;
+          for (const page of manifest.pages) {
+            if (page.sourceHash && page.vaultPath) {
+              existingSourceNoteHashesByVaultPath[page.vaultPath] = page.sourceHash;
+              sourceHashCount++;
+            }
+          }
+          logger?.info('✅ Loaded existing note hashes for deduplication', {
+            totalPages: manifest.pages.length,
+            pagesWithVaultPathHash: sourceHashCount,
+          });
+        } else if (pipelineChanged) {
+          logger?.info('🔄 Pipeline changed, skipping note hash extraction (full re-render)');
+        }
       }
-    } else if (!deduplicationEnabled) {
+    } else {
       pipelineChanged = true;
       logger?.info('Deduplication disabled, skipping manifest hash extraction');
     }

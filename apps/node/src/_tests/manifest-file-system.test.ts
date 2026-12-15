@@ -57,6 +57,37 @@ describe('ManifestFileSystem', () => {
     expect(loaded?.contentRevision).toBe('rev-1');
   });
 
+  it('writes schemaVersion 1 and keeps it out of the loaded manifest', async () => {
+    await storage.save(manifest);
+
+    const raw = JSON.parse(fsSync.readFileSync(path.join(tmpDir, '_manifest.json'), 'utf8'));
+    expect(raw.schemaVersion).toBe(1);
+    expect(await storage.load()).not.toHaveProperty('schemaVersion');
+  });
+
+  it.each([
+    ['absent', undefined],
+    ['unknown', 99],
+    ['not a number', 'v2'],
+  ])('loads a manifest whose schemaVersion is %s', async (_label, schemaVersion) => {
+    fsSync.writeFileSync(
+      path.join(tmpDir, '_manifest.json'),
+      JSON.stringify({
+        sessionId: 'old',
+        createdAt: '2024-01-01T00:00:00.000Z',
+        lastUpdatedAt: '2024-01-01T00:00:00.000Z',
+        pages: [{ id: 'p1', title: 'Home', route: '/home', publishedAt: '2024-01-01' }],
+        ...(schemaVersion === undefined ? {} : { schemaVersion }),
+      }),
+      'utf8'
+    );
+
+    const loaded = await storage.load();
+
+    expect(loaded?.sessionId).toBe('old');
+    expect(loaded?.pages.map((p) => p.route)).toEqual(['/home']);
+  });
+
   it('rebuilds indexes and writes html files', async () => {
     await storage.save(manifest);
     await storage.rebuildIndex(manifest);

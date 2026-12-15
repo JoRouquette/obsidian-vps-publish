@@ -32,8 +32,10 @@ import { CalloutRendererService } from '../../markdown/callout-renderer.service'
 import { MarkdownItRenderer } from '../../markdown/markdown-it.renderer';
 import { ClamAVAssetScanner } from '../../security/clamav-asset-scanner';
 import { NoopAssetScanner } from '../../security/noop-asset-scanner';
+import { KeyedMutex } from '../../sessions/keyed-mutex';
 import { SessionFinalizationJobService } from '../../sessions/session-finalization-job.service';
 import { SessionFinalizerService } from '../../sessions/session-finalizer.service';
+import { SessionRetentionService } from '../../sessions/session-retention.service';
 import { createAngularSSRService } from '../../ssr/angular-ssr.service';
 import { AssetHashService } from '../../utils/asset-hash.service';
 import { FileTypeAssetValidator } from '../../validation/file-type-asset-validator';
@@ -302,7 +304,8 @@ export function createApp(rootLogger?: LoggerPort) {
     stagingManager,
     sessionRepository,
     rootLogger,
-    EnvConfig.maxConcurrentFinalizationJobs()
+    EnvConfig.maxConcurrentFinalizationJobs(),
+    { historyMaxBytes: EnvConfig.finalizationHistoryMaxBytes() }
   );
   const finalizationStreamTokenService = new FinalizationStreamTokenService(
     `${EnvConfig.apiKey()}:finalization-sse`
@@ -345,6 +348,23 @@ export function createApp(rootLogger?: LoggerPort) {
     cleanupIntervalId.unref();
   }
 
+  // One lock per session, shared by the session routes and the abandoned sessions purge.
+  const sessionLocks = new KeyedMutex({
+    warnAfterMs: EnvConfig.sessionLockWaitWarnSeconds() * 1000,
+    logger: rootLogger?.child({ module: 'sessionLocks' }),
+  });
+  // Purges sessions left pending or active; its timer does not keep the process alive.
+  new SessionRetentionService({
+    sessionRepository,
+    abortSessionHandler,
+    stagingManager,
+    locks: sessionLocks,
+    logger: rootLogger,
+    abandonAfterHours: EnvConfig.sessionAbandonAfterHours(),
+    retentionDays: EnvConfig.sessionRetentionDays(),
+    intervalMinutes: EnvConfig.sessionPurgeIntervalMinutes(),
+  }).start();
+
   // API routes (protégées par API key)
   const apiRouter = express.Router();
   apiRouter.use(apiKeyMiddleware);
@@ -372,6 +392,7 @@ export function createApp(rootLogger?: LoggerPort) {
       sessionRepository,
       finalizationRealtimeEnabled: EnvConfig.finalizationSseEnabled(),
       logger: rootLogger,
+      sessionLocks,
     })
   );
 

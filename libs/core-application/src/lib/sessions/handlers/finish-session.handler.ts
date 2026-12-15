@@ -62,6 +62,9 @@ export class FinishSessionHandler implements CommandHandler<
         return { sessionId: session.id, success: true };
       }
 
+      if (command.vaultPaths !== undefined) {
+        session.vaultPaths = command.vaultPaths;
+      }
       session.updatedAt = new Date();
       await this.sessionRepository.save(session);
       return { sessionId: session.id, success: true, finalizationJobId };
@@ -84,6 +87,8 @@ export class FinishSessionHandler implements CommandHandler<
     // Règles métier minimales (à toi de les durcir si besoin)
     session.notesProcessed = command.notesProcessed;
     session.assetsProcessed = command.assetsProcessed;
+    // Saved with the finished status, so that a resumed finalization keeps the same pages.
+    session.vaultPaths = command.vaultPaths;
     session.status = 'finished';
     session.updatedAt = new Date();
     const finalizationJobId = this.recordQueuedFinalization(session);

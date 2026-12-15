@@ -39,6 +39,22 @@ export class SessionNotesStorageError extends SessionError {
   }
 }
 
+/**
+ * Production changed since the session was created: promoting it would overwrite a more recent
+ * publication. The message starts with a stable code the plugin can match on.
+ */
+export class StaleBaseRevisionError extends SessionError {
+  static readonly code = 'STALE_BASE_REVISION';
+
+  constructor(baseRevision: string, productionRevision: string | undefined) {
+    super(
+      `${StaleBaseRevisionError.code}: the site was published again since this publication ` +
+        `started (base ${baseRevision}, production ${productionRevision ?? 'none'}); publish again.`
+    );
+    this.name = 'StaleBaseRevisionError';
+  }
+}
+
 export class SessionInvalidError extends SessionError {
   constructor(reason: string, sessionId?: string) {
     super(`Session is invalid: ${reason}`, { sessionId: sessionId });

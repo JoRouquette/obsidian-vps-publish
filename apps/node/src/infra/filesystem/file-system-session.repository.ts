@@ -6,6 +6,7 @@ import { type LoggerPort, type Session, SessionNotFoundError } from '@core-domai
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { resolveWithinRoot } from '../utils/path-utils.util';
 import { assertSafeId, isSafeId } from '../utils/safe-id.util';
+import { readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
 
 export class FileSystemSessionRepository implements SessionRepository {
   constructor(
@@ -37,14 +38,15 @@ export class FileSystemSessionRepository implements SessionRepository {
    * Sérialise une Session vers un objet JSON safe (dates → ISO string).
    */
   private serialize(session: Session) {
-    return this.toPersist(session);
+    return { schemaVersion: SCHEMA_VERSION, ...this.toPersist(session) };
   }
 
   /**
    * Désérialise le JSON brut en Session, en recréant les Date.
    * (Tu peux ajouter plus de validation si nécessaire.)
    */
-  private deserialize(raw: Session & { createdAt: string; updatedAt: string }): Session {
+  private deserialize(persisted: Session & { createdAt: string; updatedAt: string }): Session {
+    const raw = readVersioned(persisted);
     return {
       ...raw,
       createdAt: new Date(raw.createdAt),
@@ -127,6 +129,11 @@ export class FileSystemSessionRepository implements SessionRepository {
     await writeFileAtomic(filePath, payload);
   }
 
+  /** Removes the session file; an absent file is not an error. */
+  async delete(sessionId: string): Promise<void> {
+    await fs.rm(this.getSessionFilePath(sessionId), { force: true });
+  }
+
   /** Finished sessions whose finalization was queued or running when the process stopped. */
   async listFinalizing(): Promise<Session[]> {
     const sessions = await this.listRecent(Number.MAX_SAFE_INTEGER);
@@ -135,6 +142,12 @@ export class FileSystemSessionRepository implements SessionRepository {
         session.status === 'finished' &&
         (session.finalization?.state === 'queued' || session.finalization?.state === 'processing')
     );
+  }
+
+  /** Finished sessions without any finalization record: they were finished by an older version. */
+  async listFinishedWithoutFinalization(): Promise<Session[]> {
+    const sessions = await this.listRecent(Number.MAX_SAFE_INTEGER);
+    return sessions.filter((session) => session.status === 'finished' && !session.finalization);
   }
 
   async listRecent(limit = 20): Promise<Session[]> {

@@ -131,6 +131,11 @@ jest.mock('../infra/config/env-config', () => ({
     imageQuality: jest.fn(() => 85),
     imageMaxWidth: jest.fn(() => 4096),
     imageMaxHeight: jest.fn(() => 4096),
+    sessionLockWaitWarnSeconds: jest.fn(() => 30),
+    sessionAbandonAfterHours: jest.fn(() => 0), // Purge disabled: no timer, no disk scan
+    sessionPurgeIntervalMinutes: jest.fn(() => 60),
+    sessionRetentionDays: jest.fn(() => 0), // Deletion disabled: no timer, no disk scan
+    finalizationHistoryMaxBytes: jest.fn(() => 0), // History rotation disabled
   },
 }));
 

@@ -1,11 +1,13 @@
 import type { LoggerPort } from '@core-domain';
+import express from 'express';
+import request from 'supertest';
 
 import { PerformanceMonitoringMiddleware } from '../performance-monitoring.middleware';
 
 interface MockResponse {
   statusCode: number;
-  send: jest.Mock;
-  json: jest.Mock;
+  write: jest.Mock;
+  end: jest.Mock;
   on: jest.Mock;
 }
 
@@ -26,8 +28,8 @@ describe('PerformanceMonitoringMiddleware', () => {
     const listeners: Record<string, () => void> = {};
     const res: MockResponse = {
       statusCode: 200,
-      send: jest.fn().mockReturnThis(),
-      json: jest.fn().mockReturnThis(),
+      write: jest.fn().mockReturnValue(true),
+      end: jest.fn().mockReturnThis(),
       on: jest.fn((event: string, callback: () => void): MockResponse => {
         listeners[event] = callback;
         return res;
@@ -77,5 +79,54 @@ describe('PerformanceMonitoringMiddleware', () => {
     );
 
     middleware.stopEventLoopMonitoring();
+  });
+
+  describe('byte counts', () => {
+    // Placed before the body parser and the routes, as in app.ts.
+    const buildApp = (middleware: PerformanceMonitoringMiddleware) => {
+      const app = express();
+      app.use(middleware.handle());
+      app.use(express.json());
+      app.get('/text', (_req, res) => res.send('éééé'));
+      app.get('/json', (_req, res) => res.json({ value: 'ééé' }));
+      app.get('/buffer', (_req, res) => res.send(Buffer.alloc(10)));
+      app.get('/stream', (_req, res) => {
+        res.write('ab');
+        res.end('cé');
+      });
+      app.post('/upload', (_req, res) => res.status(204).end());
+      return app;
+    };
+
+    let middleware: PerformanceMonitoringMiddleware;
+
+    beforeEach(() => {
+      middleware = new PerformanceMonitoringMiddleware(createLogger());
+    });
+
+    afterEach(() => middleware.stopEventLoopMonitoring());
+
+    it.each([
+      ['/text', Buffer.byteLength('éééé')],
+      ['/json', Buffer.byteLength(JSON.stringify({ value: 'ééé' }))],
+      ['/buffer', 10],
+      ['/stream', Buffer.byteLength('abcé')],
+    ])('counts the bytes of the body sent by %s once', async (route, bytes) => {
+      await request(buildApp(middleware)).get(route).expect(200);
+
+      expect(middleware.getMetrics().bytesSent).toBe(bytes);
+    });
+
+    it('counts the bytes of the body received', async () => {
+      const body = JSON.stringify({ text: 'éééééé' });
+
+      await request(buildApp(middleware))
+        .post('/upload')
+        .set('Content-Type', 'application/json')
+        .send(body)
+        .expect(204);
+
+      expect(middleware.getMetrics().bytesReceived).toBe(Buffer.byteLength(body));
+    });
   });
 });

@@ -178,6 +178,54 @@ export class EnvConfig {
     return Number.isFinite(val) && val > 0 ? val : 8;
   }
 
+  /**
+   * Seconds a session operation may wait for the session lock before a warning is logged.
+   * The operation is never cancelled. Default: 30
+   */
+  static sessionLockWaitWarnSeconds(): number {
+    const val = Number(this.norm(process.env.SESSION_LOCK_WAIT_WARN_SECONDS));
+    return Number.isFinite(val) && val > 0 ? val : 30;
+  }
+
+  /**
+   * Hours without activity after which a pending or active session is purged and aborted.
+   * 0 disables the purge. Default: 48
+   */
+  static sessionAbandonAfterHours(): number {
+    const raw = this.norm(process.env.SESSION_ABANDON_AFTER_HOURS);
+    const val = Number(raw);
+    return raw !== '' && Number.isFinite(val) && val >= 0 ? val : 48;
+  }
+
+  /**
+   * Minutes between two purges of abandoned sessions, at most 35791: above 2^31-1 ms, Node runs
+   * setInterval every 1 ms instead. Default: 60
+   */
+  static sessionPurgeIntervalMinutes(): number {
+    const val = Number(this.norm(process.env.SESSION_PURGE_INTERVAL_MINUTES));
+    return Number.isFinite(val) && val > 0 && val <= 35791 ? val : 60;
+  }
+
+  /**
+   * Days after which an aborted session, or a finished one whose finalization completed or
+   * failed, is deleted. 0 disables the deletion. Default: 30
+   */
+  static sessionRetentionDays(): number {
+    const raw = this.norm(process.env.SESSION_RETENTION_DAYS);
+    const val = Number(raw);
+    return raw !== '' && Number.isFinite(val) && val >= 0 ? val : 30;
+  }
+
+  /**
+   * Size in bytes above which the finalization history is rewritten with its most recent
+   * entries. 0 disables the rotation. Default: 5 MiB
+   */
+  static finalizationHistoryMaxBytes(): number {
+    const raw = this.norm(process.env.FINALIZATION_HISTORY_MAX_BYTES);
+    const val = Number(raw);
+    return raw !== '' && Number.isFinite(val) && val >= 0 ? val : 5 * 1024 * 1024;
+  }
+
   static finalizationSseEnabled(): boolean {
     const val = this.norm(process.env.FINALIZATION_SSE_ENABLED).toLowerCase();
     if (val === 'false' || val === '0') return false;

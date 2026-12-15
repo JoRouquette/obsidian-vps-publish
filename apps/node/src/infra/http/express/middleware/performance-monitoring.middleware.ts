@@ -97,24 +97,35 @@ export class PerformanceMonitoringMiddleware {
       const startMemory = process.memoryUsage().heapUsed;
       const correlation = extractRequestCorrelation(req);
 
-      // Estimate request size (headers + body)
-      const requestSize =
-        JSON.stringify(req.body || {}).length + JSON.stringify(req.headers).length;
+      // Body bytes as sent by the client. The body is not parsed yet at this point.
+      // ponytail: a chunked upload has no Content-Length and counts 0.
+      const requestSize = Number(req.headers['content-length']) || 0;
       this.bytesReceived += requestSize;
 
-      // Track response
-      const originalSend = res.send.bind(res);
-      const originalJson = res.json.bind(res);
-
-      res.send = (body: unknown) => {
-        this.bytesSent += typeof body === 'string' ? body.length : JSON.stringify(body).length;
-        return originalSend(body);
+      // Count what reaches the socket: send, json, static files and streams all end in write/end.
+      // Registered before compression, so compressed responses count their compressed bytes.
+      const countChunk = (chunk: unknown, encoding: unknown) => {
+        if (typeof chunk === 'string') {
+          this.bytesSent += Buffer.byteLength(
+            chunk,
+            typeof encoding === 'string' ? (encoding as BufferEncoding) : 'utf8'
+          );
+        } else if (chunk instanceof Uint8Array) {
+          this.bytesSent += chunk.byteLength;
+        }
       };
+      const originalWrite = res.write.bind(res) as (...args: unknown[]) => boolean;
+      const originalEnd = res.end.bind(res) as (...args: unknown[]) => Response;
 
-      res.json = (body: unknown) => {
-        this.bytesSent += JSON.stringify(body).length;
-        return originalJson(body);
-      };
+      res.write = ((...args: unknown[]) => {
+        countChunk(args[0], args[1]);
+        return originalWrite(...args);
+      }) as Response['write'];
+
+      res.end = ((...args: unknown[]) => {
+        countChunk(args[0], args[1]);
+        return originalEnd(...args);
+      }) as Response['end'];
 
       res.on('finish', () => {
         const duration = Date.now() - startTime;

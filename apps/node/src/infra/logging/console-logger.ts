@@ -11,6 +11,27 @@ export interface ConsoleLoggerOptions {
   filePath?: string;
 }
 
+// Shared across instances and child loggers so each cause is reported once per process.
+const reportedFileWriteFailures = new Set<string>();
+
+function reportFileWriteFailure(filePath: string, err: unknown): void {
+  const code = (err as NodeJS.ErrnoException)?.code ?? 'UNKNOWN';
+  const key = `${code}:${filePath}`;
+  if (reportedFileWriteFailures.has(key)) {
+    return;
+  }
+  reportedFileWriteFailures.add(key);
+
+  const message = err instanceof Error ? err.message : String(err);
+  try {
+    process.stderr.write(
+      `[ConsoleLogger] cannot write log file ${filePath} (${code}): ${message}\n`
+    );
+  } catch {
+    // stderr itself is unavailable; nothing else to do.
+  }
+}
+
 export class ConsoleLogger implements LoggerPort {
   private _level: LogLevel;
   private readonly context: OperationContext;
@@ -104,8 +125,9 @@ export class ConsoleLogger implements LoggerPort {
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
       fs.appendFileSync(this.filePath, `${line}\n`, 'utf8');
-    } catch {
-      // Avoid recursive logging if file persistence fails.
+    } catch (err) {
+      // Report on stderr, never through the logger itself, to avoid recursion.
+      reportFileWriteFailure(this.filePath, err);
     }
   }
 

@@ -169,10 +169,44 @@ describe('CreateSessionHandler', () => {
 
       const result = await handler.handle(command);
 
-      expect(manifestStorage.load).not.toHaveBeenCalled();
       expect(result.deduplicationEnabled).toBe(false);
       expect(result.existingAssetHashes).toBeUndefined();
+      expect(result.existingSourceNoteHashesByVaultPath).toBeUndefined();
       expect(result.pipelineChanged).toBe(true);
+    });
+
+    it('records the production revision as the base revision of the session', async () => {
+      manifestStorage.load.mockResolvedValue({
+        sessionId: 'prev-session',
+        createdAt: new Date('2024-01-01'),
+        lastUpdatedAt: new Date('2024-01-01'),
+        pages: [],
+        contentRevision: 'rev-prod',
+      } as Manifest);
+
+      for (const deduplicationEnabled of [true, false]) {
+        await handler.handle({
+          notesPlanned: 1,
+          assetsPlanned: 0,
+          batchConfig: { maxBytesPerRequest: 10 },
+          deduplicationEnabled,
+        });
+        expect(sessionRepository.create).toHaveBeenLastCalledWith(
+          expect.objectContaining({ baseRevision: 'rev-prod' })
+        );
+      }
+    });
+
+    it('records no base revision without a production manifest', async () => {
+      manifestStorage.load.mockResolvedValue(null);
+
+      await handler.handle({
+        notesPlanned: 1,
+        assetsPlanned: 0,
+        batchConfig: { maxBytesPerRequest: 10 },
+      });
+
+      expect(sessionRepository.create.mock.calls[0][0].baseRevision).toBeUndefined();
     });
 
     it('should return authoritative source note hashes when pipeline signature is identical', async () => {
