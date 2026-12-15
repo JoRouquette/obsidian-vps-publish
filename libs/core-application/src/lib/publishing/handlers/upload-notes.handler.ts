@@ -34,6 +34,7 @@ import {
 import { type ContentStoragePort } from '../ports/content-storage.port';
 import type { ManifestPort } from '../ports/manifest-storage.port';
 import type { SessionNotesStoragePort } from '../ports/session-notes-storage.port';
+import { selectUnchangedProductionPages } from '../utils/select-unchanged-production-pages.util';
 
 export interface PublishNotesOutput {
   published: number;
@@ -61,7 +62,13 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
   }
 
   async handle(command: UploadNotesCommand): Promise<UploadNotesResult> {
-    const { sessionId, notes: uploadedNotes, cleanupRules, folderDisplayNames } = command;
+    const {
+      sessionId,
+      notes: uploadedNotes,
+      cleanupRules,
+      folderDisplayNames,
+      existingPages,
+    } = command;
     await this.assertSessionAcceptsUploads(sessionId);
     const notes = this.normalizeUploadedNotes(uploadedNotes);
     const manifestStorage = this.resolveManifestStorage(sessionId);
@@ -114,7 +121,7 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
 
     // Load manifest for vault-to-route path translation
     const manifest = await manifestStorage.load();
-    const renderManifest = this.buildRenderManifest(sessionId, manifest, notes);
+    const renderManifest = this.buildRenderManifest(sessionId, manifest, notes, existingPages);
     logger?.debug('Manifest loaded for path translation', {
       pagesCount: manifest?.pages.length ?? 0,
       renderPagesCount: renderManifest?.pages.length ?? 0,
@@ -333,7 +340,8 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
   private buildRenderManifest(
     sessionId: string,
     existingManifest: Manifest | null,
-    notes: PublishableNote[]
+    notes: PublishableNote[],
+    existingPages: readonly ManifestPage[] = []
   ): Manifest | undefined {
     const basePages =
       existingManifest && existingManifest.sessionId === sessionId ? existingManifest.pages : [];
@@ -341,6 +349,11 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
 
     for (const note of notes) {
       pagesById.set(note.noteId, this.buildManifestPage(note));
+    }
+
+    // Already published pages stay valid link targets; pages of this session always win.
+    for (const page of selectUnchangedProductionPages([...pagesById.values()], existingPages)) {
+      pagesById.set(page.id, page);
     }
 
     if (pagesById.size === 0) {

@@ -484,6 +484,24 @@ export class StagingManager {
   }
 
   /**
+   * Pages currently published in production that the promotion keeps (empty when nothing is
+   * published yet). Used as lookup-only wikilink targets when a session only re-uploads changed
+   * notes, so that a link never points to a page that the promotion removes. It follows the same
+   * rule as the promotion: only the pages without vault path and the pages whose note is in the
+   * inventory of the vault paths. Without an inventory (old plugin) the promotion keeps the staging
+   * pages only, so no production page is a link target.
+   */
+  async loadProductionPages(vaultPaths?: readonly string[]): Promise<ManifestPage[]> {
+    const manifest = await this.loadManifestFromProduction();
+    const pages = manifest?.pages ?? [];
+    if (!vaultPaths) {
+      return [];
+    }
+    const inVault = new Set(vaultPaths);
+    return pages.filter((page) => !page.vaultPath || inVault.has(page.vaultPath));
+  }
+
+  /**
    * Loads manifest from production content root
    * Used for inter-publication note deduplication and manifest merge
    */

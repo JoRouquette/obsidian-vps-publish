@@ -10,6 +10,7 @@ import {
   type MarkdownRendererPort,
   type SessionNotesStoragePort,
   type SessionRepository,
+  selectUnchangedProductionPages,
   UploadNotesHandler,
 } from '@core-application';
 import { NoteHashService } from '@core-application/publishing/services/note-hash.service';
@@ -148,6 +149,9 @@ export class SessionFinalizerService {
     }));
     timings.convertMarkdownLinks = performance.now() - stepStart;
 
+    // Notes skipped by the plugin (unchanged) are not in this session: they stay valid link targets.
+    const existingPages = await this.stagingManager.loadProductionPages(session?.vaultPaths);
+
     stepStart = performance.now();
     const deterministicTransforms = new DeterministicNoteTransformsService(this.logger);
     const withLinks = await deterministicTransforms.process(withConvertedLinks, {
@@ -191,6 +195,7 @@ export class SessionFinalizerService {
       sessionId,
       notes: withLinks, // Use withLinks (has routing + resolved wikilinks)
       folderDisplayNames, // Pass folderDisplayNames from session
+      existingPages,
     });
     timings.renderMarkdownToHtml = performance.now() - stepStart;
 
@@ -307,7 +312,14 @@ export class SessionFinalizerService {
       stepStart = performance.now();
       const contentRoot = this.stagingManager.contentStagingPath(sessionId);
       const linkValidator = new ValidateLinksService(this.logger);
-      const validationResult = await linkValidator.validateAllLinks(contentRoot, manifest);
+      const linkTargetPages = [
+        ...manifest.pages,
+        ...selectUnchangedProductionPages(manifest.pages, existingPages),
+      ];
+      const validationResult = await linkValidator.validateAllLinks(contentRoot, {
+        ...manifest,
+        pages: linkTargetPages,
+      });
       timings.validateLinks = performance.now() - stepStart;
 
       log.info('Link validation completed', {

@@ -741,4 +741,105 @@ describe('UploadNotesHandler', () => {
       expect(savedHtml()).not.toContain('alpha');
     });
   });
+
+  describe('existingPages (incremental publication)', () => {
+    const publishedPage = {
+      id: 'unchanged-note',
+      title: 'Unchanged',
+      route: '/notes/unchanged',
+      slug: 'unchanged',
+      publishedAt: new Date('2022-01-01T00:00:00Z'),
+      vaultPath: 'notes/Unchanged.md',
+      relativePath: 'Unchanged.md',
+      tags: [],
+    };
+
+    it('renders against already published pages without storing them in the session manifest', async () => {
+      const handler = new UploadNotesHandler(
+        markdownRenderer,
+        contentStorage,
+        manifestStorage,
+        logger
+      );
+      const note = createNote();
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notes: [note],
+        existingPages: [publishedPage as any],
+      });
+
+      const renderedManifest = markdownRenderer.render.mock.calls[0][1].manifest;
+      expect(renderedManifest.pages.map((page: any) => page.id)).toEqual(
+        expect.arrayContaining(['unchanged-note', note.noteId])
+      );
+
+      const savedManifest = await manifestStorage.load();
+      expect(savedManifest.pages.map((page: any) => page.id)).not.toContain('unchanged-note');
+    });
+
+    it('lets the batch win over a published page with the same vault path', async () => {
+      const handler = new UploadNotesHandler(
+        markdownRenderer,
+        contentStorage,
+        manifestStorage,
+        logger
+      );
+      const note = createNote({ vaultPath: 'notes/Unchanged.md' });
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notes: [note],
+        existingPages: [publishedPage as any],
+      });
+
+      const renderedManifest = markdownRenderer.render.mock.calls[0][1].manifest;
+      expect(renderedManifest.pages.map((page: any) => page.id)).toEqual([note.noteId]);
+    });
+
+    it('lets the batch win over a published page with the same id and another vault path', async () => {
+      const handler = new UploadNotesHandler(
+        markdownRenderer,
+        contentStorage,
+        manifestStorage,
+        logger
+      );
+      const note = createNote({ noteId: 'unchanged-note', vaultPath: 'notes/Moved.md' });
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notes: [note],
+        existingPages: [publishedPage as any],
+      });
+
+      const renderedManifest = markdownRenderer.render.mock.calls[0][1].manifest;
+      expect(renderedManifest.pages).toHaveLength(1);
+      expect(renderedManifest.pages[0].vaultPath).toBe('notes/Moved.md');
+    });
+
+    it('lets the batch win over a published page that has the same route', async () => {
+      const handler = new UploadNotesHandler(
+        markdownRenderer,
+        contentStorage,
+        manifestStorage,
+        logger
+      );
+      const note = createNote();
+      const sameRoute = {
+        ...publishedPage,
+        id: 'older-note',
+        vaultPath: 'notes/Older.md',
+        route: note.routing.fullPath,
+      };
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notes: [note],
+        existingPages: [sameRoute as any],
+      });
+
+      const renderedManifest = markdownRenderer.render.mock.calls[0][1].manifest;
+      expect(renderedManifest.pages.map((page: any) => page.id)).toEqual([note.noteId]);
+    });
+  });
 });

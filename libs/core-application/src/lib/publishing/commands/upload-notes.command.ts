@@ -1,4 +1,4 @@
-import { type SanitizationRules, type SourcePackageNote } from '@core-domain';
+import { type ManifestPage, type SanitizationRules, type SourcePackageNote } from '@core-domain';
 
 export type UploadSessionNote = SourcePackageNote;
 
@@ -7,6 +7,11 @@ export interface UploadNotesCommand {
   notes: UploadSessionNote[];
   cleanupRules?: SanitizationRules[];
   folderDisplayNames?: Record<string, string>;
+  /**
+   * Pages already published but absent from this batch (unchanged notes skipped by the plugin).
+   * Used as link targets when rendering; they are never rendered nor stored.
+   */
+  existingPages?: readonly ManifestPage[];
 }
 
 export interface UploadNotesResult {
