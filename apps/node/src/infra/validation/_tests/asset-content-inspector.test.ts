@@ -95,16 +95,45 @@ describe('findUnsafeContent', () => {
   });
 
   // Inputs shaped to make a backtracking pattern rescan the rest of the file from every tag.
-  // The threshold is wide on purpose (a quadratic scan of 1 MB takes minutes); the verdict is
-  // part of the contract: unterminated SMIL tags are refused, a flood of <svg> is plain content.
+  // The check compares the time at two sizes instead of an absolute time: a linear scan takes
+  // about four times longer on four times the input, a quadratic one about sixteen times. The
+  // threshold sits between the two, so a slow or busy machine does not fail the test but a
+  // quadratic scan does. The verdict is part of the contract: unterminated SMIL tags are
+  // refused, a flood of <svg> is plain content. Limit: a scan that grows slightly faster than linear
+  // (up to about n^1.6) or a linear scan with a large constant is not caught by the ratio.
   describe('hostile inputs stay linear', () => {
-    const ONE_MEGABYTE = 1024 * 1024;
-    const MAX_DURATION_MS = 200;
+    const SMALL_SIZE = 2 * 1024 * 1024;
+    const GROWTH_FACTOR = 4;
+    // Linear is about 4, quadratic about 16.
+    const MAX_GROWTH = 10;
+    // Below this, a timing is noise and does not count as the reference.
+    const NOISE_FLOOR_MS = 5;
+    const RUNS = 3;
+    // Each case scans about 40 MB: the default 5 s of jest would be too tight on a slow agent.
+    const TEST_TIMEOUT_MS = 30_000;
 
-    function timed<T>(action: () => T): { result: T; duration: number } {
-      const startedAt = performance.now();
-      const result = action();
-      return { result, duration: performance.now() - startedAt };
+    function bestDuration(action: () => unknown): number {
+      let best = Number.POSITIVE_INFINITY;
+      for (let run = 0; run < RUNS; run++) {
+        const startedAt = performance.now();
+        action();
+        best = Math.min(best, performance.now() - startedAt);
+      }
+      return best;
+    }
+
+    function expectLinearGrowth<T>(build: (size: number) => () => T, expected: T): void {
+      const small = build(SMALL_SIZE);
+      const large = build(SMALL_SIZE * GROWTH_FACTOR);
+      small();
+
+      const smallDuration = bestDuration(small);
+      const largeDuration = bestDuration(large);
+
+      expect(large()).toBe(expected);
+      expect(largeDuration).toBeLessThanOrEqual(
+        MAX_GROWTH * Math.max(smallDuration, NOISE_FLOOR_MS)
+      );
     }
 
     it.each([
@@ -121,32 +150,38 @@ describe('findUnsafeContent', () => {
       ['<svg tags', '<svg ', undefined],
       ['open angle brackets', '< ', undefined],
       ['attribute-like noise', ' onx href=" ', undefined],
-    ])('handles 1 MB of %s quickly and deterministically', (_, unit, expected) => {
-      const svg = `<svg>${unit.repeat(Math.ceil(ONE_MEGABYTE / unit.length))}`;
+    ])(
+      'handles hostile input made of %s in linear time',
+      (_, unit, expected) => {
+        expectLinearGrowth((size) => {
+          const svg = `<svg>${unit.repeat(Math.ceil(size / unit.length))}`;
+          return () => inspectSvg(svg);
+        }, expected);
+      },
+      TEST_TIMEOUT_MS
+    );
 
-      const { result, duration } = timed(() => inspectSvg(svg));
+    it(
+      'finds the root of a flood of <svg tags in linear time',
+      () => {
+        expectLinearGrowth((size) => {
+          const svg = Buffer.from('<svg '.repeat(Math.ceil(size / 5)));
+          return () => hasSvgRootElement(svg);
+        }, true);
+      },
+      TEST_TIMEOUT_MS
+    );
 
-      expect(result).toBe(expected);
-      expect(duration).toBeLessThan(MAX_DURATION_MS);
-    });
-
-    it('finds the root of 1 MB of <svg tags quickly', () => {
-      const svg = Buffer.from('<svg '.repeat(ONE_MEGABYTE / 5));
-
-      const { result, duration } = timed(() => hasSvgRootElement(svg));
-
-      expect(result).toBe(true);
-      expect(duration).toBeLessThan(MAX_DURATION_MS);
-    });
-
-    it('gives up on 1 MB of unterminated comments quickly', () => {
-      const content = Buffer.from('<!-- '.repeat(ONE_MEGABYTE / 5));
-
-      const { result, duration } = timed(() => hasSvgRootElement(content));
-
-      expect(result).toBe(false);
-      expect(duration).toBeLessThan(MAX_DURATION_MS);
-    });
+    it(
+      'gives up on a flood of unterminated comments in linear time',
+      () => {
+        expectLinearGrowth((size) => {
+          const content = Buffer.from('<!-- '.repeat(Math.ceil(size / 5)));
+          return () => hasSvgRootElement(content);
+        }, false);
+      },
+      TEST_TIMEOUT_MS
+    );
   });
 
   describe('other types', () => {
