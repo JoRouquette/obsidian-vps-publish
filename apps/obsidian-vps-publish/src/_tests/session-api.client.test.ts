@@ -286,6 +286,35 @@ describe('SessionApiClient', () => {
   });
 
   it.each([
+    [['h1', 'h2'], '"unchangedAssetHashes":["h1","h2"]'],
+    [[], '"unchangedAssetHashes":[]'],
+  ])('sends the unchanged asset hashes %j in the finish body', async (hashes, expectedBody) => {
+    const requestUrl = jest.fn().mockResolvedValue({
+      status: 200,
+      headers: {},
+      text: JSON.stringify({ sessionId: 's1', success: true }),
+    });
+    const handler = {
+      handleResponseAsync: jest
+        .fn()
+        .mockResolvedValue(responseOk('{"sessionId":"s1","success":true}')),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'k', handler as any, mockLogger());
+    await client.finishSession('s1', {
+      notesProcessed: 1,
+      assetsProcessed: 0,
+      unchangedAssetHashes: hashes,
+    });
+
+    expect(requestUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining(expectedBody) })
+    );
+  });
+
+  it.each([
     [['A.md', 'Dossier/B.md'], '"vaultPaths":["A.md","Dossier/B.md"]'],
     [[], '"vaultPaths":[]'],
   ])('sends the vault paths %j in the finish body', async (vaultPaths, expectedBody) => {

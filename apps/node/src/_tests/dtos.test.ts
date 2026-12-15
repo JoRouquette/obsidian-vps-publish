@@ -66,6 +66,35 @@ describe('DTO validation', () => {
     expect(parsed.data).not.toHaveProperty('vaultPaths');
   });
 
+  it('keeps the unchanged asset hashes of FinishSessionBodyDto, an empty list included', () => {
+    const body = { notesProcessed: 1, assetsProcessed: 0 };
+
+    expect(
+      FinishSessionBodyDto.safeParse({ ...body, unchangedAssetHashes: ['h1', 'h2'] }).data
+    ).toEqual({ ...body, unchangedAssetHashes: ['h1', 'h2'] });
+    expect(FinishSessionBodyDto.safeParse({ ...body, unchangedAssetHashes: [] }).data).toEqual({
+      ...body,
+      unchangedAssetHashes: [],
+    });
+  });
+
+  it.each([['not-a-list'], [[1]], [['']], [[null]]])(
+    'rejects FinishSessionBodyDto unchanged asset hashes of the wrong type (%j)',
+    (unchangedAssetHashes) => {
+      const parsed = FinishSessionBodyDto.safeParse({
+        notesProcessed: 1,
+        assetsProcessed: 0,
+        unchangedAssetHashes,
+      });
+      expect(parsed.success).toBe(false);
+    }
+  );
+
+  it('leaves the unchanged asset hashes out when an older client sends none', () => {
+    const parsed = FinishSessionBodyDto.safeParse({ notesProcessed: 1, assetsProcessed: 0 });
+    expect(parsed.data).not.toHaveProperty('unchangedAssetHashes');
+  });
+
   it('validates ApiAssetsBodyDto', () => {
     const parsed = ApiAssetsBodyDto.safeParse({
       assets: [

@@ -87,6 +87,12 @@ export interface Session {
    */
   vaultPaths?: string[];
   /**
+   * Hashes of the assets that the plugin skipped as already published and still referenced, sent
+   * with the finish. The promotion keeps the production assets with these hashes.
+   * Undefined for an older plugin: the promotion then keeps every production asset.
+   */
+  unchangedAssetHashes?: string[];
+  /**
    * `contentRevision` of production when the session was created. The promotion refuses the
    * session if production changed since. Undefined (older session, no revision yet): no check.
    */

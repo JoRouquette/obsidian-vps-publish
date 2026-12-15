@@ -135,6 +135,10 @@ export class StagingManager {
    * @param options.baseRevision - Production revision the session was created on. When production
    *   moved since (and this is not the replay of the session's own promotion), the promotion throws
    *   `StaleBaseRevisionError` before writing anything. Undefined: no check.
+   * @param options.unchangedAssetHashes - Hashes of the assets that the plugin skipped because they
+   *   are already published and still referenced. The production assets with one of these hashes stay
+   *   in the manifest (unless the staging brings the same path). Undefined (older plugin): every
+   *   production asset stays. An empty list: no production asset stays.
    * @returns PromotionStats with deduplication metrics
    */
   async promoteSession(
@@ -143,7 +147,11 @@ export class StagingManager {
     pipelineSignature?: unknown,
     locale?: SiteLocale,
     contentRevision?: string,
-    options?: { keepStaging?: boolean; baseRevision?: string }
+    options?: {
+      keepStaging?: boolean;
+      baseRevision?: string;
+      unchangedAssetHashes?: readonly string[];
+    }
   ): Promise<PromotionStats> {
     const stagingContent = this.contentStagingPath(sessionId);
     const stagingAssets = this.assetsStagingPath(sessionId);
@@ -204,8 +212,23 @@ export class StagingManager {
         unchangedPages = productionManifest?.pages.filter((p) => !stagingRoutes.has(p.route)) ?? [];
       }
 
+      // The plugin skips the assets already published, so the staging lists the new ones only.
+      const stagedAssets = stagingManifest.assets ?? [];
+      const stagedAssetPaths = new Set(stagedAssets.map((asset) => asset.path));
+      const declaredHashes = options?.unchangedAssetHashes
+        ? new Set(options.unchangedAssetHashes)
+        : undefined;
+      const unchangedAssets = (productionManifest?.assets ?? []).filter(
+        (asset) =>
+          !stagedAssetPaths.has(asset.path) && (!declaredHashes || declaredHashes.has(asset.hash))
+      );
+
       const finalManifest: Manifest = this.normalizeManifest({
         ...stagingManifest,
+        assets:
+          stagingManifest.assets || unchangedAssets.length > 0
+            ? [...stagedAssets, ...unchangedAssets]
+            : stagingManifest.assets,
         pages: [
           ...stagingManifest.pages, // New/updated pages from staging
           ...unchangedPages, // Unchanged pages from production

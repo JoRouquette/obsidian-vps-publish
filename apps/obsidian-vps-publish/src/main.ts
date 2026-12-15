@@ -1159,6 +1159,9 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       // ====================================================================
       // ÉTAPE 3: UPLOAD_ASSETS - Upload des assets
       // ====================================================================
+      // Hashes of the assets skipped as already published. Sent with the finish: the server keeps
+      // these assets in production and removes the others that no note references any more.
+      let unchangedAssetHashes: string[] = [];
       if (notesWithAssets.length > 0 && assetsPlanned > 0) {
         trace.startStep('8-upload-assets');
 
@@ -1256,6 +1259,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         );
 
         await assetsUploader.upload(resolvedAssets);
+        unchangedAssetHashes = await assetsUploader.getUnchangedAssetHashes(resolvedAssets);
 
         stats.assetsUploaded = resolvedAssets.length;
 
@@ -1304,6 +1308,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
           notesProcessed: stats.notesUploaded,
           assetsProcessed: stats.assetsUploaded,
           vaultPaths,
+          unchangedAssetHashes,
         },
         {
           onFinalizationUpdate: (update) => {

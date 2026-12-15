@@ -28,6 +28,8 @@ type PreparedAssetUpload = {
   apiAssets: ApiAsset[];
   filteredAssets: ApiAsset[];
   skippedCount: number;
+  /** Hashes of the assets skipped because the server already holds them. */
+  skippedHashes: string[];
   batches: ApiAsset[][];
 };
 
@@ -228,6 +230,18 @@ export class AssetsUploaderAdapter implements UploaderPort {
     };
   }
 
+  /**
+   * Hashes of the assets that the upload skips because the server already holds them. The
+   * server keeps these assets in production: the plugin sends them with the finish.
+   */
+  async getUnchangedAssetHashes(assets: ResolvedAssetFile[]): Promise<string[]> {
+    if (!Array.isArray(assets) || assets.length === 0) {
+      return [];
+    }
+    const prepared = await this.getOrPrepareUpload(assets);
+    return prepared.skippedHashes;
+  }
+
   private async getOrPrepareUpload(assets: ResolvedAssetFile[]): Promise<PreparedAssetUpload> {
     const existing = this.preparedUploadsByAssetList.get(assets);
     if (existing) {
@@ -264,6 +278,7 @@ export class AssetsUploaderAdapter implements UploaderPort {
 
     let filteredAssets = apiAssets;
     let skippedCount = 0;
+    let skippedHashes: string[] = [];
 
     if (this.deduplicationEnabled && this.existingAssetHashes.size > 0) {
       this._logger.debug('Computing asset hashes for client-side deduplication');
@@ -287,6 +302,13 @@ export class AssetsUploaderAdapter implements UploaderPort {
       });
 
       skippedCount = apiAssets.length - newAssets.length;
+      skippedHashes = [
+        ...new Set(
+          assetsWithHashes
+            .filter((item) => this.existingAssetHashes.has(item.hash))
+            .map((i) => i.hash)
+        ),
+      ];
       filteredAssets = newAssets.map((item) => item.apiAsset);
 
       this._logger.info('Client-side deduplication completed', {
@@ -304,6 +326,7 @@ export class AssetsUploaderAdapter implements UploaderPort {
       apiAssets,
       filteredAssets,
       skippedCount,
+      skippedHashes,
       batches,
     };
   }

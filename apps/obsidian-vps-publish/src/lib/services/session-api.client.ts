@@ -339,6 +339,8 @@ export class SessionApiClient {
       assetsProcessed: number;
       /** Vault paths of every publishable note: the server keeps only the pages of these notes. */
       vaultPaths?: string[];
+      /** Hashes of the assets skipped as already published: the server keeps them in production. */
+      unchangedAssetHashes?: string[];
     },
     options?: {
       onFinalizationUpdate?: (status: FinalizationStatusResponse) => void;
