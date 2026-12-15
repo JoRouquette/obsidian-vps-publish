@@ -1003,4 +1003,66 @@ describe('SessionFinalizationJobService - durable state', () => {
       expect(reconciled).toEqual({ jobId: 'job-1', state: 'failed' });
     });
   });
+
+  describe('validation after the promotion', () => {
+    let contentRoot: string;
+
+    const page = (route: string): ManifestPage => ({
+      id: route,
+      title: route,
+      slug: Slug.fromRoute(route),
+      route,
+      publishedAt: new Date('2026-12-01T10:00:00Z'),
+    });
+
+    beforeEach(async () => {
+      contentRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'finalization-validate-'));
+      (staging as any).contentRootPath = contentRoot;
+    });
+
+    afterEach(async () => {
+      await fs.rm(contentRoot, { recursive: true, force: true });
+    });
+
+    const givenProduction = async (routes: string[], onDisk: string[]) => {
+      const manifest: Manifest = {
+        sessionId: 'previous',
+        createdAt: new Date('2026-12-01T10:00:00Z'),
+        lastUpdatedAt: new Date('2026-12-01T10:00:00Z'),
+        contentRevision: 'rev-1',
+        pages: routes.map((route) => page(route)),
+      };
+      await new ManifestFileSystem(contentRoot).save(manifest);
+      for (const route of onDisk) {
+        const file = path.join(contentRoot, `${route.replace(/^\//, '')}.html`);
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, '<p>page</p>', 'utf8');
+      }
+    };
+
+    const validate = () =>
+      (buildService() as any).validatePostPromotion('rev-1', [] as string[]) as Promise<void>;
+
+    it('does not read the pages that are on disk', async () => {
+      await givenProduction(['/a', '/docs/b'], ['/a', '/docs/b']);
+      const readFile = jest.spyOn(fs, 'readFile');
+
+      await validate();
+
+      const readPages = readFile.mock.calls.filter(([file]) => String(file).endsWith('.html'));
+      expect(readPages).toHaveLength(0);
+    });
+
+    it('fails when the file of a published page is a directory', async () => {
+      await givenProduction(['/a'], []);
+      await fs.mkdir(path.join(contentRoot, 'a.html'));
+
+      await expect(validate()).rejects.toThrow('1 published page(s) missing on disk: /a');
+    });
+    it('fails when a published page is missing on disk', async () => {
+      await givenProduction(['/a', '/docs/b'], ['/a']);
+
+      await expect(validate()).rejects.toThrow('1 published page(s) missing on disk: /docs/b');
+    });
+  });
 });

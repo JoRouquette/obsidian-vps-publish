@@ -85,4 +85,33 @@ export class NotesFileSystemStorage implements ContentStoragePort {
       throw error;
     }
   }
+
+  /**
+   * Whether the page of this route is a file on disk, through the same route-to-file mapping as
+   * `read`, without reading its content.
+   */
+  async exists(route: string): Promise<boolean> {
+    const cleanedRoute = path.posix.normalize('/' + (route || '').trim());
+    const segs = cleanedRoute.replace(/^\/+/, '').split('/').filter(Boolean);
+    if (segs.length === 0) {
+      return false;
+    }
+
+    const lastSeg = segs[segs.length - 1];
+    const fileSegments = lastSeg.endsWith('.html')
+      ? segs
+      : [...segs.slice(0, -1), `${lastSeg}.html`];
+
+    try {
+      const stats = await fs.stat(resolveWithinRoot(this.rootDir, ...fileSegments));
+      return stats.isFile();
+    } catch (error) {
+      const code = (error as { code?: string } | undefined)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return false;
+      }
+      this.logger?.error('Failed to check HTML file', { error, route });
+      throw error;
+    }
+  }
 }
