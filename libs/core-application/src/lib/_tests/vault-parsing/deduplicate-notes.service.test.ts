@@ -33,7 +33,7 @@ describe('DeduplicateNotesService', () => {
     },
     routing: {
       slug,
-      path: `/${slug}`,
+      path: '',
       fullPath: `${folderConfig.routeBase}/${slug}`,
       routeBase: folderConfig.routeBase,
     },
@@ -297,7 +297,7 @@ describe('DeduplicateNotesService', () => {
   });
 
   describe('Test 10: Slug path consistency', () => {
-    it('should update fullPath and path consistently when renaming', () => {
+    it('should update slug and fullPath, and leave the folder path unchanged, when renaming', () => {
       const notes = [
         createNote('note-1', 'article', 100, '/vault/blog/article.md'),
         createNote('note-2', 'article', 80, '/vault/blog/draft/article.md'),
@@ -307,14 +307,60 @@ describe('DeduplicateNotesService', () => {
 
       const renamed = result.find((n) => n.noteId === 'note-2');
       expect(renamed!.routing.slug).toBe('article-1');
-      expect(renamed!.routing.path).toBe('/article-1');
+      expect(renamed!.routing.path).toBe('');
       expect(renamed!.routing.fullPath).toBe('/blog/article-1');
 
       // Verify original note unchanged
       const original = result.find((n) => n.noteId === 'note-1');
       expect(original!.routing.slug).toBe('article');
-      expect(original!.routing.path).toBe('/article');
+      expect(original!.routing.path).toBe('');
       expect(original!.routing.fullPath).toBe('/blog/article');
+    });
+  });
+
+  describe('Test 11: folder note whose folder has the same name as its slug', () => {
+    const folderNote = (
+      id: string,
+      contentLength: number,
+      vaultPath: string,
+      dirs: string
+    ): PublishableNote => ({
+      ...createNote(id, 'ruamicae', contentLength, vaultPath),
+      routing: {
+        slug: 'ruamicae',
+        path: dirs,
+        fullPath: `/blog/${dirs}/ruamicae`,
+        routeBase: '/blog',
+      },
+    });
+
+    it('renames the file segment of the route, not the folder segment', () => {
+      const notes = [
+        folderNote('note-1', 100, '/vault/blog/Lieux/Ruamicae/Ruamicae.md', 'lieux/ruamicae'),
+        folderNote('note-2', 80, '/vault/blog/Autres/Ruamicae/Ruamicae.md', 'lieux/ruamicae'),
+      ];
+
+      const result = service.process(notes);
+
+      const canonical = result.find((n) => n.noteId === 'note-1');
+      const renamed = result.find((n) => n.noteId === 'note-2');
+      expect(canonical!.routing.fullPath).toBe('/blog/lieux/ruamicae/ruamicae');
+      expect(renamed!.routing.slug).toBe('ruamicae-1');
+      expect(renamed!.routing.fullPath).toBe('/blog/lieux/ruamicae/ruamicae-1');
+      expect(renamed!.routing.path).toBe('lieux/ruamicae');
+    });
+
+    it('ends the route with the new slug, so the published file name matches it', () => {
+      const notes = [
+        folderNote('note-1', 100, '/vault/blog/a/Ruamicae.md', 'ruamicae'),
+        folderNote('note-2', 80, '/vault/blog/b/Ruamicae.md', 'ruamicae'),
+      ];
+
+      const result = service.process(notes);
+
+      for (const note of result) {
+        expect(note.routing.fullPath.split('/').pop()).toBe(note.routing.slug);
+      }
     });
   });
 });

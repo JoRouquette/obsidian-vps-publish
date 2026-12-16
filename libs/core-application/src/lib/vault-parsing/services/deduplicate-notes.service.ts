@@ -261,20 +261,23 @@ export class DeduplicateNotesService {
 
   /**
    * Clone a note with a new slug (immutable update).
-   * Updates routing.slug, routing.path, and routing.fullPath.
+   *
+   * Only the last segment of fullPath is the note's file name: it is replaced.
+   * routing.path holds the folder segments only (never the slug), so it stays
+   * untouched. A global string replace would also hit a folder that has the
+   * same name as the slug (folder notes such as "Ruamicae/Ruamicae.md"), and
+   * the route would then no longer end with the slug used for the file name.
    */
   private cloneWithNewSlug(note: PublishableNote, newSlug: string): PublishableNote {
-    // Rebuild paths with new slug
-    const oldSlug = note.routing.slug;
-    const newPath = note.routing.path.replace(oldSlug, newSlug);
-    const newFullPath = note.routing.fullPath.replace(oldSlug, newSlug);
+    const fullPath = note.routing.fullPath;
+    const lastSlash = fullPath.lastIndexOf('/');
+    const newFullPath = fullPath.slice(0, lastSlash + 1) + newSlug;
 
     return {
       ...note,
       routing: {
         ...note.routing,
         slug: newSlug,
-        path: newPath,
         fullPath: newFullPath,
       },
     };
