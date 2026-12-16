@@ -69,6 +69,7 @@ import { enrichCleanupRules } from './lib/utils/create-default-folder-config.uti
 import { filterUnchangedNotes } from './lib/utils/filter-unchanged-notes.util';
 import { RequestUrlResponseMapper } from './lib/utils/http-response-status.mapper';
 import { insertNoPublishingMarker } from './lib/utils/insert-no-publishing-marker.util';
+import { buildPerformanceDebugReport } from './lib/utils/performance-debug-report.util';
 import {
   prepareSessionBootstrapPlan,
   startSessionBootstrapEarly,
@@ -257,30 +258,29 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
           new Notice(t.settings.errors?.missingVpsConfig ?? 'No VPS configured');
           return;
         }
-        // Temporarily enable debug flags for this run
-        const originalPerfDebug = this.settings.enablePerformanceDebug;
-        const originalBgThrottleDebug = this.settings.enableBackgroundThrottleDebug;
-        this.settings.enablePerformanceDebug = true;
-        this.settings.enableBackgroundThrottleDebug = true;
-
-        try {
-          new Notice(
-            '🔍 Debug mode enabled: Background throttle monitoring active.\nSwitch tabs or minimize window during publishing to test.',
-            8000
-          );
-          selectVpsOrAuto(
-            this.app,
-            this.settings.vpsConfigs,
-            async (vps) => {
+        new Notice(
+          '\uD83D\uDD0D Debug mode enabled: Background throttle monitoring active.\nSwitch tabs or minimize window during publishing to test.',
+          8000
+        );
+        selectVpsOrAuto(
+          this.app,
+          this.settings.vpsConfigs,
+          async (vps) => {
+            // Enable the debug flags only once the VPS is chosen (a modal may delay the choice)
+            // and keep them until the whole publication is over.
+            const originalPerfDebug = this.settings.enablePerformanceDebug;
+            const originalBgThrottleDebug = this.settings.enableBackgroundThrottleDebug;
+            this.settings.enablePerformanceDebug = true;
+            this.settings.enableBackgroundThrottleDebug = true;
+            try {
               await this.uploadToVps(vps);
-            },
-            t
-          );
-        } finally {
-          // Restore original settings
-          this.settings.enablePerformanceDebug = originalPerfDebug;
-          this.settings.enableBackgroundThrottleDebug = originalBgThrottleDebug;
-        }
+            } finally {
+              this.settings.enablePerformanceDebug = originalPerfDebug;
+              this.settings.enableBackgroundThrottleDebug = originalBgThrottleDebug;
+            }
+          },
+          t
+        );
       },
     });
 
@@ -1393,15 +1393,14 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       // Add performance debug summary if enabled
       let perfDebugInfo = '';
       if (enablePerfDebug) {
-        const traceData = trace.getStructuredData();
-        const topSteps = traceData.steps
-          .slice()
-          .sort((a, b) => b.durationSec - a.durationSec)
-          .slice(0, 3)
-          .map((step) => `${step.name}: ${step.durationSec.toFixed(2)}s`)
-          .join(', ');
-
-        perfDebugInfo = `\n\n🔍 Performance Debug:\nTotal: ${traceData.totalDurationSec.toFixed(2)}s\nTop steps: ${topSteps}\nEvent loop p95 lag: ${eventLoopStats.p95LagMs.toFixed(0)}ms`;
+        const report = buildPerformanceDebugReport(
+          trace.getStructuredData(),
+          eventLoopStats.p95LagMs
+        );
+        perfDebugInfo = report.noticeText;
+        // The notice disappears after 10 seconds: keep the same data in the console.
+        // warn level: info-level entries are hidden by default in the developer console.
+        scopedLogger.warn('Performance Debug (full report)\n' + report.consoleText);
       }
 
       // Add background throttle debug summary if enabled
