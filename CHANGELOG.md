@@ -1,3 +1,9 @@
+## [6.28.5](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.4...6.28.5) (2026-12-16)
+
+### Performance Improvements
+
+* **node:** reconstruire l'index de recherche de façon incrémentale ([f970dcf](https://github.com/JoRouquette/obsidian-vps-publish/commit/f970dcff5a1521583a1f41703528a587b788e57e))
+
 ## [6.28.4](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.3...6.28.4) (2026-12-15)
 
 ### Bug Fixes
