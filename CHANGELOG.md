@@ -1,3 +1,9 @@
+## [6.28.7](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.6...6.28.7) (2026-12-16)
+
+### Bug Fixes
+
+* ecrire le rapport de performance en console et garder le debug actif ([28a38ce](https://github.com/JoRouquette/obsidian-vps-publish/commit/28a38ce6ce57f0afb4edfb5c12b26fb096f8e025))
+
 ## [6.28.6](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.5...6.28.6) (2026-12-16)
 
 ### Bug Fixes
