@@ -16,7 +16,7 @@ COPY libs ./libs
 COPY scripts ./scripts
 
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci --no-audit --no-fund --legacy-peer-deps
+    npm ci --no-audit --no-fund
 
 RUN npm run build
 
@@ -43,7 +43,7 @@ COPY --from=builder /workspace/dist/apps/node/package.json ./package.json
 COPY --from=builder /workspace/dist/apps/node/package-lock.json ./package-lock.json
 
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci --omit=dev --no-audit --no-fund --legacy-peer-deps
+    npm ci --omit=dev --no-audit --no-fund
 
 COPY --from=builder /workspace/dist/apps/node ./dist/apps/node
 COPY --from=builder /workspace/dist/apps/site ./dist/apps/site
