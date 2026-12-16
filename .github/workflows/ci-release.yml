@@ -40,7 +40,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps
+        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts
         env:
           HUSKY: 0
 
@@ -101,7 +101,7 @@ jobs:
   #         cache: npm
 
   #     - name: Install dependencies
-  #       run: npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps
+  #       run: npm install --no-audit --no-fund --ignore-scripts
   #       env:
   #         HUSKY: 0
 
@@ -163,7 +163,7 @@ jobs:
   #         cache: npm
 
   #     - name: Install dependencies
-  #       run: npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps
+  #       run: npm install --no-audit --no-fund --ignore-scripts
   #       env:
   #         HUSKY: 0
 
@@ -236,7 +236,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps
+        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts
         env:
           HUSKY: 0
 
@@ -297,7 +297,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps
+        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts
         env:
           HUSKY: 0
 
