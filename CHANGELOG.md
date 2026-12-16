@@ -1,3 +1,9 @@
+## [6.28.6](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.5...6.28.6) (2026-12-16)
+
+### Bug Fixes
+
+* renommer le dernier segment de la route lors d'une collision de slug ([66e408e](https://github.com/JoRouquette/obsidian-vps-publish/commit/66e408ed23fe75a036ba8bbc00c8929447a0c318))
+
 ## [6.28.5](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.4...6.28.5) (2026-12-16)
 
 ### Performance Improvements
