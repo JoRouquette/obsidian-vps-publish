@@ -567,7 +567,7 @@ export class SessionFinalizationJobService {
       // STEP 3: Rebuild search index from PRODUCTION manifest (after merge)
       // CRITICAL: This must happen AFTER promoteSession to include all pages
       // (staging pages + unchanged production pages from deduplication)
-      await this.rebuildProductionSearchIndex(contentRevision);
+      await this.rebuildProductionSearchIndex(contentRevision, job.sessionId);
 
       // STEP 4: Validate production (a page missing on disk fails the job, other gaps warn)
       transitionToPhase('validating_links');
@@ -922,7 +922,10 @@ export class SessionFinalizationJobService {
    * Rebuild the search index from the PRODUCTION manifest.
    * Called after promoteSession() to ensure all pages (including dedup'd ones) are indexed.
    */
-  private async rebuildProductionSearchIndex(contentRevision?: string): Promise<void> {
+  private async rebuildProductionSearchIndex(
+    contentRevision?: string,
+    sessionId?: string
+  ): Promise<void> {
     const contentRoot = this.stagingManager.contentRootPath;
     const manifestStorage = new ManifestFileSystem(contentRoot, this.logger);
     const manifest = await manifestStorage.load();
@@ -932,8 +935,10 @@ export class SessionFinalizationJobService {
       return;
     }
 
+    // Only the pages written by this session are extracted again; the others keep their entry.
+    const changedRoutes = sessionId ? await this.loadStagingChangedRoutes(sessionId) : undefined;
     const indexer = new ContentSearchIndexer(contentRoot, this.logger);
-    await indexer.build(manifest, contentRevision);
+    await indexer.build(manifest, contentRevision, { changedRoutes });
     this.logger?.info('[JOB] Production search index rebuilt', {
       pageCount: manifest.pages.length,
       contentRevision,
@@ -968,6 +973,15 @@ export class SessionFinalizationJobService {
       this.logger
     ).load();
     return stagingManifest?.pages ?? [];
+  }
+
+  /** Routes of the pages of the session, or undefined when its staging manifest is missing. */
+  private async loadStagingChangedRoutes(sessionId: string): Promise<Set<string> | undefined> {
+    const stagingManifest = await new ManifestFileSystem(
+      this.stagingManager.contentStagingPath(sessionId),
+      this.logger
+    ).load();
+    return stagingManifest ? new Set(stagingManifest.pages.map((page) => page.route)) : undefined;
   }
 
   private async loadStagingRoutes(sessionId: string): Promise<string[] | undefined> {
