@@ -67,4 +67,64 @@ describe('buildPerformanceDebugReport', () => {
     expect(report.noticeText).toContain('Total: 0.00s');
     expect(report.consoleText).toContain('r');
   });
+
+  describe('with wall clock and spans', () => {
+    const spans = [
+      { name: 'content-pipeline.normalize-frontmatter', durationMs: 120 },
+      {
+        name: 'content-pipeline.dataview-blocks-process',
+        durationMs: 41500,
+        counters: { notesProcessed: 320 },
+      },
+      { name: 'content-pipeline.evaluate-ignore-rules', durationMs: 800 },
+    ];
+
+    it('uses the wall clock duration as the total of the notice', () => {
+      const report = buildPerformanceDebugReport(traceData, 123.4, { wallClockMs: 20500 });
+
+      expect(report.noticeText).toContain('Total: 20.50s');
+      expect(report.noticeText).not.toContain('35.80s');
+    });
+
+    it('prints the wall clock total and the sum of the overlapping steps in the console', () => {
+      const report = buildPerformanceDebugReport(traceData, 123.4, { wallClockMs: 20500 });
+
+      expect(report.consoleText).toContain('Total: 20.50s');
+      expect(report.consoleText).toContain('Sum of steps (they overlap): 35.80s');
+    });
+
+    it('keeps the sum as the only total when no wall clock is given', () => {
+      const report = buildPerformanceDebugReport(traceData, 123.4);
+
+      expect(report.consoleText).toContain('Total: 35.80s');
+      expect(report.consoleText).not.toContain('Sum of steps');
+    });
+
+    it('lists the sub-steps longest first with their counters', () => {
+      const report = buildPerformanceDebugReport(traceData, 123.4, { spans });
+
+      const lines = report.consoleText.split('\n');
+      const headerIndex = lines.findIndex((l) => l.startsWith('Sub-steps'));
+      expect(headerIndex).toBeGreaterThan(-1);
+      const subLines = lines.slice(headerIndex + 1, headerIndex + 4);
+      expect(subLines[0]).toContain('content-pipeline.dataview-blocks-process');
+      expect(subLines[0]).toContain('41.50s');
+      expect(subLines[0]).toContain('notesProcessed=320');
+      expect(subLines[1]).toContain('evaluate-ignore-rules');
+      expect(subLines[2]).toContain('normalize-frontmatter');
+    });
+
+    it('does not print a sub-steps section without spans', () => {
+      expect(buildPerformanceDebugReport(traceData, 10).consoleText).not.toContain('Sub-steps');
+      expect(buildPerformanceDebugReport(traceData, 10, { spans: [] }).consoleText).not.toContain(
+        'Sub-steps'
+      );
+    });
+
+    it('does not mutate the spans order', () => {
+      const before = spans.map((s) => s.name);
+      buildPerformanceDebugReport(traceData, 10, { spans });
+      expect(spans.map((s) => s.name)).toEqual(before);
+    });
+  });
 });

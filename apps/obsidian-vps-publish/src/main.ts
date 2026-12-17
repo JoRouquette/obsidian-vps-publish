@@ -858,12 +858,15 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
 
       trace.startStep('4-build-parse-handler');
 
+      // Kept in a variable so that the debug report can list the sub-steps it recorded.
+      const contentPipelineTracker = perfTracker.child('content-pipeline');
+
       const parseContentHandler = this.buildParseContentHandler(
         vps,
         settings,
         runLogger,
         dataviewApi,
-        perfTracker.child('content-pipeline'),
+        contentPipelineTracker,
         cancellation
       );
 
@@ -1108,6 +1111,13 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
           notesToUpload: notesToUpload.length,
         }
       );
+      // Context of the filtering decision, to read the report without the hidden info logs.
+      trace.recordMetric('dedup_enabled', deduplicationEnabled ? 1 : 0);
+      trace.recordMetric('pipeline_changed', pipelineChanged ? 1 : 0);
+      trace.recordMetric('note_hash_filter_applied', noteHashFilterApplied ? 1 : 0);
+      trace.recordMetric('notes_collected', notes.length);
+      trace.recordMetric('notes_publishable', publishableCount);
+      trace.recordMetric('notes_to_upload', notesToUpload.length);
 
       const notesUploader = new NotesUploaderAdapter(
         sessionClient,
@@ -1395,7 +1405,15 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       if (enablePerfDebug) {
         const report = buildPerformanceDebugReport(
           trace.getStructuredData(),
-          eventLoopStats.p95LagMs
+          eventLoopStats.p95LagMs,
+          {
+            wallClockMs: performance.now() - publishStartTime,
+            spans: contentPipelineTracker.getMetrics().map((entry) => ({
+              name: entry.name,
+              durationMs: entry.metrics.durationMs,
+              counters: entry.metrics.counters,
+            })),
+          }
         );
         perfDebugInfo = report.noticeText;
         // The notice disappears after 10 seconds: keep the same data in the console.
