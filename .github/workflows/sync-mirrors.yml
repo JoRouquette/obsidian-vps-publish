@@ -79,38 +79,7 @@ jobs:
         env:
           GH_PAT: ${{ secrets.SUBTREE_SYNC_TOKEN }}
           SOURCE_SHA: ${{ needs.gate.outputs.sha }}
-        run: |
-          set -euo pipefail
-          chmod +x tools/mirror/regenerate.sh
-
-          # nom logique -> nom de dépôt GitHub du miroir
-          mirror_repo() {
-            case "$1" in
-              vps-publish) echo "vps-publish" ;;
-              *)           echo "vps-publish-$1" ;;
-            esac
-          }
-
-          push_mirror() {
-            local repo="$1"
-            local ghrepo; ghrepo="$(mirror_repo "$repo")"
-            local out="$RUNNER_TEMP/mirror-$repo"
-            bash tools/mirror/regenerate.sh "$repo" "$out"
-            ( cd "$out"
-              git init -q
-              git config user.name  "github-actions[bot]"
-              git config user.email "github-actions[bot]@users.noreply.github.com"
-              git add -A
-              git commit -q -m "chore: sync from monorepo (${SOURCE_SHA})"
-              bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" 3 10 --timeout 120 -- git push -q --force \
-                "https://x-access-token:${GH_PAT}@github.com/JoRouquette/${ghrepo}.git" HEAD:main )
-            echo "::notice::pushed $repo -> $ghrepo"
-          }
-
-          # Ordre des dépendances : core-domain -> core-application -> vps-publish
-          push_mirror core-domain
-          push_mirror core-application
-          push_mirror vps-publish
+        run: bash scripts/ci/push-mirrors.sh
 
   # Les assets de la release marketplace doivent être EXACTEMENT ce que la revue
   # automatisée du répertoire Obsidian reconstruit : elle clone le miroir vps-publish,
@@ -213,32 +182,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.SUBTREE_SYNC_TOKEN }}
           V: ${{ steps.manifest.outputs.version }}
-        run: |
-          set -euo pipefail
-          # 3 attempts, 10 s then 20 s apart. Warnings go to stderr: stdout is captured below.
-          retry() {
-            local n=1 rc
-            while true; do
-              "$@" && return 0
-              rc=$?
-              [ "$n" -ge 3 ] && return "$rc"
-              echo "::warning::attempt $n/3 failed, retrying in $((10 * n))s" >&2
-              sleep $((10 * n))
-              n=$((n + 1))
-            done
-          }
-          fetch_mirror_version() {
-            gh api 'repos/JoRouquette/vps-publish/contents/manifest.json?ref=main' --jq .content \
-              | base64 -d | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).version))"
-          }
-          mirror="$(retry fetch_mirror_version | tail -n 1)"
-          newest="$(printf '%s\n%s\n' "$V" "$mirror" | sort -V | tail -n 1)"
-          if [ "$mirror" != "$V" ] && [ "$newest" = "$mirror" ]; then
-            echo "::warning::the mirror already holds $mirror, newer than $V: nothing to publish for $V"
-            echo "current=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash scripts/ci/check-mirror-fresh.sh
 
       # Provenance SLSA des artefacts publiés du plugin.
       # ⚠️ Limite connue : l'attestation est rattachée au dépôt qui exécute le workflow,
@@ -262,32 +206,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.SUBTREE_SYNC_TOKEN }}
           V: ${{ steps.manifest.outputs.version }}
-        run: |
-          set -euo pipefail
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::invalid version: $V"; exit 1; }
-          # Le tag DOIT être exactement la version (sans préfixe 'v') pour la marketplace Obsidian.
-          # versions.json n'est PAS un asset de release supporté par le répertoire Obsidian :
-          # il reste versionné dans le dépôt miroir, mais n'est plus attaché à la release.
-          A=(plugin-assets/main.js plugin-assets/manifest.json plugin-assets/styles.css)
-          retry() {
-            local n=1 rc
-            while true; do
-              "$@" && return 0
-              rc=$?
-              [ "$n" -ge 3 ] && return "$rc"
-              echo "::warning::attempt $n/3 failed, retrying in $((10 * n))s" >&2
-              sleep $((10 * n))
-              n=$((n + 1))
-            done
-          }
-          # The view is redone on each attempt: a create that failed after reaching GitHub
-          # becomes an upload on the next one.
-          publish_release() {
-            if gh release view "$V" --repo JoRouquette/vps-publish >/dev/null; then
-              gh release upload "$V" "${A[@]}" --repo JoRouquette/vps-publish --clobber
-            else
-              gh release create "$V" "${A[@]}" --repo JoRouquette/vps-publish --target main \
-                --title "Publish to VPS v$V" --notes "Automated release synced from monorepo (obsidian-vps-publish)."
-            fi
-          }
-          retry publish_release
+        run: bash scripts/ci/publish-mirror-release.sh
