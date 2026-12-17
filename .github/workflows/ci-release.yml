@@ -33,16 +33,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - name: Install dependencies
-        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts
-        env:
-          HUSKY: 0
 
       - name: Lint (Nx)
         run: npm run lint
@@ -229,16 +223,10 @@ jobs:
           token: ${{ secrets.RELEASE_TOKEN }}
           persist-credentials: true
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - name: Install dependencies
-        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts
-        env:
-          HUSKY: 0
 
       - name: Run semantic-release
         env:
@@ -290,16 +278,10 @@ jobs:
       - name: Refuse to publish behind the latest release
         run: bash scripts/ci/assert-not-behind-release.sh "$(git rev-parse HEAD)"
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - name: Install dependencies
-        run: bash scripts/ci/retry.sh 3 10 --timeout 300 -- npm install --no-audit --no-fund --ignore-scripts
-        env:
-          HUSKY: 0
 
       - name: Download build artifacts
         uses: actions/download-artifact@v4
