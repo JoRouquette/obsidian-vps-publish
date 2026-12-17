@@ -289,13 +289,33 @@ jobs:
           name: dist
           path: dist
 
+      # The tag lists are built once and shared by the two attempts of each registry.
+      # The version tag is left out when this run did not produce a stable release.
       - name: Compute image tags
         id: vars
         env:
           VERSION: ${{ needs.semantic-release.outputs.version }}
+          PRIVATE_IMAGE: ${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}
+          HUB_IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
         run: |
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          short_sha="${GITHUB_SHA::7}"
+          tags() {
+            local image="$1"
+            if [ -n "$VERSION" ]; then echo "${image}:${VERSION}"; fi
+            echo "${image}:${short_sha}"
+            echo "${image}:latest"
+          }
+          {
+            echo "version=$VERSION"
+            echo "short_sha=$short_sha"
+            echo "private_tags<<TAGS_EOF"
+            tags "$PRIVATE_IMAGE"
+            echo "TAGS_EOF"
+            echo "hub_tags<<TAGS_EOF"
+            tags "$HUB_IMAGE"
+            echo "TAGS_EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -322,10 +342,7 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: |
-            ${{ steps.vars.outputs.version && format('{0}/{1}:{2}', env.REGISTRY_URL, env.IMAGE_NAME, steps.vars.outputs.version) || '' }}
-            ${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
-            ${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:latest
+          tags: ${{ steps.vars.outputs.private_tags }}
           cache-from: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache
           cache-to: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
 
@@ -343,10 +360,7 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: |
-            ${{ steps.vars.outputs.version && format('{0}/{1}:{2}', env.REGISTRY_URL, env.IMAGE_NAME, steps.vars.outputs.version) || '' }}
-            ${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
-            ${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:latest
+          tags: ${{ steps.vars.outputs.private_tags }}
           cache-from: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache
           cache-to: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
 
@@ -359,10 +373,7 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: |
-            ${{ steps.vars.outputs.version && format('docker.io/{0}/{1}:{2}', secrets.DOCKERHUB_USERNAME, env.IMAGE_NAME, steps.vars.outputs.version) || '' }}
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+          tags: ${{ steps.vars.outputs.hub_tags }}
           cache-from: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache
           cache-to: type=registry,ref=docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
 
@@ -380,9 +391,6 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: |
-            ${{ steps.vars.outputs.version && format('docker.io/{0}/{1}:{2}', secrets.DOCKERHUB_USERNAME, env.IMAGE_NAME, steps.vars.outputs.version) || '' }}
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+          tags: ${{ steps.vars.outputs.hub_tags }}
           cache-from: type=registry,ref=${{ env.REGISTRY_URL }}/${{ env.IMAGE_NAME }}:buildcache
           cache-to: type=registry,ref=docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
