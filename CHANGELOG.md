@@ -1,3 +1,9 @@
+## [6.29.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.9...6.29.0) (2026-12-17)
+
+### Features
+
+* **plugin:** add resent notes and slowest Dataview notes to the performance debug report ([b092ecd](https://github.com/JoRouquette/obsidian-vps-publish/commit/b092ecd98ccaa294a42a24c8bd700554bf70946c))
+
 ## [6.28.9](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.8...6.28.9) (2026-12-17)
 
 ### Bug Fixes
