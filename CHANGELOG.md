@@ -1,3 +1,5 @@
+## [6.28.8](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.7...6.28.8) (2026-12-17)
+
 ## [6.28.7](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.6...6.28.7) (2026-12-16)
 
 ### Bug Fixes
