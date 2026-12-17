@@ -1,4 +1,9 @@
 import type { PublishingTraceData } from '../infra/publishing-trace.service';
+import type { ResentNoteInfo } from './filter-unchanged-notes.util';
+import { type DataviewNoteTiming, shortHash } from './resent-notes-diagnostic.util';
+
+const SLOWEST_NOTES_LIMIT = 10;
+const RESENT_NOTES_LIMIT = 20;
 
 export interface PerformanceDebugReport {
   /** Short text appended to the end-of-publication notice (top 3 steps). */
@@ -19,8 +24,11 @@ export interface PerformanceDebugReportOptions {
   wallClockMs?: number;
   /** Sub-steps to list in the console report. */
   spans?: PerformanceSpanSummary[];
+  /** Dataview time of each note that has blocks. The report keeps the slowest ones. */
+  slowestDataviewNotes?: DataviewNoteTiming[];
+  /** Notes sent again although the pipeline did not change. */
+  resentNotes?: ResentNoteInfo[];
 }
-
 function formatSeconds(durationMs: number): string {
   return `${(durationMs / 1000).toFixed(2)}s`;
 }
@@ -78,6 +86,34 @@ export function buildPerformanceDebugReport(
     for (const span of sortedSpans) {
       lines.push(
         `  ${span.name.padEnd(42)} ${formatSeconds(span.durationMs)}${formatCounters(span.counters)}`
+      );
+    }
+  }
+
+  const dataviewNotes = options.slowestDataviewNotes ?? [];
+  if (dataviewNotes.length > 0) {
+    lines.push('Slowest Dataview notes (wall time, several notes run at once, longest first):');
+    for (const entry of [...dataviewNotes]
+      .sort((a, b) => b.durationMs - a.durationMs)
+      .slice(0, SLOWEST_NOTES_LIMIT)) {
+      lines.push(
+        `  ${formatSeconds(entry.durationMs).padEnd(9)} blocks=${entry.blockCount}  ${entry.vaultPath}`
+      );
+    }
+  }
+
+  const resentNotes = options.resentNotes ?? [];
+  if (resentNotes.length > 0) {
+    const changed = resentNotes.filter((info) => info.reason === 'hash-changed').length;
+    lines.push(
+      `Re-sent notes: ${resentNotes.length} (hash-changed=${changed}, new=${resentNotes.length - changed})`,
+      'Biggest re-sent notes (size, current hash, server hash):'
+    );
+    for (const info of [...resentNotes]
+      .sort((a, b) => b.size - a.size)
+      .slice(0, RESENT_NOTES_LIMIT)) {
+      lines.push(
+        `  ${String(info.size).padStart(8)}B  ${shortHash(info.currentHash)}  ${shortHash(info.existingHash)}  ${info.vaultPath}`
       );
     }
   }

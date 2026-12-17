@@ -4,6 +4,12 @@ type HashService = {
   computeHash(content: string): Promise<string>;
 };
 
+const textEncoder = new TextEncoder();
+
+function byteSize(content: string): number {
+  return textEncoder.encode(content).length;
+}
+
 export interface FilterUnchangedNotesParams {
   notes: PublishableNote[];
   existingSourceNoteHashesByVaultPath?: Record<string, string>;
@@ -11,10 +17,21 @@ export interface FilterUnchangedNotesParams {
   hashService: HashService;
 }
 
+/** Why a note is sent again, kept for the performance debug report. */
+export interface ResentNoteInfo {
+  vaultPath: string;
+  reason: 'new' | 'hash-changed';
+  /** Size of the content that is sent, in bytes. */
+  size: number;
+  currentHash?: string;
+  existingHash?: string;
+}
+
 export interface FilterUnchangedNotesResult {
   notesToUpload: PublishableNote[];
   skippedCount: number;
   applied: boolean;
+  resentNotes: ResentNoteInfo[];
 }
 
 export async function filterUnchangedNotes({
@@ -28,6 +45,7 @@ export async function filterUnchangedNotes({
       notesToUpload: notes,
       skippedCount: 0,
       applied: false,
+      resentNotes: [],
     };
   }
 
@@ -38,11 +56,13 @@ export async function filterUnchangedNotes({
       notesToUpload: notes,
       skippedCount: 0,
       applied: false,
+      resentNotes: [],
     };
   }
 
   const notesToUpload: PublishableNote[] = [];
   let skippedCount = 0;
+  const resentNotes: ResentNoteInfo[] = [];
 
   for (const note of notes) {
     const dedupKey = note.vaultPath;
@@ -50,6 +70,11 @@ export async function filterUnchangedNotes({
 
     if (!existingHash) {
       notesToUpload.push(note);
+      resentNotes.push({
+        vaultPath: note.vaultPath,
+        reason: 'new',
+        size: byteSize(note.content),
+      });
       continue;
     }
 
@@ -60,11 +85,19 @@ export async function filterUnchangedNotes({
     }
 
     notesToUpload.push(note);
+    resentNotes.push({
+      vaultPath: note.vaultPath,
+      reason: 'hash-changed',
+      size: byteSize(note.content),
+      currentHash,
+      existingHash,
+    });
   }
 
   return {
     notesToUpload,
     skippedCount,
     applied: true,
+    resentNotes,
   };
 }

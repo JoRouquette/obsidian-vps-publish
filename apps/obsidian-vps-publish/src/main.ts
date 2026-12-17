@@ -66,10 +66,16 @@ import { SessionApiClient } from './lib/services/session-api.client';
 import { ObsidianVpsPublishSettingTab } from './lib/setting-tab.view';
 import type { PluginSettings } from './lib/settings/plugin-settings.type';
 import { enrichCleanupRules } from './lib/utils/create-default-folder-config.util';
-import { filterUnchangedNotes } from './lib/utils/filter-unchanged-notes.util';
+import { filterUnchangedNotes, type ResentNoteInfo } from './lib/utils/filter-unchanged-notes.util';
 import { RequestUrlResponseMapper } from './lib/utils/http-response-status.mapper';
 import { insertNoPublishingMarker } from './lib/utils/insert-no-publishing-marker.util';
 import { buildPerformanceDebugReport } from './lib/utils/performance-debug-report.util';
+import {
+  buildResentNotesDump,
+  type DataviewNoteTiming,
+  listStaleDiagnosticFiles,
+  pickSmallestResentNotes,
+} from './lib/utils/resent-notes-diagnostic.util';
 import {
   prepareSessionBootstrapPlan,
   startSessionBootstrapEarly,
@@ -860,14 +866,16 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
 
       // Kept in a variable so that the debug report can list the sub-steps it recorded.
       const contentPipelineTracker = perfTracker.child('content-pipeline');
-
+      // Dataview time of each note, listed in the debug report.
+      const dataviewTimings: DataviewNoteTiming[] = [];
       const parseContentHandler = this.buildParseContentHandler(
         vps,
         settings,
         runLogger,
         dataviewApi,
         contentPipelineTracker,
-        cancellation
+        cancellation,
+        enablePerfDebug ? dataviewTimings : undefined
       );
 
       trace.endStep('4-build-parse-handler');
@@ -1063,6 +1071,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       // 2a: FILTER UNCHANGED NOTES (inter-publication deduplication)
       // ====================================================================
       let notesToUpload = deduplicated;
+      let resentNotes: ResentNoteInfo[] = [];
       const noteHashFilterStart = performance.now();
       let noteHashFilterApplied = false;
 
@@ -1079,7 +1088,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
 
         noteHashFilterApplied = filterResult.applied;
         notesToUpload = filterResult.notesToUpload;
-
+        resentNotes = filterResult.resentNotes;
         if (filterResult.applied) {
           this.logger.info('Notes filtered by inter-publication deduplication', {
             totalNotes: deduplicated.length,
@@ -1413,12 +1422,20 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
               durationMs: entry.metrics.durationMs,
               counters: entry.metrics.counters,
             })),
+            slowestDataviewNotes: dataviewTimings,
+            resentNotes,
           }
         );
         perfDebugInfo = report.noticeText;
         // The notice disappears after 10 seconds: keep the same data in the console.
         // warn level: info-level entries are hidden by default in the developer console.
         scopedLogger.warn('Performance Debug (full report)\n' + report.consoleText);
+        await this.writePerformanceDiagnostics(
+          uploadRunId,
+          resentNotes,
+          pickSmallestResentNotes(notesToUpload, resentNotes, 3),
+          scopedLogger
+        );
       }
 
       // Add background throttle debug summary if enabled
@@ -1508,6 +1525,58 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       this.currentPublishAbortController = null;
       // Hide cancel ribbon icon
       this.hideCancelRibbon();
+    }
+  }
+
+  /**
+   * Debug only. Saves what is needed to compare two publications: the list of re-sent notes
+   * and the content of the smallest ones. The files stay in the plugin folder of the vault.
+   */
+  private async writePerformanceDiagnostics(
+    runId: string,
+    resentNotes: ResentNoteInfo[],
+    smallestNotes: PublishableNote[],
+    logger: LoggerPort
+  ): Promise<void> {
+    try {
+      const adapter = this.app.vault.adapter;
+      const dir = `${this.app.vault.configDir}/plugins/${this.manifest.id}/performance-debug`;
+      if (!(await adapter.exists(dir))) {
+        await adapter.mkdir(dir);
+      }
+      const runPrefix = runId.slice(0, 8);
+      const prefix = `${dir}/${runPrefix}`;
+      if (resentNotes.length > 0) {
+        await adapter.write(
+          `${prefix}-resent-notes.json`,
+          buildResentNotesDump(runId, resentNotes)
+        );
+        const saved: string[] = [];
+        for (const [index, note] of smallestNotes.entries()) {
+          const file = `${prefix}-note-${index + 1}.md`;
+          await adapter.write(file, note.content);
+          saved.push(`${file} <- ${note.vaultPath}`);
+        }
+        logger.warn(
+          `Performance Debug diagnostic files written in ${dir}\n${[`${prefix}-resent-notes.json`, ...saved].join('\n')}`
+        );
+      }
+      // Only the files of the last run are kept: they hold note content.
+      const previous = await adapter.list(dir);
+      for (const oldFile of listStaleDiagnosticFiles(previous.files, runPrefix)) {
+        try {
+          await adapter.remove(oldFile);
+        } catch (error) {
+          logger.warn('Performance Debug could not remove an old diagnostic file', {
+            file: oldFile,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } catch (error) {
+      logger.warn('Performance Debug diagnostic files could not be written', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -1633,7 +1702,8 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
     logger: LoggerPort,
     dataviewApi?: DataviewApi,
     perfTracker?: PerformanceTrackerPort,
-    cancellation?: CancellationPort
+    cancellation?: CancellationPort,
+    dataviewTimings?: DataviewNoteTiming[]
   ): ParseContentHandler {
     const normalizeFrontmatterService = new NormalizeFrontmatterService(logger);
     const evaluateIgnoreRulesHandler = new EvaluateIgnoreRulesHandler(
@@ -1665,13 +1735,20 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
           cancel?.throwIfCancelled();
 
           try {
+            const noteStart = performance.now();
             const result = await processDataviewBlocks(
               note.content,
               executor,
               note.vaultPath,
               cancel
             );
-
+            if (dataviewTimings && result.processedBlocks.length > 0) {
+              dataviewTimings.push({
+                vaultPath: note.vaultPath,
+                blockCount: result.processedBlocks.length,
+                durationMs: performance.now() - noteStart,
+              });
+            }
             // CRITICAL: Replace content with native Markdown
             // This ensures fenced code blocks are NEVER uploaded
             // Content now has Markdown wikilinks/tables instead of ```dataview blocks
