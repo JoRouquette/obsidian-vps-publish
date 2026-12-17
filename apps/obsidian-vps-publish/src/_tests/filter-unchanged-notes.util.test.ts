@@ -74,6 +74,7 @@ describe('filterUnchangedNotes', () => {
       notesToUpload: [],
       skippedCount: 1,
       applied: true,
+      resentNotes: [],
     });
   });
 
@@ -181,6 +182,7 @@ describe('filterUnchangedNotes', () => {
       notesToUpload: notes,
       skippedCount: 0,
       applied: false,
+      resentNotes: [],
     });
     expect(hashService.computeHash).not.toHaveBeenCalled();
   });
@@ -207,5 +209,100 @@ describe('filterUnchangedNotes', () => {
     expect(result.notesToUpload).toEqual(notes);
     expect(result.skippedCount).toBe(0);
     expect(result.applied).toBe(true);
+  });
+  describe('resentNotes diagnostic', () => {
+    it('describes notes whose hash changed with both hashes and the size', async () => {
+      const changed = createNote({
+        noteId: 'c',
+        vaultPath: 'notes/c.md',
+        route: '/notes/c',
+        content: 'new body',
+      });
+
+      const result = await filterUnchangedNotes({
+        notes: [changed],
+        existingSourceNoteHashesByVaultPath: { 'notes/c.md': 'hash:old' },
+        pipelineChanged: false,
+        hashService,
+      });
+
+      expect(result.resentNotes).toEqual([
+        {
+          vaultPath: 'notes/c.md',
+          reason: 'hash-changed',
+          size: Buffer.byteLength('new body', 'utf8'),
+          currentHash: 'hash:new body',
+          existingHash: 'hash:old',
+        },
+      ]);
+    });
+
+    it('describes notes with no known hash as new, without hashing them', async () => {
+      const fresh = createNote({
+        noteId: 'n',
+        vaultPath: 'notes/n.md',
+        route: '/notes/n',
+        content: 'fresh',
+      });
+
+      const result = await filterUnchangedNotes({
+        notes: [fresh],
+        existingSourceNoteHashesByVaultPath: { 'notes/other.md': 'hash:x' },
+        pipelineChanged: false,
+        hashService,
+      });
+
+      expect(result.resentNotes).toEqual([
+        { vaultPath: 'notes/n.md', reason: 'new', size: Buffer.byteLength('fresh', 'utf8') },
+      ]);
+      expect(hashService.computeHash).not.toHaveBeenCalled();
+    });
+
+    it('returns no diagnostic when the filter is not applied', async () => {
+      const result = await filterUnchangedNotes({
+        notes: [createNote({ noteId: 'a', vaultPath: 'a.md', route: '/a', content: 'x' })],
+        existingSourceNoteHashesByVaultPath: { 'a.md': 'hash:x' },
+        pipelineChanged: true,
+        hashService,
+      });
+
+      expect(result.resentNotes).toEqual([]);
+    });
+
+    it('counts bytes, not characters, and keeps unchanged notes out of the list', async () => {
+      const unchanged = createNote({
+        noteId: 'u',
+        vaultPath: 'notes/u.md',
+        route: '/notes/u',
+        content: 'same',
+      });
+      const changed = createNote({
+        noteId: 'c',
+        vaultPath: 'notes/c.md',
+        route: '/notes/c',
+        content: 'héllo €',
+      });
+      const fresh = createNote({
+        noteId: 'n',
+        vaultPath: 'notes/n.md',
+        route: '/notes/n',
+        content: 'new',
+      });
+
+      const result = await filterUnchangedNotes({
+        notes: [unchanged, changed, fresh],
+        existingSourceNoteHashesByVaultPath: {
+          'notes/u.md': 'hash:same',
+          'notes/c.md': 'hash:old',
+        },
+        pipelineChanged: false,
+        hashService,
+      });
+
+      expect(result.resentNotes.map((n) => n.vaultPath)).toEqual(['notes/c.md', 'notes/n.md']);
+      expect(result.resentNotes[0].size).toBe(10);
+      expect(result.resentNotes).toHaveLength(result.notesToUpload.length);
+      expect(result.skippedCount + result.resentNotes.length).toBe(3);
+    });
   });
 });

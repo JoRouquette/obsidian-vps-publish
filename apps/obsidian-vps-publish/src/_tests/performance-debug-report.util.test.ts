@@ -1,4 +1,5 @@
 import type { PublishingTraceData } from '../lib/infra/publishing-trace.service';
+import type { ResentNoteInfo } from '../lib/utils/filter-unchanged-notes.util';
 import { buildPerformanceDebugReport } from '../lib/utils/performance-debug-report.util';
 
 describe('buildPerformanceDebugReport', () => {
@@ -125,6 +126,57 @@ describe('buildPerformanceDebugReport', () => {
       const before = spans.map((s) => s.name);
       buildPerformanceDebugReport(traceData, 10, { spans });
       expect(spans.map((s) => s.name)).toEqual(before);
+    });
+  });
+  describe('Dataview and re-sent notes sections', () => {
+    it('lists the slowest Dataview notes, longest first, limited to 10', () => {
+      const slowestDataviewNotes = Array.from({ length: 12 }, (_, i) => ({
+        vaultPath: `notes/n${i}.md`,
+        blockCount: i + 1,
+        durationMs: (i + 1) * 1000,
+      }));
+
+      const report = buildPerformanceDebugReport(traceData, 10, { slowestDataviewNotes });
+
+      expect(report.consoleText).toContain('Slowest Dataview notes (wall time');
+      expect(report.consoleText).toContain('notes/n11.md');
+      expect(report.consoleText).toContain('12.00s');
+      expect(report.consoleText).toContain('blocks=12');
+      expect(report.consoleText.indexOf('notes/n11.md')).toBeLessThan(
+        report.consoleText.indexOf('notes/n10.md')
+      );
+      expect(report.consoleText.match(/blocks=/g)).toHaveLength(10);
+      expect(report.consoleText).not.toContain('notes/n1.md');
+      expect(report.consoleText).not.toContain('notes/n0.md');
+    });
+
+    it('summarizes re-sent notes by reason and lists the 20 biggest', () => {
+      const resentNotes: ResentNoteInfo[] = Array.from({ length: 25 }, (_, i) => ({
+        vaultPath: `notes/r${i}.md`,
+        reason: 'hash-changed' as const,
+        size: (i + 1) * 100,
+        currentHash: `cccccccc${i}`,
+        existingHash: `eeeeeeee${i}`,
+      }));
+      resentNotes.push({ vaultPath: 'notes/new.md', reason: 'new', size: 1 });
+
+      const report = buildPerformanceDebugReport(traceData, 10, { resentNotes });
+
+      expect(report.consoleText).toContain('Re-sent notes: 26 (hash-changed=25, new=1)');
+      expect(report.consoleText).toContain('notes/r24.md');
+      expect(report.consoleText).toMatch(/cccccccc {2}eeeeeeee {2}notes\/r24\.md/);
+      expect(report.consoleText.match(/notes\/r\d+\.md/g)).toHaveLength(20);
+      expect(report.consoleText.indexOf('notes/r24.md')).toBeLessThan(
+        report.consoleText.indexOf('notes/r23.md')
+      );
+      expect(report.consoleText).not.toContain('notes/r4.md');
+    });
+
+    it('adds nothing when no diagnostic data is given', () => {
+      const report = buildPerformanceDebugReport(traceData, 10);
+
+      expect(report.consoleText).not.toContain('Slowest Dataview notes');
+      expect(report.consoleText).not.toContain('Re-sent notes');
     });
   });
 });
