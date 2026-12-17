@@ -1,3 +1,9 @@
+## [6.28.9](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.8...6.28.9) (2026-12-17)
+
+### Bug Fixes
+
+* détailler le rapport de performance (durée réelle, sous-étapes du parsing, contexte du filtre) ([b058e81](https://github.com/JoRouquette/obsidian-vps-publish/commit/b058e814e8807df9ed918954f658222862d53d65))
+
 ## [6.28.8](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.7...6.28.8) (2026-12-17)
 
 ## [6.28.7](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.6...6.28.7) (2026-12-16)
