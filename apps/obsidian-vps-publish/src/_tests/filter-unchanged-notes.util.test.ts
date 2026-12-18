@@ -1,5 +1,4 @@
 import type { PublishableNote } from '@core-domain/entities/publishable-note';
-
 import { buildNoteSourceFingerprintInput } from '@core-domain/utils/note-source-fingerprint.util';
 
 import { filterUnchangedNotes } from '../lib/utils/filter-unchanged-notes.util';
