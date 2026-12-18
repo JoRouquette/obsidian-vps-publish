@@ -1,3 +1,10 @@
+## [6.29.2](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.29.1...6.29.2) (2026-12-18)
+
+### Bug Fixes
+
+* **core:** include the folder route settings in the note fingerprint ([fb92ba4](https://github.com/JoRouquette/obsidian-vps-publish/commit/fb92ba4e8b6366a9c93cad565da3467e0e76dfc1))
+* **node:** refresh the links of notes skipped by an incremental publication ([da4a981](https://github.com/JoRouquette/obsidian-vps-publish/commit/da4a9814d838c38bba35479d2581e150adcfbef7))
+
 ## [6.29.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.29.0...6.29.1) (2026-12-18)
 
 ### Bug Fixes
