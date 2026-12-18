@@ -281,4 +281,28 @@ describe('Skipped notes keep valid links when other notes change', () => {
 
     expect(await publishedHtml(env, 'Alpha')).toBe(before);
   });
+
+  it('keeps the written anchor of a validated skipped note when a heading of the target is renamed', async () => {
+    const env = await createEnvironment();
+    const a = note('Alpha', 'Voir [[Beta#Ancien titre]] et [[Gamma]] pour le détail.');
+    const b = note('Beta', '# Ancien titre\n\nTexte.');
+    await publishBatch(env, [a, b], [a, b]);
+    expect(await publishedHtml(env, 'Beta')).toMatch(/id="ancien-titre"/);
+    const before = await publishedHtml(env, 'Alpha');
+    expect(before).toMatch(/href="[^"]*\/beta#ancien-titre"/i);
+    expect(before).toContain('wikilink-unresolved');
+
+    // Creating Gamma makes Alpha a page that the session copies and validates again.
+    const renamed = note('Beta', '# Nouveau titre\n\nTexte.');
+    const c = note('Gamma', 'Nouvelle page.');
+    await publishBatch(env, [renamed, c], [a, renamed, c]);
+
+    const betaHtml = await publishedHtml(env, 'Beta');
+    expect(betaHtml).toMatch(/id="nouveau-titre"/);
+    expect(betaHtml).not.toMatch(/id="ancien-titre"/);
+    const html = await publishedHtml(env, 'Alpha');
+    expect(html).toMatch(/href="[^"]*\/gamma"/i);
+    expect(html).not.toContain('wikilink-unresolved');
+    expect(html).toMatch(/href="[^"]*\/beta#ancien-titre"/i);
+  });
 });
