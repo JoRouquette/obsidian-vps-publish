@@ -80,7 +80,8 @@ jobs:
   e2e:
     name: End-to-end tests
     needs: quality
-    runs-on: ubuntu-latest
+    # Pinned: Playwright does not install its browsers on the current ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     continue-on-error: true
     permissions:
