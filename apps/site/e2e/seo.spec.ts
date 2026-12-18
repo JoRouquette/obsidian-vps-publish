@@ -5,8 +5,9 @@
 
 import { expect, test } from '@playwright/test';
 
-// BASE_URL comes from playwright.config.ts (http://localhost:3000)
-const BASE_URL = process.env['BASE_URL'] || 'http://localhost:3000';
+// Same derivation as playwright.config.ts: BASE_URL, else the e2e port (default 3100).
+const BASE_URL =
+  process.env['BASE_URL'] || `http://localhost:${process.env['SITE_E2E_PORT'] || '3100'}`;
 
 test.describe('SEO Meta Tags', () => {
   test('should have correct Open Graph meta tags on home page', async ({ page }) => {

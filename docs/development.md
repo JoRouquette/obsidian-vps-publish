@@ -104,7 +104,7 @@ The project includes specialized tasks for SSR workflows (see `.vscode/tasks.jso
 
 ## Lighthouse CI (Performance Testing)
 
-The project includes comprehensive Lighthouse CI integration for performance budget validation. It is **blocking** in CI/CD: performance regressions prevent releases.
+The project includes a Lighthouse CI integration for performance budget validation. It runs locally only: no CI job runs it.
 
 ### Quick Start
 
@@ -112,10 +112,10 @@ The project includes comprehensive Lighthouse CI integration for performance bud
 # Build the project first
 npm run build
 
-# Run Lighthouse locally (non-blocking)
+# Run Lighthouse locally (reports only)
 npm run lighthouse
 
-# Run in CI mode (blocking, fails on budget violations)
+# Run in strict mode (fails on budget violations)
 npm run lighthouse:ci
 
 # Test CSR mode instead of SSR
@@ -135,7 +135,7 @@ npm run lighthouse:verbose
 | `/test-page-with-image`              | Note with embedded image asset |
 | `/test-page-with-sections#section-2` | Deep link to anchor            |
 
-### Performance Budgets (Blocking)
+### Performance Budgets
 
 | Metric              | Threshold | Level |
 | ------------------- | --------- | ----- |
@@ -176,15 +176,7 @@ start .lighthouseci\*.html   # Windows
 
 ### CI/CD Integration
 
-The `performance` job in `.github/workflows/ci-release.yml`:
-
-1. Runs after `quality` job (lint, test, build)
-2. Uses deterministic test fixtures (no external dependencies)
-3. Runs Lighthouse against 5 pages
-4. Fails the pipeline if budgets are exceeded
-5. Uploads reports as artifacts (14-day retention)
-
-The `semantic-release` job depends on `performance`, ensuring **no release if Lighthouse fails**.
+No CI job runs Lighthouse: the `performance` job was removed from `.github/workflows/ci-release.yml`, so budgets are not checked automatically and do not block releases. Run `npm run lighthouse:ci` locally to check them.
 
 ### Nx Target
 
@@ -192,5 +184,5 @@ You can also run via Nx:
 
 ```bash
 npx nx lighthouse node                  # Local mode
-npx nx lighthouse node --configuration=ci    # CI mode (blocking)
+npx nx lighthouse node --configuration=ci    # Strict mode (fails on budget violations)
 ```
