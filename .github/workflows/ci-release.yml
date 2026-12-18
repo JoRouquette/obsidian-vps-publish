@@ -38,25 +38,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      # The Nx cache holds task results keyed by the hash of their inputs, so an unchanged
-      # project is replayed instead of rerun. Only pushes to main save it: pull requests
-      # restore the latest one and never grow the repository cache.
-      # Nx does not hash these root files as task inputs, so they are part of the cache key:
-      # changing one starts a fresh cache. Raise the version to drop every stored cache.
-      - name: Compute the Nx cache key
-        id: nx_cache
-        env:
-          ROOT_FILES_HASH: ${{ hashFiles('package-lock.json', 'nx.json', 'tsconfig.base.json', 'jest.preset.js', 'eslint.config.*', 'manifest.json') }}
-        run: echo "prefix=nx-v1-${RUNNER_OS}-node${NODE_VERSION}-${ROOT_FILES_HASH}-" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the Nx cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .nx/cache
-          key: ${{ steps.nx_cache.outputs.prefix }}${{ github.sha }}
-          restore-keys: |
-            ${{ steps.nx_cache.outputs.prefix }}
-
       - name: Lint (Nx)
         run: npm run lint
 
@@ -75,13 +56,6 @@ jobs:
       # des jest.config, pour qu'aucun seuil ne bloque la CI au départ.
       - name: Test with coverage (Nx)
         run: npm run test -- --configuration=ci --coverageThreshold='{}'
-
-      - name: Save the Nx cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: .nx/cache
-          key: ${{ steps.nx_cache.outputs.prefix }}${{ github.sha }}
 
       - name: Upload coverage reports
         uses: actions/upload-artifact@v4
