@@ -1,3 +1,9 @@
+## [6.29.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.29.0...6.29.1) (2026-12-18)
+
+### Bug Fixes
+
+* **sync:** hash the uploaded source content in the manifest ([271f340](https://github.com/JoRouquette/obsidian-vps-publish/commit/271f3408018bc5c51f1883291482fd7dcd96f579))
+
 ## [6.29.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.28.9...6.29.0) (2026-12-17)
 
 ### Features
