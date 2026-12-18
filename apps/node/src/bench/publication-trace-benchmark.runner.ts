@@ -29,7 +29,7 @@ import type {
   ResolvedAssetFile,
   SanitizationRules,
 } from '@core-domain';
-import { LogLevel, Slug } from '@core-domain';
+import { buildNoteSourceFingerprintInput, LogLevel, Slug } from '@core-domain';
 import { z } from 'zod';
 
 import { AssetsFileSystemStorage } from '../infra/filesystem/assets-file-system.storage';
@@ -693,8 +693,13 @@ async function seedExistingPublicationManifest(args: {
       sourceHash: missingHashNoteIds.has(note.noteId)
         ? undefined
         : unchangedNoteIds.has(note.noteId)
-          ? computeSourceHash(note.content)
-          : computeSourceHash(`${note.content}\n[benchmark-changed:${note.noteId}]`),
+          ? computeSourceHash(buildNoteSourceFingerprintInput(note.content, note.frontmatter))
+          : computeSourceHash(
+              buildNoteSourceFingerprintInput(
+                `${note.content}\n[benchmark-changed:${note.noteId}]`,
+                note.frontmatter
+              )
+            ),
       sourceSize: byteSize(note.content),
     })),
   };
@@ -741,7 +746,10 @@ function simulateNoteHashFilter(args: {
       continue;
     }
 
-    if (computeSourceHash(note.content) === existingHash) {
+    if (
+      computeSourceHash(buildNoteSourceFingerprintInput(note.content, note.frontmatter)) ===
+      existingHash
+    ) {
       skippedCount++;
       continue;
     }

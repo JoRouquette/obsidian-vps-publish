@@ -479,7 +479,8 @@ describe('E2E: Inter-publication Note Deduplication', () => {
     // Assert: Route is preserved and the new authoritative title is published.
     const hash2 = manifest2!.pages.find((p) => p.route === stableRoute)?.sourceHash;
     expect(hash2).toBeDefined();
-    expect(hash2).not.toBe(hash1);
+    // The hash covers the uploaded text, which the rename did not touch.
+    expect(hash2).toBe(hash1);
 
     // Title in manifest should be updated from the latest uploaded note.
     const page2 = manifest2!.pages.find((p) => p.route === stableRoute);
