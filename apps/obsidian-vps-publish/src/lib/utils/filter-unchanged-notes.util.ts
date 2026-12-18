@@ -78,9 +78,9 @@ export async function filterUnchangedNotes({
       continue;
     }
 
-    // The hash covers the frontmatter too: the server builds the same text from the note it received.
+    // The hash covers the frontmatter and the route settings too: the server builds the same text from the note it received.
     const currentHash = await hashService.computeHash(
-      buildNoteSourceFingerprintInput(note.content, note.frontmatter)
+      buildNoteSourceFingerprintInput(note.content, note.frontmatter, note)
     );
     if (currentHash === existingHash) {
       skippedCount++;

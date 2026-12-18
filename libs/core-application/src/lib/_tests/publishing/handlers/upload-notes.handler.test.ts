@@ -886,7 +886,7 @@ describe('UploadNotesHandler', () => {
       const page = saved.pages.find((p: any) => p.id === note.noteId);
       expect(page.sourceHash).toBe(
         await new NoteHashService().computeHash(
-          buildNoteSourceFingerprintInput('transformed content', note.frontmatter)
+          buildNoteSourceFingerprintInput('transformed content', note.frontmatter, note)
         )
       );
       expect(page.sourceSize).toBe(Buffer.byteLength('transformed content', 'utf8'));

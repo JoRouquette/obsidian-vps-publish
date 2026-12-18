@@ -693,11 +693,12 @@ async function seedExistingPublicationManifest(args: {
       sourceHash: missingHashNoteIds.has(note.noteId)
         ? undefined
         : unchangedNoteIds.has(note.noteId)
-          ? computeSourceHash(buildNoteSourceFingerprintInput(note.content, note.frontmatter))
+          ? computeSourceHash(buildNoteSourceFingerprintInput(note.content, note.frontmatter, note))
           : computeSourceHash(
               buildNoteSourceFingerprintInput(
                 `${note.content}\n[benchmark-changed:${note.noteId}]`,
-                note.frontmatter
+                note.frontmatter,
+                note
               )
             ),
       sourceSize: byteSize(note.content),
@@ -747,7 +748,7 @@ function simulateNoteHashFilter(args: {
     }
 
     if (
-      computeSourceHash(buildNoteSourceFingerprintInput(note.content, note.frontmatter)) ===
+      computeSourceHash(buildNoteSourceFingerprintInput(note.content, note.frontmatter, note)) ===
       existingHash
     ) {
       skippedCount++;
