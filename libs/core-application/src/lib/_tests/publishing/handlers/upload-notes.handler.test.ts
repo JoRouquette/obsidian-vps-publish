@@ -1,4 +1,5 @@
 import {
+  buildNoteSourceFingerprintInput,
   type PublishableNote,
   SessionInvalidError,
   SessionNotesStorageError,
@@ -7,6 +8,7 @@ import {
 
 import { type UploadNotesCommand } from '../../../publishing/commands/upload-notes.command';
 import { UploadNotesHandler } from '../../../publishing/handlers/upload-notes.handler';
+import { NoteHashService } from '../../../publishing/services/note-hash.service';
 
 describe('UploadNotesHandler', () => {
   let markdownRenderer: any;
@@ -840,6 +842,75 @@ describe('UploadNotesHandler', () => {
 
       const renderedManifest = markdownRenderer.render.mock.calls[0][1].manifest;
       expect(renderedManifest.pages.map((page: any) => page.id)).toEqual([note.noteId]);
+    });
+  });
+
+  describe('source fingerprints', () => {
+    function createHandler() {
+      return new UploadNotesHandler(
+        markdownRenderer,
+        contentStorage,
+        manifestStorage,
+        logger,
+        undefined,
+        undefined,
+        new NoteHashService()
+      );
+    }
+
+    it('records the provided fingerprint instead of hashing the transformed content', async () => {
+      const note = createNote({ content: 'transformed content' });
+
+      await createHandler().handle({
+        sessionId: 'session-1',
+        notes: [note],
+        sourceFingerprints: { [note.vaultPath]: { hash: 'raw-hash', size: 42 } },
+      });
+
+      const saved = manifestStorage.save.mock.calls.at(-1)[0];
+      const page = saved.pages.find((p: any) => p.id === note.noteId);
+      expect(page.sourceHash).toBe('raw-hash');
+      expect(page.sourceSize).toBe(42);
+    });
+
+    it('hashes the note content when no fingerprint exists for its vault path', async () => {
+      const note = createNote({ content: 'transformed content' });
+
+      await createHandler().handle({
+        sessionId: 'session-1',
+        notes: [note],
+        sourceFingerprints: { 'other/path.md': { hash: 'unrelated', size: 1 } },
+      });
+
+      const saved = manifestStorage.save.mock.calls.at(-1)[0];
+      const page = saved.pages.find((p: any) => p.id === note.noteId);
+      expect(page.sourceHash).toBe(
+        await new NoteHashService().computeHash(
+          buildNoteSourceFingerprintInput('transformed content', note.frontmatter)
+        )
+      );
+      expect(page.sourceSize).toBe(Buffer.byteLength('transformed content', 'utf8'));
+    });
+
+    it('records the provided fingerprint even when no hash service is configured', async () => {
+      const note = createNote({ content: 'transformed content' });
+      const handler = new UploadNotesHandler(
+        markdownRenderer,
+        contentStorage,
+        manifestStorage,
+        logger
+      );
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notes: [note],
+        sourceFingerprints: { [note.vaultPath]: { hash: 'raw-hash', size: 7 } },
+      });
+
+      const saved = manifestStorage.save.mock.calls.at(-1)[0];
+      const page = saved.pages.find((p: any) => p.id === note.noteId);
+      expect(page.sourceHash).toBe('raw-hash');
+      expect(page.sourceSize).toBe(7);
     });
   });
 });

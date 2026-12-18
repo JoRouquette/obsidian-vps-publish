@@ -15,6 +15,7 @@ import {
 } from '@core-application';
 import { NoteHashService } from '@core-application/publishing/services/note-hash.service';
 import {
+  buildNoteSourceFingerprintInput,
   type CustomIndexConfig,
   type FinalizationPhase,
   type LoggerPort,
@@ -94,6 +95,36 @@ export class SessionFinalizerService {
     }
 
     log.debug('Rebuilding session content from stored notes', { count: rawNotes.length });
+
+    // The plugin hashes the note it uploads (text and frontmatter): the manifest must record the same
+    // thing, taken before the transformations below, or no note that they touch is seen as unchanged.
+    const noteHashService = new NoteHashService();
+    const sourceFingerprints: Record<string, { hash: string; size: number }> = {};
+    for (const note of rawNotes) {
+      if (!note.vaultPath) {
+        continue;
+      }
+      if (sourceFingerprints[note.vaultPath]) {
+        log.warn('Several notes share a vault path: the last fingerprint is kept', {
+          vaultPath: note.vaultPath,
+        });
+      }
+      try {
+        sourceFingerprints[note.vaultPath] = {
+          hash: await noteHashService.computeHash(
+            buildNoteSourceFingerprintInput(note.content, note.frontmatter)
+          ),
+          size: Buffer.byteLength(note.content, 'utf8'),
+        };
+      } catch (error) {
+        // No entry: the note is hashed by the handler, and sent again by the next publication.
+        delete sourceFingerprints[note.vaultPath];
+        log.warn('The source fingerprint of a note could not be computed', {
+          vaultPath: note.vaultPath,
+          error,
+        });
+      }
+    }
 
     // STEP 1: Load session metadata
     stepStart = performance.now();
@@ -187,7 +218,6 @@ export class SessionFinalizerService {
     // STEP 8: Render markdown to HTML
     reportPhase?.('rendering_html');
     stepStart = performance.now();
-    const noteHashService = new NoteHashService();
     const renderer = new UploadNotesHandler(
       this.markdownRenderer,
       this.contentStorage,
@@ -205,6 +235,7 @@ export class SessionFinalizerService {
       notes: withLinks, // Use withLinks (has routing + resolved wikilinks)
       folderDisplayNames, // Pass folderDisplayNames from session
       existingPages,
+      sourceFingerprints,
     });
     timings.renderMarkdownToHtml = performance.now() - stepStart;
 

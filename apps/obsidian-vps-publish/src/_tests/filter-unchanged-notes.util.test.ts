@@ -1,5 +1,7 @@
 import type { PublishableNote } from '@core-domain/entities/publishable-note';
 
+import { buildNoteSourceFingerprintInput } from '@core-domain/utils/note-source-fingerprint.util';
+
 import { filterUnchangedNotes } from '../lib/utils/filter-unchanged-notes.util';
 
 function createNote(params: {
@@ -8,6 +10,7 @@ function createNote(params: {
   route: string;
   content: string;
   title?: string;
+  frontmatter?: PublishableNote['frontmatter'];
 }): PublishableNote {
   return {
     noteId: params.noteId,
@@ -15,11 +18,7 @@ function createNote(params: {
     vaultPath: params.vaultPath,
     relativePath: params.vaultPath,
     content: params.content,
-    frontmatter: {
-      flat: {},
-      nested: {},
-      tags: [],
-    },
+    frontmatter: params.frontmatter ?? { flat: {}, nested: {}, tags: [] },
     folderConfig: {
       id: 'folder-1',
       vaultFolder: 'notes',
@@ -41,6 +40,10 @@ function createNote(params: {
     assets: [],
   };
 }
+
+/** What the hash service returns for a note with this content and no frontmatter. */
+const h = (content: string) =>
+  `hash:${buildNoteSourceFingerprintInput(content, { flat: {}, nested: {}, tags: [] })}`;
 
 const hashService = {
   computeHash: jest.fn(async (content: string) => `hash:${content}`),
@@ -64,7 +67,7 @@ describe('filterUnchangedNotes', () => {
     const result = await filterUnchangedNotes({
       notes,
       existingSourceNoteHashesByVaultPath: {
-        'notes/a.md': 'hash:same',
+        'notes/a.md': h('same'),
       },
       pipelineChanged: false,
       hashService,
@@ -119,7 +122,7 @@ describe('filterUnchangedNotes', () => {
     const result = await filterUnchangedNotes({
       notes: [unchanged, changed],
       existingSourceNoteHashesByVaultPath: {
-        'notes/unchanged.md': 'hash:same',
+        'notes/unchanged.md': h('same'),
         'notes/changed.md': 'hash:old',
       },
       pipelineChanged: false,
@@ -150,7 +153,7 @@ describe('filterUnchangedNotes', () => {
     const result = await filterUnchangedNotes({
       notes: [alpha, beta],
       existingSourceNoteHashesByVaultPath: {
-        'alpha/index.md': 'hash:same',
+        'alpha/index.md': h('same'),
         'beta/index.md': 'hash:old',
       },
       pipelineChanged: false,
@@ -200,7 +203,7 @@ describe('filterUnchangedNotes', () => {
     const result = await filterUnchangedNotes({
       notes,
       existingSourceNoteHashesByVaultPath: {
-        'notes/other.md': 'hash:same',
+        'notes/other.md': h('same'),
       },
       pipelineChanged: false,
       hashService,
@@ -231,7 +234,7 @@ describe('filterUnchangedNotes', () => {
           vaultPath: 'notes/c.md',
           reason: 'hash-changed',
           size: Buffer.byteLength('new body', 'utf8'),
-          currentHash: 'hash:new body',
+          currentHash: h('new body'),
           existingHash: 'hash:old',
         },
       ]);
@@ -292,7 +295,7 @@ describe('filterUnchangedNotes', () => {
       const result = await filterUnchangedNotes({
         notes: [unchanged, changed, fresh],
         existingSourceNoteHashesByVaultPath: {
-          'notes/u.md': 'hash:same',
+          'notes/u.md': h('same'),
           'notes/c.md': 'hash:old',
         },
         pipelineChanged: false,
@@ -303,6 +306,58 @@ describe('filterUnchangedNotes', () => {
       expect(result.resentNotes[0].size).toBe(10);
       expect(result.resentNotes).toHaveLength(result.notesToUpload.length);
       expect(result.skippedCount + result.resentNotes.length).toBe(3);
+    });
+  });
+
+  describe('frontmatter', () => {
+    const published = { flat: { statut: 'brouillon' }, nested: {}, tags: ['a'] };
+
+    it('sends a note again when only its frontmatter changed', async () => {
+      const note = createNote({
+        noteId: 'a',
+        vaultPath: 'notes/a.md',
+        route: '/notes/a',
+        content: 'same',
+        frontmatter: { flat: { statut: 'publié' }, nested: {}, tags: ['a'] },
+      });
+
+      const result = await filterUnchangedNotes({
+        notes: [note],
+        existingSourceNoteHashesByVaultPath: {
+          'notes/a.md': `hash:${buildNoteSourceFingerprintInput('same', published)}`,
+        },
+        pipelineChanged: false,
+        hashService,
+      });
+
+      expect(result.notesToUpload).toEqual([note]);
+      expect(result.skippedCount).toBe(0);
+    });
+
+    it('skips a note whose text and frontmatter are unchanged, whatever the key order', async () => {
+      const note = createNote({
+        noteId: 'a',
+        vaultPath: 'notes/a.md',
+        route: '/notes/a',
+        content: 'same',
+        frontmatter: { flat: { z: 1, statut: 'brouillon' }, nested: {}, tags: ['a'] },
+      });
+
+      const result = await filterUnchangedNotes({
+        notes: [note],
+        existingSourceNoteHashesByVaultPath: {
+          'notes/a.md': `hash:${buildNoteSourceFingerprintInput('same', {
+            flat: { statut: 'brouillon', z: 1 },
+            nested: {},
+            tags: ['a'],
+          })}`,
+        },
+        pipelineChanged: false,
+        hashService,
+      });
+
+      expect(result.notesToUpload).toEqual([]);
+      expect(result.skippedCount).toBe(1);
     });
   });
 });

@@ -1,4 +1,4 @@
-import { type PublishableNote } from '@core-domain';
+import { buildNoteSourceFingerprintInput, type PublishableNote } from '@core-domain';
 
 type HashService = {
   computeHash(content: string): Promise<string>;
@@ -78,7 +78,10 @@ export async function filterUnchangedNotes({
       continue;
     }
 
-    const currentHash = await hashService.computeHash(note.content);
+    // The hash covers the frontmatter too: the server builds the same text from the note it received.
+    const currentHash = await hashService.computeHash(
+      buildNoteSourceFingerprintInput(note.content, note.frontmatter)
+    );
     if (currentHash === existingHash) {
       skippedCount++;
       continue;

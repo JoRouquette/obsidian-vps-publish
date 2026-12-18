@@ -1,5 +1,6 @@
 import {
   type AssetRef,
+  buildNoteSourceFingerprintInput,
   type LoggerPort,
   type Manifest,
   type ManifestPage,
@@ -68,6 +69,7 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
       cleanupRules,
       folderDisplayNames,
       existingPages,
+      sourceFingerprints,
     } = command;
     await this.assertSessionAcceptsUploads(sessionId);
     const notes = this.normalizeUploadedNotes(uploadedNotes);
@@ -187,9 +189,15 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
             let sourceHash: string | undefined;
             let sourceSize: number | undefined;
 
-            if (this.noteHashService && n.content) {
+            const fingerprint = sourceFingerprints?.[n.vaultPath];
+            if (fingerprint) {
+              sourceHash = fingerprint.hash;
+              sourceSize = fingerprint.size;
+            } else if (this.noteHashService && n.content) {
               try {
-                sourceHash = await this.noteHashService.computeHash(n.content);
+                sourceHash = await this.noteHashService.computeHash(
+                  buildNoteSourceFingerprintInput(n.content, n.frontmatter)
+                );
                 sourceSize = Buffer.byteLength(n.content, 'utf8');
                 logger?.debug('Computed source hash for note', {
                   route: n.routing.fullPath,
