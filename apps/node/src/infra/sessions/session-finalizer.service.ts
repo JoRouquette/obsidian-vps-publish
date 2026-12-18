@@ -115,7 +115,7 @@ export class SessionFinalizerService {
       try {
         sourceFingerprints[note.vaultPath] = {
           hash: await noteHashService.computeHash(
-            buildNoteSourceFingerprintInput(note.content, note.frontmatter)
+            buildNoteSourceFingerprintInput(note.content, note.frontmatter, note)
           ),
           size: Buffer.byteLength(note.content, 'utf8'),
         };

@@ -196,7 +196,7 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
             } else if (this.noteHashService && n.content) {
               try {
                 sourceHash = await this.noteHashService.computeHash(
-                  buildNoteSourceFingerprintInput(n.content, n.frontmatter)
+                  buildNoteSourceFingerprintInput(n.content, n.frontmatter, n)
                 );
                 sourceSize = Buffer.byteLength(n.content, 'utf8');
                 logger?.debug('Computed source hash for note', {

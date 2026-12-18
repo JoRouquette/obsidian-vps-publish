@@ -42,8 +42,12 @@ import { SessionFinalizerService } from '../infra/sessions/session-finalizer.ser
 const sha256 = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
 /** What the plugin hashes for a note it uploads. */
-const pluginHash = (note: { content: string; frontmatter: any }): string =>
-  sha256(buildNoteSourceFingerprintInput(note.content, note.frontmatter));
+const pluginHash = (note: {
+  content: string;
+  frontmatter: any;
+  relativePath: string;
+  folderConfig: any;
+}): string => sha256(buildNoteSourceFingerprintInput(note.content, note.frontmatter, note));
 
 /**
  * Mirrors the plugin filter: a note is skipped when its fingerprint hash equals the one
@@ -51,7 +55,13 @@ const pluginHash = (note: { content: string; frontmatter: any }): string =>
  * so its code cannot be imported here; its own tests cover the filter itself).
  */
 const simulatePluginFilter = (
-  notes: Array<{ vaultPath: string; content: string; frontmatter: any }>,
+  notes: Array<{
+    vaultPath: string;
+    content: string;
+    frontmatter: any;
+    relativePath: string;
+    folderConfig: any;
+  }>,
   existing: Readonly<Record<string, string>> | undefined
 ) => {
   const notesToUpload = notes.filter((note) => existing?.[note.vaultPath] !== pluginHash(note));
@@ -319,5 +329,56 @@ describe('Manifest source hash of the uploaded content', () => {
     expect((await run(editedContent)).notesToUpload.map((note) => note.vaultPath)).toEqual([
       notes[0].vaultPath,
     ]);
+  });
+
+  it('sends back the notes of a folder whose route base changed, and publishes them at the new route', async () => {
+    const env = await createEnvironment();
+    const notes = await buildTransformedNotes();
+    await publish(env, notes);
+
+    const next = await env.createSessionHandler.handle({
+      notesPlanned: notes.length,
+      assetsPlanned: 0,
+      batchConfig: { maxBytesPerRequest: 1024 * 1024 },
+      ignoreRules: deterministicTransformParityIgnoreRules,
+      pipelineSignature,
+    });
+    const moved = notes.map((note, index) =>
+      index === 0
+        ? { ...note, folderConfig: { ...note.folderConfig, routeBase: '/nouvelle-base' } }
+        : note
+    );
+    const { notesToUpload } = simulatePluginFilter(moved, next.existingSourceNoteHashesByVaultPath);
+    expect(notesToUpload.map((note) => note.vaultPath)).toEqual([notes[0].vaultPath]);
+
+    await publish(env, moved);
+
+    const manifest = await env.manifestFileSystem.load();
+    const page = manifest?.pages.find((entry) => entry.vaultPath === notes[0].vaultPath);
+    expect(page?.route.startsWith('/nouvelle-base')).toBe(true);
+    const sibling = manifest?.pages.find((entry) => entry.vaultPath === notes[1].vaultPath);
+    expect(sibling?.route.startsWith('/nouvelle-base')).toBe(false);
+  });
+
+  it('sends back a note whose folder now ignores a cleanup rule', async () => {
+    const env = await createEnvironment();
+    const notes = await buildTransformedNotes();
+    await publish(env, notes);
+
+    const next = await env.createSessionHandler.handle({
+      notesPlanned: notes.length,
+      assetsPlanned: 0,
+      batchConfig: { maxBytesPerRequest: 1024 * 1024 },
+      ignoreRules: deterministicTransformParityIgnoreRules,
+      pipelineSignature,
+    });
+    const changed = notes.map((note) => ({
+      ...note,
+      folderConfig: { ...note.folderConfig, ignoredCleanupRuleIds: ['some-rule'] },
+    }));
+
+    expect(
+      simulatePluginFilter(changed, next.existingSourceNoteHashesByVaultPath).notesToUpload
+    ).toHaveLength(notes.length);
   });
 });
