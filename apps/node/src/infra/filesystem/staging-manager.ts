@@ -524,6 +524,11 @@ export class StagingManager {
     return pages.filter((page) => !page.vaultPath || inVault.has(page.vaultPath));
   }
 
+  /** Every page of the published manifest (empty when nothing is published yet). */
+  async loadAllProductionPages(): Promise<ManifestPage[]> {
+    const manifest = await this.loadManifestFromProduction();
+    return manifest?.pages ?? [];
+  }
   /**
    * Loads manifest from production content root
    * Used for inter-publication note deduplication and manifest merge

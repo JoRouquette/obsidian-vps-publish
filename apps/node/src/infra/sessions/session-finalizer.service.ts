@@ -20,12 +20,15 @@ import {
   type FinalizationPhase,
   type LoggerPort,
   LogLevel,
+  type ManifestPage,
 } from '@core-domain';
 import { load } from 'cheerio';
 
 import { type StagingManager } from '../filesystem/staging-manager';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
+import { resolveWithinRoot } from '../utils/path-utils.util';
 import { buildFolderDisplayNamesFromPublishedNotes } from './folder-display-names-from-notes.util';
+import { selectSkippedPagesWithStaleLinks } from './select-stale-link-pages.util';
 import {
   replaceAssetPathsInHtmlFiles,
   replaceAssetPathsInManifestPages,
@@ -362,10 +365,17 @@ export class SessionFinalizerService {
       stepStart = performance.now();
       const contentRoot = this.stagingManager.contentStagingPath(sessionId);
       const linkValidator = new ValidateLinksService(this.logger);
-      const linkTargetPages = [
-        ...manifest.pages,
-        ...selectUnchangedProductionPages(manifest.pages, existingPages),
-      ];
+      const keptProductionPages = selectUnchangedProductionPages(manifest.pages, existingPages);
+      const linkTargetPages = [...manifest.pages, ...keptProductionPages];
+      await this.stageSkippedPagesWithStaleLinks({
+        contentRoot,
+        baseRevision: session?.baseRevision,
+        stagedPages: manifest.pages,
+        keptProductionPages,
+        linkTargetPages,
+        folderDisplayNames: manifest.folderDisplayNames,
+        log,
+      });
       const validationResult = await linkValidator.validateAllLinks(contentRoot, {
         ...manifest,
         pages: linkTargetPages,
@@ -686,6 +696,79 @@ export class SessionFinalizerService {
     return $.html();
   }
 
+  /**
+   * Copies into the staging the published pages that the session does not render but whose links
+   * went stale (see selectSkippedPagesWithStaleLinks), so that the link validation fixes them and
+   * the promotion publishes the result. A failure leaves those pages as they are published.
+   */
+  private async stageSkippedPagesWithStaleLinks(args: {
+    contentRoot: string;
+    baseRevision: unknown;
+    stagedPages: readonly ManifestPage[];
+    keptProductionPages: readonly ManifestPage[];
+    linkTargetPages: ManifestPage[];
+    folderDisplayNames?: Record<string, string>;
+    log: LoggerPort;
+  }): Promise<void> {
+    // Without a base revision the promotion cannot detect a concurrent publication: copying a
+    // published page then risks overwriting a newer one.
+    if (args.baseRevision === undefined) {
+      return;
+    }
+    try {
+      const productionRoot = this.stagingManager.contentRootPath;
+      const segmentsOf = (page: ManifestPage): string[] => {
+        const route = page.route.replace(/^\/+|\/+$/g, '');
+        const segments = route ? route.split('/') : [page.slug.value];
+        if (segments.some((segment) => segment === '..' || segment === '.' || segment === '')) {
+          throw new Error(`Unsafe route: ${page.route}`);
+        }
+        segments[segments.length - 1] = `${segments[segments.length - 1]}.html`;
+        return segments;
+      };
+      const stalePages = await selectSkippedPagesWithStaleLinks({
+        stagedPages: args.stagedPages,
+        productionPages: await this.stagingManager.loadAllProductionPages(),
+        keptProductionPages: args.keptProductionPages,
+        linkTargetPages: args.linkTargetPages,
+        folderDisplayNames: args.folderDisplayNames,
+        readHtml: (page) => {
+          try {
+            return fs
+              .readFile(resolveWithinRoot(productionRoot, ...segmentsOf(page)), 'utf-8')
+              .catch(() => undefined);
+          } catch {
+            return Promise.resolve(undefined);
+          }
+        },
+      });
+
+      let copied = 0;
+      for (const page of stalePages) {
+        try {
+          const segments = segmentsOf(page);
+          const destination = resolveWithinRoot(args.contentRoot, ...segments);
+          await fs.mkdir(path.dirname(destination), { recursive: true });
+          await fs.copyFile(resolveWithinRoot(productionRoot, ...segments), destination);
+          copied++;
+        } catch (error) {
+          args.log.warn('A skipped page with stale links could not be staged: it keeps its links', {
+            route: page.route,
+            error,
+          });
+        }
+      }
+      if (copied > 0) {
+        args.log.info('Skipped pages with stale links staged for link validation', {
+          count: copied,
+        });
+      }
+    } catch (error) {
+      args.log.warn('Skipped pages with stale links could not be staged: they keep their links', {
+        error,
+      });
+    }
+  }
   /**
    * Convert markdown links to .md files into wikilink syntax.
    * [text](file.md) → [[file|text]]
