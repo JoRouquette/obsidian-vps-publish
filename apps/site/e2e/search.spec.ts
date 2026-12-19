@@ -1,4 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+/** The topbar search bar, which navigates to /search?q=..., is hidden under 768 px. */
+function hasTopbarSearch(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 0) > 768;
+}
 
 test.describe('Search Page', () => {
   test.beforeEach(async ({ page }) => {
@@ -49,7 +54,10 @@ test.describe('Search Page', () => {
 
     // With no results, the search-results div may not exist (conditional rendering)
     // The page should still be functional without crashing
-    await expect(page).toHaveURL('/search');
+    // The topbar search (hidden under 768 px) reflects the query in the URL (/search?q=...)
+    if (hasTopbarSearch(page)) {
+      await expect(page).toHaveURL(/\/search\?q=xyzzyzqqqnonexistent/);
+    }
     await expect(page.locator('body')).toBeVisible();
   });
 
@@ -57,6 +65,10 @@ test.describe('Search Page', () => {
     const searchInput = page.getByRole('searchbox', { name: /rechercher/i }).first();
 
     await searchInput.fill('example query');
+    // Wait for the query to be reflected in the URL so the input is not resynced afterwards
+    if (hasTopbarSearch(page)) {
+      await expect(page).toHaveURL(/q=example/);
+    }
     await expect(searchInput).toHaveValue('example query');
 
     // Look for clear button (if exists in UI)

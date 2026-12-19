@@ -275,98 +275,17 @@ test.describe('Navigation and shell layout behavior', () => {
     expect(metrics.buttonWidth).toBeGreaterThanOrEqual(metrics.actionsWidth - 2);
   });
 
-  test('admin keeps its distinct hero and panel treatment even in the disabled dashboard state', async ({
+  test('admin redirects to the home page when the admin dashboard is disabled', async ({
     page,
   }) => {
+    // adminDashboardEnabledGuard sends /admin back to / unless ADMIN_* enables the dashboard
+    // (the E2E server must not inherit ADMIN_API_PATH / ADMIN_*_HASH from the environment)
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/admin');
     await page.waitForLoadState('domcontentloaded');
 
-    await expect(page.locator('.admin-page .hero')).toBeVisible();
-    await expect(page.locator('.admin-page .panel.empty')).toBeVisible();
-
-    const metrics = await page.evaluate(() => {
-      const routeRoot = document.querySelector('.admin-page') as HTMLElement | null;
-      const hero = document.querySelector('.admin-page .hero') as HTMLElement | null;
-      const panel = document.querySelector('.admin-page .panel.empty') as HTMLElement | null;
-
-      if (!routeRoot || !hero || !panel) {
-        throw new Error('Admin route fixture is missing required nodes');
-      }
-
-      const routeStyle = getComputedStyle(routeRoot);
-      const heroStyle = getComputedStyle(hero);
-      const panelStyle = getComputedStyle(panel);
-      const routeRect = routeRoot.getBoundingClientRect();
-      const panelRect = panel.getBoundingClientRect();
-
-      return {
-        routeGap: Number.parseFloat(routeStyle.rowGap || routeStyle.gap),
-        heroBackgroundImage: heroStyle.backgroundImage,
-        heroRadius: Number.parseFloat(heroStyle.borderTopLeftRadius),
-        panelBackgroundColor: panelStyle.backgroundColor,
-        panelRadius: Number.parseFloat(panelStyle.borderTopLeftRadius),
-        panelWidth: panelRect.width,
-        routeWidth: routeRect.width,
-      };
-    });
-
-    expect(metrics.routeGap).toBeGreaterThan(0);
-    expect(metrics.heroBackgroundImage).not.toBe('none');
-    expect(metrics.heroRadius).toBeGreaterThan(0);
-    expect(metrics.panelBackgroundColor).not.toBe('rgba(0, 0, 0, 0)');
-    expect(metrics.panelRadius).toBeGreaterThan(0);
-    expect(metrics.panelWidth).toBeLessThanOrEqual(metrics.routeWidth + 1);
-  });
-
-  test('admin None-encapsulated generic classes do not leak onto later routes without the admin root', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/admin');
-    await page.waitForLoadState('domcontentloaded');
-    await expect(page.locator('.admin-page .panel.empty')).toBeVisible();
-
-    const adminPanelStyle = await page.evaluate(() => {
-      const panel = document.querySelector('.admin-page .panel.empty') as HTMLElement | null;
-      if (!panel) {
-        throw new Error('Admin panel fixture is missing');
-      }
-
-      const style = getComputedStyle(panel);
-      return {
-        backgroundColor: style.backgroundColor,
-        borderRadius: style.borderTopLeftRadius,
-        paddingTop: style.paddingTop,
-      };
-    });
-
-    await page.goto('/search');
-    await page.waitForLoadState('domcontentloaded');
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/');
     await expect(page.locator('.admin-page')).toHaveCount(0);
-
-    const probeStyle = await page.evaluate(() => {
-      const probe = document.createElement('div');
-      probe.className = 'panel';
-      probe.textContent = 'leak probe';
-      document.body.appendChild(probe);
-
-      const style = getComputedStyle(probe);
-      const result = {
-        backgroundColor: style.backgroundColor,
-        borderRadius: style.borderTopLeftRadius,
-        paddingTop: style.paddingTop,
-      };
-
-      probe.remove();
-      return result;
-    });
-
-    expect(probeStyle.backgroundColor).not.toBe(adminPanelStyle.backgroundColor);
-    expect(probeStyle.borderRadius).not.toBe(adminPanelStyle.borderRadius);
-    expect(probeStyle.paddingTop).not.toBe(adminPanelStyle.paddingTop);
-    expect(probeStyle.backgroundColor).toBe('rgba(0, 0, 0, 0)');
-    expect(probeStyle.paddingTop).toBe('0px');
   });
 
   test('mobile search overlay and drawer stay bounded rounded panels instead of edge-to-edge sheets', async ({

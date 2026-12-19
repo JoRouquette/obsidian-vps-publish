@@ -1,4 +1,4 @@
-import { expect, test, Page } from '@playwright/test';
+import { expect, test, Locator, Page } from '@playwright/test';
 
 /**
  * Helper to ensure vault explorer is visible.
@@ -8,17 +8,38 @@ import { expect, test, Page } from '@playwright/test';
 async function ensureVaultExplorerOpen(page: Page) {
   const vaultExplorer = page.locator('[data-testid="vault-explorer"]');
 
-  // Check if already visible (desktop mode)
+  await vaultExplorer.waitFor({ state: 'attached' });
+
+  // Already on screen (desktop mode). On mobile the drawer is always "visible" for Playwright
+  // but sits off-canvas (translateX(-100%)), so check the viewport instead.
   if (await vaultExplorer.isVisible()) {
-    return;
+    const onScreen = await vaultExplorer.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.right > 0 && rect.left < window.innerWidth;
+    });
+    if (onScreen) {
+      return;
+    }
   }
 
-  // Mobile mode: click burger button
+  // Mobile mode: click burger button, then wait for the drawer to finish sliding in
   const menuButton = page.getByRole('button', { name: /ouvrir le menu/i });
-  if (await menuButton.isVisible()) {
-    await menuButton.click();
-    await expect(vaultExplorer).toBeVisible();
-  }
+  await expect(menuButton).toBeVisible();
+  await menuButton.click();
+  await expectDrawerOpen(vaultExplorer);
+}
+
+/** Wait until the off-canvas drawer is fully slid in (its transition lasts 300 ms). */
+async function expectDrawerOpen(vaultExplorer: Locator) {
+  await expect(vaultExplorer).toBeInViewport();
+  await expect
+    .poll(async () => (await vaultExplorer.boundingBox())?.x ?? -1)
+    .toBeGreaterThanOrEqual(0);
+}
+
+/** Search field of the explorer itself: the topbar has another one, hidden on mobile. */
+function explorerSearchInput(page: Page) {
+  return page.locator('[data-testid="vault-explorer"] .search-field input[type="search"]').first();
 }
 
 test.describe('Vault Explorer', () => {
@@ -47,7 +68,7 @@ test.describe('Vault Explorer', () => {
 
     // Open menu
     await menuButton.click();
-    await expect(vaultExplorer).toBeVisible();
+    await expectDrawerOpen(vaultExplorer);
 
     // Close menu (use the close button inside the menu)
     const closeButton = page.getByRole('button', { name: /fermer le menu/i });
@@ -55,7 +76,8 @@ test.describe('Vault Explorer', () => {
 
     // Wait for animation and state change to complete
     // Use Playwright's auto-retrying assertion instead of manual checks
-    await expect(vaultExplorer).toBeHidden({ timeout: 5000 });
+    // The closed drawer is translated off-canvas, not display:none, so it is never "hidden"
+    await expect(vaultExplorer).not.toBeInViewport({ timeout: 5000 });
   });
 
   test('should display folder structure', async ({ page }) => {
@@ -63,6 +85,11 @@ test.describe('Vault Explorer', () => {
 
     // Wait for vault explorer to load
     await page.waitForSelector('[data-testid="vault-explorer"]');
+
+    // Wait for the tree to render its first node before counting
+    await expect(
+      page.locator('[data-testid^="folder-"], [data-testid^="page-"]').first()
+    ).toBeAttached({ timeout: 10000 });
 
     // Should have at least root folders or pages
     const folders = page.locator('[data-testid^="folder-"]');
@@ -195,7 +222,7 @@ test.describe('Vault Explorer', () => {
     await page.waitForSelector('[data-testid="vault-explorer"]');
 
     // Locate the search input
-    const searchInput = page.locator('.search-field input[type="search"]').first();
+    const searchInput = explorerSearchInput(page);
     await expect(searchInput).toBeVisible();
 
     // Type a search query
@@ -206,7 +233,9 @@ test.describe('Vault Explorer', () => {
     await expect(searchInput).toHaveValue('test-query');
 
     // Clear button should appear
-    const clearButton = page.locator('.search-field button[aria-label="Effacer la recherche"]');
+    const clearButton = page.locator(
+      '[data-testid="vault-explorer"] .search-field button[aria-label="Effacer la recherche"]'
+    );
     await expect(clearButton).toBeVisible();
 
     // Click clear button
@@ -243,7 +272,7 @@ test.describe('Vault Explorer', () => {
     // Type a search query that matches a parent folder name but NOT the files inside
     // Example: searching for "mecaniques" should only show folders/files named "mecaniques",
     // NOT files like "combats.md" that are inside the "_Mecaniques" folder
-    const searchInput = page.locator('.search-field input[type="search"]').first();
+    const searchInput = explorerSearchInput(page);
     await searchInput.fill('mecaniques');
 
     // Wait for debounce + filtering
@@ -273,7 +302,7 @@ test.describe('Vault Explorer', () => {
 
     await page.waitForSelector('[data-testid="vault-explorer"]');
 
-    const searchInput = page.locator('.search-field input[type="search"]').first();
+    const searchInput = explorerSearchInput(page);
 
     // Search for a specific filename (adjust based on actual test data)
     // Using "combats" as an example - if file "Combats.md" exists, it should match
@@ -315,7 +344,7 @@ test.describe('Vault Explorer', () => {
 
     await page.waitForSelector('[data-testid="vault-explorer"]');
 
-    const searchInput = page.locator('.search-field input[type="search"]').first();
+    const searchInput = explorerSearchInput(page);
 
     // Search for a term that might appear in titles or tags but not in filenames
     // For example, if a file is named "01_renvois.md" but has title "Renvois et Références"
@@ -345,7 +374,7 @@ test.describe('Vault Explorer', () => {
 
     await page.waitForSelector('[data-testid="vault-explorer"]');
 
-    const searchInput = page.locator('.search-field input[type="search"]').first();
+    const searchInput = explorerSearchInput(page);
     const resultCount = page.locator('.result-count');
     const noResultMessage = page.locator('.empty-state .title');
 

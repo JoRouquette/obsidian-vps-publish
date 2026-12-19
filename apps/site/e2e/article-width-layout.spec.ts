@@ -67,6 +67,9 @@ async function measureArticleLayout(page: Page, url: string, articleSelector: st
 
     const article = page.locator(articleSelector);
     await expect(article).toBeVisible();
+    // Web fonts change the width of the "ch" unit and only load once text is rendered,
+    // so wait for them after the article is on screen, right before measuring
+    await page.evaluate(() => document.fonts.ready);
     await expect(page.locator('[data-testid="layout-heading"]')).toBeVisible();
     await expect(page.locator('[data-testid="layout-prose"]')).toBeVisible();
     await expect(page.locator('[data-testid="layout-list"]')).toBeVisible();
@@ -174,9 +177,36 @@ async function measureArticleLayout(page: Page, url: string, articleSelector: st
     }, articleSelector);
 
     results.push({ breakpoint: breakpoint.name, metrics });
+
+    // Temporary diagnostic (CI only, to remove once the width drift is explained)
+    if (process.env['CI']) {
+      await logWidthDiagnostic(page, breakpoint, metrics).catch(() => undefined);
+    }
   }
 
   return results;
+}
+
+async function logWidthDiagnostic(page: Page, breakpoint: Breakpoint, metrics: LayoutMetrics) {
+  const diagnostic = await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    const markdownBody = document.querySelector('.markdown-body') as HTMLElement | null;
+    return {
+      layoutContentMax: root.getPropertyValue('--layout-content-max').trim(),
+      pageMax: markdownBody ? getComputedStyle(markdownBody).maxWidth : null,
+      bodyFont: getComputedStyle(document.body).fontFamily,
+      fonts: (() => {
+        const faces: string[] = [];
+        document.fonts.forEach((font) => faces.push(`${font.family}:${font.status}`));
+        return faces;
+      })(),
+      sidebarWidth: document.querySelector('.sidebar')?.getBoundingClientRect().width ?? null,
+    };
+  });
+  console.log(
+    `[e2e-width] ${breakpoint.name} ${breakpoint.width}px pageWidth=${metrics.pageWidth} ` +
+      `proseWidth=${metrics.proseWidth} ${JSON.stringify(diagnostic)}`
+  );
 }
 
 function railCenter(rail: { left: number; right: number }) {
