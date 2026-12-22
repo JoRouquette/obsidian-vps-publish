@@ -39,6 +39,27 @@ export interface ParsedInternalHref {
 
 const INTERNAL_URL_BASE = 'https://internal.local';
 
+const MAX_MEMOIZED_KEYS = 50_000;
+
+/**
+ * Resolving one link derives the lookup keys of every page. These derivations only depend on their
+ * input string, so their results are kept. The cache is emptied when full to bound memory.
+ */
+function memoizeKey(derive: (value: string) => string): (value: string) => string {
+  const cache = new Map<string, string>();
+  return (value) => {
+    let key = cache.get(value);
+    if (key === undefined) {
+      key = derive(value);
+      if (cache.size >= MAX_MEMOIZED_KEYS) {
+        cache.clear();
+      }
+      cache.set(value, key);
+    }
+    return key;
+  };
+}
+
 function safeDecodeURIComponent(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -59,16 +80,16 @@ function stripMarkdownExtension(value: string): string {
   return value.replace(/\.md$/i, '');
 }
 
-function normalizePath(value: string): string {
-  return safeDecodeURIComponent(value)
+const normalizePath = memoizeKey((value) =>
+  safeDecodeURIComponent(value)
     .replace(/\\/g, '/')
     .replace(/(^|\/)\.\//g, '$1')
     .replace(/\/{2,}/g, '/')
     .replace(/^\/+|\/+$/g, '')
-    .trim();
-}
+    .trim()
+);
 
-function normalizeKey(value: string): string {
+const normalizeKey = memoizeKey((value) => {
   const normalized = normalizePath(stripMarkdownExtension(value));
   if (!normalized) {
     return '';
@@ -78,18 +99,18 @@ function normalizeKey(value: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
-}
+});
 
-function slugifyLookupKey(value: string): string {
-  return value
+const slugifyLookupKey = memoizeKey((value) =>
+  value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9\s]/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
     .toLowerCase()
-    .replace(/\s/g, '-');
-}
+    .replace(/\s/g, '-')
+);
 
 function slugifyHeadingFragment(value: string): string {
   return value
