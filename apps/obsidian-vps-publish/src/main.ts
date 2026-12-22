@@ -67,6 +67,7 @@ import { SessionApiClient } from './lib/services/session-api.client';
 import { ObsidianVpsPublishSettingTab } from './lib/setting-tab.view';
 import type { PluginSettings } from './lib/settings/plugin-settings.type';
 import { enrichCleanupRules } from './lib/utils/create-default-folder-config.util';
+import { resolveDebugTraces } from './lib/utils/debug-traces';
 import { filterUnchangedNotes, type ResentNoteInfo } from './lib/utils/filter-unchanged-notes.util';
 import { RequestUrlResponseMapper } from './lib/utils/http-response-status.mapper';
 import { insertNoPublishingMarker } from './lib/utils/insert-no-publishing-marker.util';
@@ -205,7 +206,10 @@ function withDecryptedApiKeys(settings: PluginSettings): PluginSettings {
   return cloned;
 }
 
-type PublishExecutionOptions = PublishConfirmOptions;
+type PublishExecutionOptions = PublishConfirmOptions & {
+  /** Set by the debug command: every trace is on for this publication only. */
+  forceDebugTraces?: boolean;
+};
 
 const DEFAULT_PUBLISH_OPTIONS: PublishExecutionOptions = {
   deduplicationEnabled: true,
@@ -278,18 +282,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
           this.app,
           this.settings.vpsConfigs,
           async (vps) => {
-            // Enable the debug flags only once the VPS is chosen (a modal may delay the choice)
-            // and keep them until the whole publication is over.
-            const originalPerfDebug = this.settings.enablePerformanceDebug;
-            const originalBgThrottleDebug = this.settings.enableBackgroundThrottleDebug;
-            this.settings.enablePerformanceDebug = true;
-            this.settings.enableBackgroundThrottleDebug = true;
-            try {
-              await this.uploadToVps(vps);
-            } finally {
-              this.settings.enablePerformanceDebug = originalPerfDebug;
-              this.settings.enableBackgroundThrottleDebug = originalBgThrottleDebug;
-            }
+            await this.uploadToVps(vps, { ...DEFAULT_PUBLISH_OPTIONS, forceDebugTraces: true });
           },
           t
         );
@@ -682,8 +675,9 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
     const runLogger = scopedLogger.child({ uploadRunId });
 
     // Enable performance debug mode if configured
-    const enablePerfDebug = settings.enablePerformanceDebug ?? false;
-    const enableBgThrottleDebug = settings.enableBackgroundThrottleDebug ?? false;
+    const debugTraces = resolveDebugTraces(settings, options.forceDebugTraces);
+    const enablePerfDebug = debugTraces.performance;
+    const enableBgThrottleDebug = debugTraces.backgroundThrottle;
 
     // Initialize publishing trace service
     const trace = new PublishingTraceService(uploadRunId, runLogger);

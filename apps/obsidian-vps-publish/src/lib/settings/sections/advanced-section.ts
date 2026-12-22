@@ -64,6 +64,17 @@ export function renderAdvancedContent(root: HTMLElement, ctx: SettingsViewContex
         });
     });
 
+  new Setting(inner)
+    .setName(t.settings.advanced.throttleMonitorLabel)
+    .setDesc(t.settings.advanced.throttleMonitorDescription)
+    .addToggle((toggle) => {
+      toggle.setValue(settings.enableBackgroundThrottleDebug ?? false).onChange((checked) => {
+        settings.enableBackgroundThrottleDebug = checked;
+        logger.debug('Background throttle monitoring toggled', { checked });
+        void ctx.save();
+      });
+    });
+
   renderCalloutSnippets(inner, ctx);
   renderCleanupSetting(inner, ctx);
 }

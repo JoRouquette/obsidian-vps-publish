@@ -388,6 +388,8 @@ export type AdvancedTranslations = {
   title: string;
   logLevelLabel: string;
   logLevelDescription: string;
+  throttleMonitorLabel: string;
+  throttleMonitorDescription: string;
   logLevelDebug: string;
   logLevelInfo: string;
   logLevelWarn: string;
@@ -748,6 +750,9 @@ export const en: Translations = {
       title: 'Advanced settings',
       logLevelLabel: 'Log level',
       logLevelDescription: 'From debug (verbose) to warning (default). Applied immediately.',
+      throttleMonitorLabel: 'Monitor background slowdown',
+      throttleMonitorDescription:
+        'While publishing, logs the stalls of the window, mostly when it is in the background, and adds a summary to the result. For visibility and focus changes, set the log level to debug and show verbose messages in the console.',
       logLevelDebug: 'Debug (verbose)',
       logLevelInfo: 'Info',
       logLevelWarn: 'Warning (default)',
@@ -1347,6 +1352,9 @@ export const fr: Translations = {
       title: 'Paramètres avancés',
       logLevelLabel: 'Niveau de log',
       logLevelDescription: 'De debug (verbeux) a warning (par defaut). Applique immediatement.',
+      throttleMonitorLabel: 'Surveiller le ralentissement en arrière-plan',
+      throttleMonitorDescription:
+        'Pendant la publication, note les blocages de la fenêtre, surtout en arrière-plan, et ajoute un bilan au résultat. Pour voir les changements de visibilité et de focus, passez le niveau de log sur debug et affichez les messages détaillés de la console.',
       logLevelDebug: 'Debug (tres verbeux)',
       logLevelInfo: 'Info',
       logLevelWarn: 'Warning (défaut)',
