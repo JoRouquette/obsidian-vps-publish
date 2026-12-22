@@ -1,3 +1,10 @@
+## [6.30.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.30.0...6.30.1) (2026-12-22)
+
+### Bug Fixes
+
+* **node:** keep redirects on an incremental publication ([fff50ad](https://github.com/JoRouquette/obsidian-vps-publish/commit/fff50ad6eee5f64259779d5b54a8fb93fb15f5ee))
+* **plugin:** correct the publication result modal ([5eb8f18](https://github.com/JoRouquette/obsidian-vps-publish/commit/5eb8f18527ac4ef7bdf64e25786976230ba432c0))
+
 ## [6.30.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.29.2...6.30.0) (2026-12-22)
 
 ### Features
