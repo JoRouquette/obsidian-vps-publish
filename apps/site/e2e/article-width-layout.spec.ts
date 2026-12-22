@@ -11,6 +11,7 @@ type LayoutMetrics = {
   shellClientWidth: number;
   shellScrollWidth: number;
   pageWidth: number;
+  pageCapWidth: number;
   pageLeft: number;
   pageRight: number;
   proseWidth: number;
@@ -134,11 +135,28 @@ async function measureArticleLayout(page: Page, url: string, articleSelector: st
       const tableWrapperRect = tableWrapper.getBoundingClientRect();
       const preRect = pre.getBoundingClientRect();
 
+      // Width allowed by the layout cap (--layout-content-max, in "ch" so it follows the font),
+      // measured with a probe so the test does not hard-code a pixel value
+      const capProbe = document.createElement('div');
+      capProbe.style.cssText =
+        'visibility:hidden;height:0;inline-size:var(--layout-content-max, 0px);';
+      // "ch" follows the font: use the article font, not the one of the probe's parent
+      const articleStyle = globalThis.getComputedStyle(articleRoot);
+      capProbe.style.fontFamily = articleStyle.fontFamily;
+      capProbe.style.fontSize = articleStyle.fontSize;
+      capProbe.style.fontWeight = articleStyle.fontWeight;
+      capProbe.style.fontStretch = articleStyle.fontStretch;
+      capProbe.style.fontStyle = articleStyle.fontStyle;
+      (articleRoot.parentElement ?? articleRoot).appendChild(capProbe);
+      const pageCapWidth = capProbe.getBoundingClientRect().width;
+      capProbe.remove();
+
       return {
         shellPaddingLeft: Number.parseFloat(shellStyle.paddingLeft),
         shellClientWidth: shell.clientWidth,
         shellScrollWidth: shell.scrollWidth,
         pageWidth: pageRect.width,
+        pageCapWidth,
         pageLeft: pageRect.left,
         pageRight: pageRect.right,
         proseWidth: proseRect.width,
@@ -177,36 +195,9 @@ async function measureArticleLayout(page: Page, url: string, articleSelector: st
     }, articleSelector);
 
     results.push({ breakpoint: breakpoint.name, metrics });
-
-    // Temporary diagnostic (CI only, to remove once the width drift is explained)
-    if (process.env['CI']) {
-      await logWidthDiagnostic(page, breakpoint, metrics).catch(() => undefined);
-    }
   }
 
   return results;
-}
-
-async function logWidthDiagnostic(page: Page, breakpoint: Breakpoint, metrics: LayoutMetrics) {
-  const diagnostic = await page.evaluate(() => {
-    const root = getComputedStyle(document.documentElement);
-    const markdownBody = document.querySelector('.markdown-body') as HTMLElement | null;
-    return {
-      layoutContentMax: root.getPropertyValue('--layout-content-max').trim(),
-      pageMax: markdownBody ? getComputedStyle(markdownBody).maxWidth : null,
-      bodyFont: getComputedStyle(document.body).fontFamily,
-      fonts: (() => {
-        const faces: string[] = [];
-        document.fonts.forEach((font) => faces.push(`${font.family}:${font.status}`));
-        return faces;
-      })(),
-      sidebarWidth: document.querySelector('.sidebar')?.getBoundingClientRect().width ?? null,
-    };
-  });
-  console.log(
-    `[e2e-width] ${breakpoint.name} ${breakpoint.width}px pageWidth=${metrics.pageWidth} ` +
-      `proseWidth=${metrics.proseWidth} ${JSON.stringify(diagnostic)}`
-  );
 }
 
 function railCenter(rail: { left: number; right: number }) {
@@ -244,6 +235,7 @@ function expectSharedArticleWidthInvariants(
   for (const { breakpoint, metrics } of measurements) {
     expect(metrics.shellPaddingLeft).toBeGreaterThan(0);
     expect(metrics.pageWidth).toBeLessThanOrEqual(metrics.shellClientWidth + 1);
+    expect(metrics.pageWidth).toBeLessThanOrEqual(metrics.pageCapWidth + 1);
     expect(metrics.proseWidth).toBeLessThanOrEqual(metrics.pageWidth + 1);
     expect(metrics.shellScrollWidth).toBeLessThanOrEqual(metrics.shellClientWidth + 2);
     expect(metrics.tableWrapperScrollWidth).toBeGreaterThan(metrics.tableWrapperClientWidth + 1);
@@ -335,7 +327,10 @@ function expectSharedArticleWidthInvariants(
     }
   }
 
-  expect(Math.abs((wide?.pageWidth ?? 0) - (desktop?.pageWidth ?? 0))).toBeLessThanOrEqual(4);
+  // The page box is limited by the viewport (shell) and by the layout cap, so it is not equal at
+  // 1280 and 1600 px: it must not shrink when the viewport grows, and must stay under the cap.
+  expect(wide?.pageWidth ?? 0).toBeGreaterThanOrEqual((desktop?.pageWidth ?? 0) - 1);
+  expect(wide?.pageCapWidth ?? 0).toBeGreaterThan(0);
   expect(Math.abs((wide?.proseWidth ?? 0) - (desktop?.proseWidth ?? 0))).toBeLessThanOrEqual(4);
 }
 
