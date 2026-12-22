@@ -151,7 +151,7 @@ export function formatPublishingStats(
 /**
  * Format duration in human-readable format
  */
-function formatDuration(
+export function formatDuration(
   ms: number,
   t?: { completedInSeconds: string; completedInMinutes: string }
 ): string {

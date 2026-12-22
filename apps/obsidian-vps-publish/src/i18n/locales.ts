@@ -24,6 +24,20 @@ type NoticeTranslations = {
   settingsMigrationWarnings: string;
 };
 
+type PublishResultTranslations = {
+  published: string;
+  publishedWithIssues: string;
+  failed: string;
+  notesSent: string;
+  notesDeleted: string;
+  attachments: string;
+  diagnostics: string;
+  extensionMismatch: string;
+  missing: string;
+  rejected: string;
+  close: string;
+};
+
 type PublishingStatsTranslations = {
   summary: string;
   separator: string;
@@ -459,6 +473,7 @@ export type Translations = {
   help: HelpTranslations;
   notice: NoticeTranslations;
   publishingStats: PublishingStatsTranslations;
+  publishResult: PublishResultTranslations;
   common: CommonTranslations;
   placeholders: PlaceholdersTranslations;
   sessionErrors: SessionErrorsTranslations;
@@ -955,6 +970,20 @@ export const en: Translations = {
       'Your VPS configuration was migrated to the new route-based model (breaking change).',
     settingsMigrationWarnings:
       'The migration to the route-based model reported problems. Check your routes and see the console for details.',
+  },
+  publishResult: {
+    published: 'Published',
+    publishedWithIssues: 'Published with {count} issue(s)',
+    failed: 'Publishing failed',
+    notesSent: 'Notes sent',
+    notesDeleted: 'Notes removed',
+    attachments: 'Attached files published',
+    diagnostics: 'Performance details',
+    extensionMismatch:
+      'Not published: the content is a .{extension} file. Rename it to .{extension} and update the links.',
+    missing: 'Not found in the vault.',
+    rejected: 'Not published: {detail}',
+    close: 'Close',
   },
   publishingStats: {
     summary: '📊 Publishing Summary',
@@ -1542,6 +1571,20 @@ export const fr: Translations = {
       'Votre configuration VPS a été migrée vers le nouveau modèle par routes (changement incompatible).',
     settingsMigrationWarnings:
       'La migration vers le modèle par routes a signalé des problèmes. Vérifiez vos routes et consultez la console pour le détail.',
+  },
+  publishResult: {
+    published: 'Publié',
+    publishedWithIssues: 'Publié avec {count} problème(s)',
+    failed: 'Échec de la publication',
+    notesSent: 'Notes envoyées',
+    notesDeleted: 'Notes supprimées',
+    attachments: 'Fichiers joints publiés',
+    diagnostics: 'Détails de performance',
+    extensionMismatch:
+      'Non publié : le contenu est un fichier .{extension}. Renommez-le en .{extension} et mettez les liens à jour.',
+    missing: 'Introuvable dans le vault.',
+    rejected: 'Non publié : {detail}',
+    close: 'Fermer',
   },
   publishingStats: {
     summary: '📊 Résumé de la publication',

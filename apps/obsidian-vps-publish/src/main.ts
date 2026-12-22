@@ -23,7 +23,7 @@ import { ProgressStepId, ProgressStepStatus } from '@core-domain/entities/progre
 import type { PublishableNote } from '@core-domain/entities/publishable-note';
 import {
   createPublishingStats,
-  formatPublishingStats,
+  formatDuration,
   type PublishingStats,
 } from '@core-domain/entities/publishing-stats';
 import type { ResolvedAssetFile } from '@core-domain/entities/resolved-asset-file';
@@ -55,6 +55,7 @@ import { PublishingTraceService } from './lib/infra/publishing-trace.service';
 import { createStepMessages, getStepLabel } from './lib/infra/step-messages.factory';
 import { StepProgressManagerAdapter } from './lib/infra/step-progress-manager.adapter';
 import { UiPressureMonitorAdapter } from './lib/infra/ui-pressure-monitor.adapter';
+import { PublicationResultModal } from './lib/modals/publication-result-modal';
 import {
   PublishConfirmModal,
   type PublishConfirmOptions,
@@ -70,6 +71,7 @@ import { filterUnchangedNotes, type ResentNoteInfo } from './lib/utils/filter-un
 import { RequestUrlResponseMapper } from './lib/utils/http-response-status.mapper';
 import { insertNoPublishingMarker } from './lib/utils/insert-no-publishing-marker.util';
 import { buildPerformanceDebugReport } from './lib/utils/performance-debug-report.util';
+import { buildPublicationReport, type RejectedAsset } from './lib/utils/publication-report';
 import {
   buildResentNotesDump,
   type DataviewNoteTiming,
@@ -1182,6 +1184,8 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       // Hashes of the assets skipped as already published. Sent with the finish: the server keeps
       // these assets in production and removes the others that no note references any more.
       let unchangedAssetHashes: string[] = [];
+      let rejectedAssets: RejectedAsset[] = [];
+      let missingAssetNames: string[] = [];
       if (notesWithAssets.length > 0 && assetsPlanned > 0) {
         trace.startStep('8-upload-assets');
 
@@ -1234,6 +1238,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         const missingAssetsCount = totalExpectedAssets - resolvedAssets.length;
         if (missingAssetsCount > 0) {
           const missingAssets = this.findMissingAssets(notesWithAssets, resolvedAssets);
+          missingAssetNames = missingAssets;
           scopedLogger.warn('Some assets could not be found in vault', {
             totalExpectedAssets,
             resolvedAssets: resolvedAssets.length,
@@ -1281,6 +1286,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
 
         await assetsUploader.upload(resolvedAssets);
         unchangedAssetHashes = await assetsUploader.getUnchangedAssetHashes(resolvedAssets);
+        rejectedAssets = assetsUploader.getRejectedAssets();
 
         stats.assetsUploaded = resolvedAssets.length;
 
@@ -1406,9 +1412,6 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         scopedLogger.info('🔍 ' + bgThrottleSummary);
       }
 
-      // Afficher les stats finales
-      const summary = formatPublishingStats(stats, t.publishingStats);
-
       // Add performance debug summary if enabled
       let perfDebugInfo = '';
       if (enablePerfDebug) {
@@ -1449,7 +1452,25 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         perfHint = t.notice.debugModeHint;
       }
 
-      new Notice(summary + perfDebugInfo + perfHint, 10000); // Afficher pendant 10 secondes
+      new PublicationResultModal(
+        this.app,
+        {
+          ...buildPublicationReport({
+            notesSent: stats.notesUploaded,
+            notesDeleted: stats.notesDeleted ?? 0,
+            attachments: stats.assetsUploaded,
+            rejected: rejectedAssets,
+            missing: missingAssetNames,
+          }),
+          duration: formatDuration(
+            stats.completedAt.getTime() - stats.startedAt.getTime(),
+            t.publishingStats
+          ),
+          diagnostics: perfDebugInfo || undefined,
+          hint: perfHint || undefined,
+        },
+        t
+      ).open();
 
       this.logger.debug('Publishing completed successfully', { stats });
 
@@ -1518,7 +1539,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         new Notice(translate(t, 'notice.publishingCancelled'), 5000);
       } else {
         const errorMsg = err instanceof Error ? err.message : 'Unknown error';
-        new Notice(translate(t, 'notice.publishingFailedWithError', { error: errorMsg }), 0);
+        new PublicationResultModal(this.app, { status: 'failed', error: errorMsg }, t).open();
       }
     } finally {
       // Clean up abort controller
