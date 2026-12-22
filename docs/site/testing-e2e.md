@@ -45,20 +45,20 @@ npm run e2e:setup
 
 ### CI/CD
 
-E2E tests run automatically in the GitHub Actions CI pipeline and are **BLOCKING**:
+E2E tests run automatically in the GitHub Actions CI pipeline as an **informative** job. They never block a merge or a release:
 
-1. `quality` job: builds all projects
-2. `e2e` job: runs E2E tests against built artifacts
-3. `semantic-release` job: only runs if e2e passes
+1. `quality` job: builds all projects and uploads the `dist` artifact
+2. `e2e` job: runs E2E tests against the built artifacts (`continue-on-error`, nothing depends on it)
+3. `semantic-release` job: depends on `quality` only
 
-If E2E tests fail, the release is blocked.
+A failing E2E run shows up in the workflow run and in the uploaded report, but the release goes on.
 
 ```yaml
 # CI command
 npx nx e2e site --configuration=ci
 ```
 
-Artifacts uploaded on failure:
+Artifacts uploaded by the job (the report on every run, the test results on failure):
 
 - `playwright-report/` - HTML report with screenshots
 - `test-results/` - traces and videos
