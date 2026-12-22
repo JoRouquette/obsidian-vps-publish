@@ -133,31 +133,16 @@ test.describe('Vault Explorer', () => {
   test('should navigate to page when clicking on page link', async ({ page }) => {
     await ensureVaultExplorerOpen(page);
 
-    await page.waitForSelector('[data-testid="vault-explorer"]');
-
-    // Find first page link
     const firstPageLink = page.locator('[data-testid^="page-"] a').first();
+    await expect(firstPageLink).toBeVisible();
+    const initialUrl = page.url();
 
-    if (await firstPageLink.isVisible()) {
-      // Store initial URL
-      const initialUrl = page.url();
+    // Use JavaScript click to bypass overlapping elements
+    await firstPageLink.evaluate((el) => (el as HTMLAnchorElement).click());
 
-      // Use JavaScript click to bypass overlapping elements
-      await firstPageLink.evaluate((el) => (el as HTMLAnchorElement).click());
-
-      // Wait for navigation to complete
-      await page.waitForLoadState('domcontentloaded');
-
-      // Should navigate away from initial URL (any valid navigation is acceptable)
-      // The exact target page can vary depending on the test fixtures
-      await page.waitForTimeout(500);
-      const newUrl = page.url();
-      expect(newUrl).not.toBe(initialUrl);
-
-      // Viewer content should be visible
-      const viewerContent = page.locator('[data-testid="viewer-content"]');
-      await expect(viewerContent).toBeVisible();
-    }
+    // The exact target depends on the fixtures: any other page is acceptable
+    await expect(page).not.toHaveURL(initialUrl);
+    await expect(page.locator('[data-testid="viewer-content"]')).toBeVisible();
   });
 
   test('should highlight active page in vault explorer', async ({ page }) => {
