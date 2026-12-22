@@ -113,18 +113,21 @@ export class ShellComponent implements OnInit {
           this.resetScrollIfNoFragment(event.urlAfterRedirects);
         });
 
-      this.updateFromUrl();
+      this.updateFromUrl(true);
     });
   }
 
-  private updateFromUrl() {
+  private updateFromUrl(isInitialSync = false) {
     const parsed = this.router.parseUrl(this.router.url);
     const url = parsed.root.children['primary']?.segments.map((s) => s.path).join('/') || '';
     const cleanUrl = ('/' + url).replace(/\/+$/, '') || '/';
 
+    // The search fields are usable while the app loads: the first sync must not erase them.
+    const keepTypedQuery = isInitialSync && !!this.searchFacade.query();
+
     if (cleanUrl.startsWith('/search')) {
       const q = (parsed.queryParams?.['q'] as string) ?? '';
-      if (q !== this.searchFacade.query()) {
+      if (!keepTypedQuery && q !== this.searchFacade.query()) {
         this.searchFacade.setQuery(q);
       }
       this._crumbs.set([]);
@@ -132,7 +135,7 @@ export class ShellComponent implements OnInit {
     }
 
     // Leaving search: clear input
-    if (this.searchFacade.query()) {
+    if (!keepTypedQuery && this.searchFacade.query()) {
       this.searchFacade.setQuery('');
     }
 

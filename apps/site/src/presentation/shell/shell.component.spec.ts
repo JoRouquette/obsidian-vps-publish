@@ -203,3 +203,82 @@ describe('ShellComponent rendering under OnPush', () => {
     expect(renderedCrumbs()).toEqual(['Beta']);
   });
 });
+
+describe('ShellComponent search query during startup', () => {
+  async function start() {
+    let finishStartup!: () => void;
+    const startup = new Promise<void>((resolve) => (finishStartup = resolve));
+    const query = signal('');
+
+    TestBed.configureTestingModule({
+      imports: [ShellComponent],
+      providers: [
+        provideRouter([{ path: '**', component: DummyRouteComponent }]),
+        { provide: ThemeService, useValue: { init: jest.fn(), isDark: signal(false) } },
+        { provide: ConfigFacade, useValue: { cfg: signal(null), ensure: () => startup } },
+        {
+          provide: CatalogFacade,
+          useValue: { manifest: signal(null), ensureManifest: () => Promise.resolve() },
+        },
+        { provide: SearchFacade, useValue: { query, setQuery: (q: string) => query.set(q) } },
+        { provide: PwaMetaService, useValue: { init: jest.fn() } },
+        { provide: PLATFORM_ID, useValue: 'server' },
+      ],
+      deferBlockBehavior: DeferBlockBehavior.Manual,
+    }).overrideComponent(ShellComponent, {
+      remove: { imports: [TopbarComponent, LogoComponent, ScrollToTopComponent] },
+      add: { imports: [StubTopbarComponent, StubLogoComponent, StubScrollToTopComponent] },
+    });
+
+    const router = TestBed.inject(Router);
+    const fixture = TestBed.createComponent(ShellComponent);
+    fixture.detectChanges();
+
+    const completeStartup = async (): Promise<void> => {
+      finishStartup();
+      // The vault explorer is loaded through a dynamic import before the first sync.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await fixture.whenStable();
+    };
+
+    return { router, query, completeStartup };
+  }
+
+  it('keeps what was typed before startup completed', async () => {
+    const { query, completeStartup } = await start();
+
+    query.set('te');
+    await completeStartup();
+
+    expect(query()).toBe('te');
+  });
+
+  it('keeps what was typed over the query of a deep link', async () => {
+    const { router, query, completeStartup } = await start();
+    await router.navigateByUrl('/search?q=abc');
+
+    query.set('te');
+    await completeStartup();
+
+    expect(query()).toBe('te');
+  });
+
+  it('applies the query of the url when nothing was typed', async () => {
+    const { router, query, completeStartup } = await start();
+    await router.navigateByUrl('/search?q=abc');
+
+    await completeStartup();
+
+    expect(query()).toBe('abc');
+  });
+
+  it('still clears the query when leaving search', async () => {
+    const { router, query, completeStartup } = await start();
+    await completeStartup();
+    await router.navigateByUrl('/search?q=abc');
+
+    await router.navigateByUrl('/alpha');
+
+    expect(query()).toBe('');
+  });
+});
