@@ -156,31 +156,36 @@ test.describe('Leaflet Map E2E', () => {
         };
       });
 
+    // The overlay is first drawn at the default zoom, then fitted inside the container.
+    await expect
+      .poll(async () => {
+        const { imageWidth, containerWidth } = await readState();
+        return imageWidth > 0 && imageWidth <= containerWidth;
+      })
+      .toBe(true);
     const initial = await readState();
-    expect(initial.imageWidth).toBeGreaterThan(0);
+    const imageWidth = async () => (await readState()).imageWidth;
 
     await page.click('a.leaflet-control-zoom-in');
-    await page.waitForTimeout(400);
+    await expect.poll(imageWidth).toBeGreaterThan(initial.imageWidth);
     const afterZoomIn = await readState();
-    expect(afterZoomIn.imageWidth).toBeGreaterThan(initial.imageWidth);
 
     await page.click('a.leaflet-control-zoom-out');
-    await page.waitForTimeout(400);
+    await expect.poll(imageWidth).toBeLessThan(afterZoomIn.imageWidth);
     const afterZoomOut = await readState();
-    expect(afterZoomOut.imageWidth).toBeLessThan(afterZoomIn.imageWidth);
 
     await container.hover();
     await page.mouse.wheel(0, -120);
-    await page.waitForTimeout(400);
-    const afterWheelZoomIn = await readState();
-    expect(afterWheelZoomIn.imageWidth).toBeGreaterThan(afterZoomOut.imageWidth);
+    await expect.poll(imageWidth).toBeGreaterThan(afterZoomOut.imageWidth);
 
     await fullscreenButton.click();
-    await page.waitForTimeout(400);
-    const afterFullscreen = await readState();
-    expect(afterFullscreen.fullscreen).toBe(true);
-    expect(afterFullscreen.containerWidth).toBeGreaterThan(initial.containerWidth);
-    expect(afterFullscreen.containerHeight).toBeGreaterThan(initial.containerHeight);
+    await expect.poll(async () => (await readState()).fullscreen).toBe(true);
+    await expect
+      .poll(async () => (await readState()).containerWidth)
+      .toBeGreaterThan(initial.containerWidth);
+    await expect
+      .poll(async () => (await readState()).containerHeight)
+      .toBeGreaterThan(initial.containerHeight);
   });
 
   test('no blocking Leaflet errors in the console', async ({ page }) => {

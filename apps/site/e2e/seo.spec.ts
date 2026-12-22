@@ -262,9 +262,9 @@ test.describe('Cache Headers', () => {
 test.describe('SEO Best Practices', () => {
   test('should have title tag on every page', async ({ page }) => {
     await page.goto(BASE_URL);
+    // The title is set at runtime, once the manifest is loaded.
+    await expect(page).toHaveTitle(/\S/);
     const title = await page.title();
-    expect(title).toBeTruthy();
-    expect(title.length).toBeGreaterThan(0);
     expect(title.length).toBeLessThan(60); // SEO best practice: < 60 chars
   });
 
