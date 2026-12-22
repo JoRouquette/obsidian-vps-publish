@@ -13,6 +13,7 @@ import {
 } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
+import { SlugChangeDetectorService } from '../sessions/slug-change-detector.service';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { assertSafeId } from '../utils/safe-id.util';
 import { SCHEMA_VERSION } from '../utils/schema-version.util';
@@ -223,7 +224,7 @@ export class StagingManager {
           !stagedAssetPaths.has(asset.path) && (!declaredHashes || declaredHashes.has(asset.hash))
       );
 
-      const finalManifest: Manifest = this.normalizeManifest({
+      const mergedManifest: Manifest = this.normalizeManifest({
         ...stagingManifest,
         assets:
           stagingManifest.assets || unchangedAssets.length > 0
@@ -242,6 +243,13 @@ export class StagingManager {
         // Publication revision for traceability and cache coherence
         contentRevision,
       });
+
+      // Redirects compare production with the merged site: the staging manifest only holds the
+      // notes sent by this session, so every other page would look deleted.
+      const slugDetector = new SlugChangeDetectorService(this.logger);
+      const finalManifest = slugDetector.cleanupCanonicalMap(
+        await slugDetector.detectAndUpdateCanonicalMap(productionManifest, mergedManifest)
+      );
 
       this.logger?.debug('Manifest merge prepared', {
         sessionId,

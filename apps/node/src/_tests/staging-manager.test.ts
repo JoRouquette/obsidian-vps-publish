@@ -27,6 +27,7 @@ describe('StagingManager - Manifest Merge', () => {
       info: jest.fn(),
       warn: jest.fn(),
       error: jest.fn(),
+      child: jest.fn().mockReturnThis(),
     };
 
     stagingManager = new StagingManager(contentRoot, assetsRoot, mockLogger);
