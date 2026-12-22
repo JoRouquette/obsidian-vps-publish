@@ -1,5 +1,5 @@
 import type { OnInit } from '@angular/core';
-import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatIconModule } from '@angular/material/icon';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -19,14 +19,17 @@ export class SearchContentComponent implements OnInit {
 
   constructor(
     private readonly route: ActivatedRoute,
-    public readonly search: SearchFacade
+    public readonly search: SearchFacade,
+    private readonly destroyRef: DestroyRef
   ) {}
 
   ngOnInit(): void {
     void this.search.ensureIndex().catch(() => undefined);
 
-    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      const q = params.get('q') ?? '';
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const q = params.get('q');
+      // An absent "q" must not erase what is being typed: the shell clears the query on leave.
+      if (q === null) return;
       this.search.setQuery(q);
       if (q.trim().length >= 3) {
         void this.search.ensureIndex().catch(() => undefined);
