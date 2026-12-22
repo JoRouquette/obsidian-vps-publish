@@ -78,6 +78,25 @@ function buildSyntheticFolderIndexPages(
   return syntheticPages;
 }
 
+const syntheticPagesCache = new WeakMap<
+  ManifestPage[],
+  { size: number; folderDisplayNames?: Record<string, string>; synthetic: ManifestPage[] }
+>();
+
+/** Built once per page list: every link that is not found asks for the same folder indexes. */
+function syntheticFolderIndexPagesOf(
+  pages: ManifestPage[],
+  folderDisplayNames?: Record<string, string>
+): ManifestPage[] {
+  const cached = syntheticPagesCache.get(pages);
+  if (cached?.size === pages.length && cached.folderDisplayNames === folderDisplayNames) {
+    return cached.synthetic;
+  }
+  const synthetic = buildSyntheticFolderIndexPages(pages, folderDisplayNames);
+  syntheticPagesCache.set(pages, { size: pages.length, folderDisplayNames, synthetic });
+  return synthetic;
+}
+
 export function resolveManifestLinkCandidate(
   rawValue: string,
   pages: ManifestPage[],
@@ -89,7 +108,7 @@ export function resolveManifestLinkCandidate(
     !resolved.resolved && resolved.unresolvedReason === 'not-found'
       ? resolveCanonicalInternalLink(
           rawValue,
-          buildSyntheticFolderIndexPages(pages, folderDisplayNames),
+          syntheticFolderIndexPagesOf(pages, folderDisplayNames),
           currentRoutePath
         )
       : undefined;
