@@ -90,17 +90,27 @@ test.describe('Search Page', () => {
     await expect(searchInput).toHaveValue('');
   });
 
-  test('should navigate to search via topbar button', async ({ page }) => {
-    // Start from home
+  test('should reach the search page from the topbar', async ({ page }) => {
     await page.goto('/');
 
-    // Click search button in topbar
-    const searchButton = page.getByRole('button', { name: /recherche|search/i });
-    if (await searchButton.isVisible()) {
-      await searchButton.click();
-
-      // Should navigate to search page
-      await expect(page).toHaveURL('/search');
+    // Desktop: typing in the topbar search bar navigates to the results. Mobile: the topbar button
+    // opens an overlay, whose submit button navigates and closes it.
+    const desktop = hasTopbarSearch(page);
+    const overlay = page.locator('.search-overlay');
+    if (!desktop) {
+      // The shell resets the query while it initializes: wait until that is done before typing.
+      await expect(page.locator('app-vault-explorer')).toBeAttached();
+      await page.locator('button.mobile-search-btn').click();
+      await expect(overlay).toBeVisible();
     }
+
+    const searchBar = desktop ? page.locator('app-search-bar.desktop-search') : overlay;
+    await searchBar.getByRole('searchbox', { name: /rechercher/i }).fill('test');
+    if (!desktop) {
+      await overlay.getByRole('button', { name: 'Valider la recherche' }).click();
+      await expect(overlay).toBeHidden();
+    }
+
+    await expect(page).toHaveURL(/\/search\?q=test$/);
   });
 });
