@@ -1,0 +1,64 @@
+/** A file that the server refused, as its upload response describes it. */
+export interface RejectedAsset {
+  assetName: string;
+  message: string;
+}
+
+export type PublicationProblem =
+  | { kind: 'extension-mismatch'; fileName: string; expectedExtension: string }
+  | { kind: 'rejected'; fileName: string; detail: string }
+  | { kind: 'missing'; fileName: string };
+
+export interface PublicationCounts {
+  notesSent: number;
+  notesDeleted: number;
+  /** Referenced files that the site serves after the publication. */
+  attachments: number;
+}
+
+export interface PublicationReport {
+  status: 'success' | 'issues';
+  counts: PublicationCounts;
+  problems: PublicationProblem[];
+}
+
+export interface PublicationReportInput extends PublicationCounts {
+  rejected: readonly RejectedAsset[];
+  missing: readonly string[];
+}
+
+const EXTENSION_MISMATCH = /^Asset extension does not match its content type: (\S+)/;
+
+const EXTENSIONS_BY_MIME_TYPE: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/svg+xml': 'svg',
+  'application/pdf': 'pdf',
+};
+
+function toProblem({ assetName, message }: RejectedAsset): PublicationProblem {
+  const expectedExtension = EXTENSIONS_BY_MIME_TYPE[EXTENSION_MISMATCH.exec(message)?.[1] ?? ''];
+  return expectedExtension
+    ? { kind: 'extension-mismatch', fileName: assetName, expectedExtension }
+    : { kind: 'rejected', fileName: assetName, detail: message };
+}
+
+export function buildPublicationReport(input: PublicationReportInput): PublicationReport {
+  const rejected = [...new Map(input.rejected.map((item) => [item.assetName, item])).values()];
+  const problems: PublicationProblem[] = [
+    ...rejected.map(toProblem),
+    ...input.missing.map((fileName): PublicationProblem => ({ kind: 'missing', fileName })),
+  ];
+
+  return {
+    status: problems.length > 0 ? 'issues' : 'success',
+    counts: {
+      notesSent: input.notesSent,
+      notesDeleted: input.notesDeleted,
+      attachments: Math.max(0, input.attachments - rejected.length),
+    },
+    problems,
+  };
+}

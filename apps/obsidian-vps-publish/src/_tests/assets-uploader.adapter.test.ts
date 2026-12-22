@@ -51,6 +51,29 @@ describe('AssetsUploaderAdapter', () => {
     expect(sessionClient.uploadAssetChunk).not.toHaveBeenCalled();
   });
 
+  it('keeps the files that the server refused, from every batch', async () => {
+    const refused = { assetName: 'a.png', message: 'Asset content refused' };
+    sessionClient.uploadAssetChunk.mockResolvedValueOnce([refused]);
+    const adapter = new AssetsUploaderAdapter(
+      sessionClient,
+      's1',
+      makeAssetHasher(),
+      makeLogger(),
+      10_000
+    );
+
+    await adapter.upload([
+      {
+        relativeAssetPath: 'a.png',
+        vaultPath: 'a.png',
+        fileName: 'a.png',
+        content: new Uint8Array([1, 2, 3]),
+      },
+    ] as any);
+
+    expect(adapter.getRejectedAssets()).toEqual([refused]);
+  });
+
   it('retourne false si aucun asset', async () => {
     const adapter = new AssetsUploaderAdapter(
       sessionClient,

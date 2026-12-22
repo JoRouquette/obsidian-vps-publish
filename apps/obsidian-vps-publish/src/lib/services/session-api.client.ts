@@ -13,6 +13,7 @@ import type { RequestUrlResponse } from 'obsidian';
 
 import { translate } from '../../i18n';
 import type { Translations } from '../../i18n/locales';
+import type { RejectedAsset } from '../utils/publication-report';
 import { requestUrlWithRetry, type RetryConfig } from '../utils/request-with-retry.util';
 
 export interface StartSessionResponse {
@@ -341,7 +342,8 @@ export class SessionApiClient {
   /**
    * Upload asset chunk (used by ChunkedUploadService)
    */
-  async uploadAssetChunk(sessionId: string, chunk: ChunkedData): Promise<void> {
+  /** Answers the files that the server refused, once the last chunk of a batch is processed. */
+  async uploadAssetChunk(sessionId: string, chunk: ChunkedData): Promise<RejectedAsset[]> {
     const result = await this.postJson(`/api/session/${sessionId}/assets/upload`, chunk);
     if (result.isError) {
       if (result.text && result.text.includes('"status":"chunk_received"')) {
@@ -349,10 +351,11 @@ export class SessionApiClient {
           sessionId,
           chunkIndex: chunk.metadata.chunkIndex,
         });
-        return;
+        return [];
       }
       throw new Error('uploadAssetChunk failed', { cause: result.error });
     }
+    return readRejectedAssets(result.text);
   }
 
   async finishSession(
@@ -860,6 +863,22 @@ class FinalizationRealtimeError extends Error {
   ) {
     super(message);
     this.name = 'FinalizationRealtimeError';
+  }
+}
+
+/** The `errors` of an assets upload response. A 202 or an unreadable body holds none. */
+function readRejectedAssets(body: string | undefined): RejectedAsset[] {
+  try {
+    const errors = (JSON.parse(body ?? '') as { errors?: unknown } | null)?.errors;
+    return Array.isArray(errors)
+      ? errors.filter(
+          (item): item is RejectedAsset =>
+            typeof (item as RejectedAsset | null)?.assetName === 'string' &&
+            typeof (item as RejectedAsset).message === 'string'
+        )
+      : [];
+  } catch {
+    return [];
   }
 }
 

@@ -12,6 +12,7 @@ import { type SessionApiClient } from '../services/session-api.client';
 import { processWithConcurrencyControl } from '../utils/async-helpers.util';
 import { batchByBytesAsync } from '../utils/batch-by-bytes.util';
 import { batchUploadId } from '../utils/batch-upload-id.util';
+import type { RejectedAsset } from '../utils/publication-report';
 import { BrowserEncodingAdapter } from './browser-encoding.adapter';
 import { AssetChunkUploaderAdapter } from './chunk-uploader.adapter';
 import { ObsidianCompressionAdapter } from './obsidian-compression.adapter';
@@ -49,6 +50,8 @@ export class AssetsUploaderAdapter implements UploaderPort {
     Promise<PreparedAssetUpload>
   >();
   private readonly apiAssetsBySourceAsset = new WeakMap<ResolvedAssetFile, Promise<ApiAsset>>();
+
+  private readonly rejected: RejectedAsset[] = [];
 
   constructor(
     private readonly sessionClient: SessionApiClient,
@@ -155,7 +158,7 @@ export class AssetsUploaderAdapter implements UploaderPort {
         const chunks = await this.chunkedUploadService.prepareUpload(uploadId, { assets: batch });
 
         // Create uploader adapter for this session
-        const uploader = new AssetChunkUploaderAdapter(this.sessionClient, this.sessionId);
+        const uploader = this.createChunkUploader();
 
         await this.chunkedUploadService.uploadAll(chunks, uploader, (current, total) => {
           this._logger.debug('Chunk upload progress', {
@@ -211,6 +214,17 @@ export class AssetsUploaderAdapter implements UploaderPort {
 
     this._logger.debug('Assets upload completed');
     return true;
+  }
+
+  /** Files that the server refused to publish. */
+  getRejectedAssets(): RejectedAsset[] {
+    return [...this.rejected];
+  }
+
+  private createChunkUploader(): AssetChunkUploaderAdapter {
+    return new AssetChunkUploaderAdapter(this.sessionClient, this.sessionId, (rejected) => {
+      this.rejected.push(...rejected);
+    });
   }
 
   /**
@@ -396,7 +410,7 @@ export class AssetsUploaderAdapter implements UploaderPort {
       const chunks = await this.chunkedUploadService.prepareUpload(uploadId, { assets: batch });
       await this.chunkedUploadService.uploadAll(
         chunks,
-        new AssetChunkUploaderAdapter(this.sessionClient, this.sessionId),
+        this.createChunkUploader(),
         () => undefined
       );
     }

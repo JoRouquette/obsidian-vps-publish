@@ -1,0 +1,53 @@
+import { buildPublicationReport } from '../lib/utils/publication-report';
+
+const base = {
+  notesSent: 2,
+  notesDeleted: 1,
+  attachments: 3,
+  rejected: [],
+  missing: [],
+};
+
+describe('buildPublicationReport', () => {
+  it('reports a success with its counts', () => {
+    const report = buildPublicationReport(base);
+
+    expect(report.status).toBe('success');
+    expect(report.problems).toEqual([]);
+    expect(report.counts).toEqual({ notesSent: 2, notesDeleted: 1, attachments: 3 });
+  });
+
+  it('lists a rejected file, with the extension to use when its content does not match', () => {
+    const report = buildPublicationReport({
+      ...base,
+      rejected: [
+        {
+          assetName: 'Tenebra2.png',
+          message: 'Asset extension does not match its content type: image/jpeg',
+        },
+      ],
+    });
+
+    expect(report.status).toBe('issues');
+    expect(report.counts.attachments).toBe(2);
+    expect(report.problems).toEqual([
+      { kind: 'extension-mismatch', fileName: 'Tenebra2.png', expectedExtension: 'jpg' },
+    ]);
+  });
+
+  it('keeps the server message of any other rejection, once per file', () => {
+    const rejection = { assetName: 'a.pdf', message: 'Asset size exceeds maximum' };
+    const report = buildPublicationReport({ ...base, rejected: [rejection, rejection] });
+
+    expect(report.problems).toEqual([
+      { kind: 'rejected', fileName: 'a.pdf', detail: 'Asset size exceeds maximum' },
+    ]);
+  });
+
+  it('lists the files that are missing from the vault', () => {
+    const report = buildPublicationReport({ ...base, missing: ['map.png (from Note.md)'] });
+
+    expect(report.status).toBe('issues');
+    expect(report.problems).toEqual([{ kind: 'missing', fileName: 'map.png (from Note.md)' }]);
+  });
+});

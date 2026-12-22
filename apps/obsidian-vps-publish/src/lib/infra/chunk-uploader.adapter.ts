@@ -2,6 +2,7 @@ import type { ChunkedData } from '@core-domain/entities/chunked-data';
 import type { ChunkUploaderPort } from '@core-domain/ports/compression-port';
 
 import type { SessionApiClient } from '../services/session-api.client';
+import type { RejectedAsset } from '../utils/publication-report';
 
 /**
  * Adapter for uploading note chunks via SessionApiClient
@@ -25,10 +26,11 @@ export class NoteChunkUploaderAdapter implements ChunkUploaderPort {
 export class AssetChunkUploaderAdapter implements ChunkUploaderPort {
   constructor(
     private readonly sessionClient: SessionApiClient,
-    private readonly sessionId: string
+    private readonly sessionId: string,
+    private readonly onRejected: (rejected: RejectedAsset[]) => void = () => undefined
   ) {}
 
   async uploadChunk(chunk: ChunkedData): Promise<void> {
-    await this.sessionClient.uploadAssetChunk(this.sessionId, chunk);
+    this.onRejected((await this.sessionClient.uploadAssetChunk(this.sessionId, chunk)) ?? []);
   }
 }
