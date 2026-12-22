@@ -1,3 +1,9 @@
+## [6.31.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.30.1...6.31.0) (2026-12-22)
+
+### Features
+
+* **plugin:** add a setting to monitor background slowdown ([cc78f21](https://github.com/JoRouquette/obsidian-vps-publish/commit/cc78f21f504a6817507f403cc2fa97b65586bb58))
+
 ## [6.30.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.30.0...6.30.1) (2026-12-22)
 
 ### Bug Fixes
