@@ -11,6 +11,7 @@ type LayoutMetrics = {
   shellClientWidth: number;
   shellScrollWidth: number;
   pageWidth: number;
+  pageCapWidth: number;
   pageLeft: number;
   pageRight: number;
   proseWidth: number;
@@ -67,6 +68,9 @@ async function measureArticleLayout(page: Page, url: string, articleSelector: st
 
     const article = page.locator(articleSelector);
     await expect(article).toBeVisible();
+    // Web fonts change the width of the "ch" unit and only load once text is rendered,
+    // so wait for them after the article is on screen, right before measuring
+    await page.evaluate(() => document.fonts.ready);
     await expect(page.locator('[data-testid="layout-heading"]')).toBeVisible();
     await expect(page.locator('[data-testid="layout-prose"]')).toBeVisible();
     await expect(page.locator('[data-testid="layout-list"]')).toBeVisible();
@@ -131,11 +135,28 @@ async function measureArticleLayout(page: Page, url: string, articleSelector: st
       const tableWrapperRect = tableWrapper.getBoundingClientRect();
       const preRect = pre.getBoundingClientRect();
 
+      // Width allowed by the layout cap (--layout-content-max = min(100%, 96ch)). The probe is
+      // attached to <body> so the result does not depend on the page layout, and it uses the
+      // article font because "ch" follows the font: the cap is min(viewport width, 96ch).
+      const articleStyle = globalThis.getComputedStyle(articleRoot);
+      const capProbe = document.createElement('div');
+      capProbe.style.cssText =
+        'position:absolute;left:0;top:0;visibility:hidden;height:0;' +
+        'inline-size:var(--layout-content-max, 0px);';
+      capProbe.style.fontFamily = articleStyle.fontFamily;
+      capProbe.style.fontSize = articleStyle.fontSize;
+      capProbe.style.fontWeight = articleStyle.fontWeight;
+      capProbe.style.fontStretch = articleStyle.fontStretch;
+      capProbe.style.fontStyle = articleStyle.fontStyle;
+      document.body.appendChild(capProbe);
+      const pageCapWidth = capProbe.getBoundingClientRect().width;
+      capProbe.remove();
       return {
         shellPaddingLeft: Number.parseFloat(shellStyle.paddingLeft),
         shellClientWidth: shell.clientWidth,
         shellScrollWidth: shell.scrollWidth,
         pageWidth: pageRect.width,
+        pageCapWidth,
         pageLeft: pageRect.left,
         pageRight: pageRect.right,
         proseWidth: proseRect.width,
@@ -214,6 +235,7 @@ function expectSharedArticleWidthInvariants(
   for (const { breakpoint, metrics } of measurements) {
     expect(metrics.shellPaddingLeft).toBeGreaterThan(0);
     expect(metrics.pageWidth).toBeLessThanOrEqual(metrics.shellClientWidth + 1);
+    expect(metrics.pageWidth).toBeLessThanOrEqual(metrics.pageCapWidth + 1);
     expect(metrics.proseWidth).toBeLessThanOrEqual(metrics.pageWidth + 1);
     expect(metrics.shellScrollWidth).toBeLessThanOrEqual(metrics.shellClientWidth + 2);
     expect(metrics.tableWrapperScrollWidth).toBeGreaterThan(metrics.tableWrapperClientWidth + 1);
@@ -305,7 +327,10 @@ function expectSharedArticleWidthInvariants(
     }
   }
 
-  expect(Math.abs((wide?.pageWidth ?? 0) - (desktop?.pageWidth ?? 0))).toBeLessThanOrEqual(4);
+  // The page box is limited by the viewport (shell) and by the layout cap, so it is not equal at
+  // 1280 and 1600 px: it must not shrink when the viewport grows, and must stay under the cap.
+  expect(wide?.pageWidth ?? 0).toBeGreaterThanOrEqual((desktop?.pageWidth ?? 0) - 1);
+  expect(wide?.pageCapWidth ?? 0).toBeGreaterThan(0);
   expect(Math.abs((wide?.proseWidth ?? 0) - (desktop?.proseWidth ?? 0))).toBeLessThanOrEqual(4);
 }
 
