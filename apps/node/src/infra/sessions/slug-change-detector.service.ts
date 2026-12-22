@@ -9,7 +9,7 @@ import type { LoggerPort, Manifest, ManifestPage } from '@core-domain';
  *
  * Logique:
  * - Compare les pages de l'ancien manifest avec le nouveau
- * - Identifie les pages dont le slug a changé (même relativePath, slug différent)
+ * - Identifie les pages dont le slug a changé (même vaultPath, route différente)
  * - Ajoute un mapping: ancien route → nouveau route dans canonicalMap
  */
 export class SlugChangeDetectorService {
@@ -33,14 +33,6 @@ export class SlugChangeDetectorService {
       return newManifest;
     }
 
-    // Créer index des anciennes pages par relativePath
-    const oldPagesByPath = new Map<string, ManifestPage>();
-    for (const page of oldManifest.pages) {
-      if (page.relativePath) {
-        oldPagesByPath.set(page.relativePath, page);
-      }
-    }
-
     // Initialiser canonicalMap (préserver les mappings existants)
     const canonicalMap = {
       ...(newManifest.canonicalMap || {}),
@@ -48,18 +40,10 @@ export class SlugChangeDetectorService {
     };
     let changesDetected = 0;
 
+    const previousPages = this.matchPreviousPages(oldManifest.pages, newManifest.pages);
+
     // Comparer chaque nouvelle page avec son ancienne version
-    for (const newPage of newManifest.pages) {
-      if (!newPage.relativePath) {
-        continue; // Skip pages without relativePath
-      }
-      const oldPage = oldPagesByPath.get(newPage.relativePath);
-
-      if (!oldPage) {
-        // Nouvelle page, pas de slug change
-        continue;
-      }
-
+    for (const [newPage, oldPage] of previousPages) {
       // Vérifier si le route a changé
       if (oldPage.route !== newPage.route) {
         // Slug change détecté: ajouter mapping
@@ -76,11 +60,11 @@ export class SlugChangeDetectorService {
     }
 
     // Détecter les pages supprimées (optionnel: log warning)
-    for (const [relativePath, oldPage] of oldPagesByPath.entries()) {
-      const stillExists = newManifest.pages.some((p) => p.relativePath === relativePath);
-      if (!stillExists) {
+    const keptPages = new Set(previousPages.values());
+    for (const oldPage of oldManifest.pages) {
+      if (!keptPages.has(oldPage)) {
         log?.warn('Page deleted', {
-          relativePath,
+          relativePath: oldPage.relativePath,
           route: oldPage.route,
           note: 'Old route will remain in canonicalMap if already present',
         });
@@ -101,6 +85,69 @@ export class SlugChangeDetectorService {
       ...newManifest,
       canonicalMap: Object.keys(canonicalMap).length > 0 ? canonicalMap : undefined,
     };
+  }
+
+  /**
+   * Associe chaque page du nouveau manifest à sa version précédente, par vaultPath.
+   *
+   * relativePath est relatif à chaque dossier de vault configuré : deux notes peuvent
+   * le partager. Il ne sert de repli (dossier renommé, ancien manifest sans vaultPath)
+   * que s'il désigne une seule page de chaque côté.
+   */
+  private matchPreviousPages(
+    oldPages: ManifestPage[],
+    newPages: ManifestPage[]
+  ): Map<ManifestPage, ManifestPage> {
+    const oldByVaultPath = this.indexUniquePages(oldPages, (page) => page.vaultPath);
+    const oldByRelativePath = this.indexUniquePages(oldPages, (page) => page.relativePath);
+    const newByRelativePath = this.indexUniquePages(newPages, (page) => page.relativePath);
+    const newVaultPaths = new Set(newPages.map((page) => page.vaultPath));
+    const matches = new Map<ManifestPage, ManifestPage>();
+
+    for (const newPage of newPages) {
+      const sameNote = newPage.vaultPath ? oldByVaultPath.get(newPage.vaultPath) : undefined;
+      if (sameNote) {
+        matches.set(newPage, sameNote);
+        continue;
+      }
+
+      const relativePath = newPage.relativePath;
+      if (!relativePath || !newByRelativePath.has(relativePath)) {
+        continue;
+      }
+      const candidate = oldByRelativePath.get(relativePath);
+      const candidateKeepsItsPath =
+        !!candidate?.vaultPath && newVaultPaths.has(candidate.vaultPath);
+      if (candidate && !candidateKeepsItsPath) {
+        matches.set(newPage, candidate);
+      }
+    }
+
+    return matches;
+  }
+
+  private indexUniquePages(
+    pages: ManifestPage[],
+    keyOf: (page: ManifestPage) => string | undefined
+  ): Map<string, ManifestPage> {
+    const index = new Map<string, ManifestPage>();
+    const shared = new Set<string>();
+
+    for (const page of pages) {
+      const key = keyOf(page);
+      if (!key) {
+        continue;
+      }
+      if (index.has(key)) {
+        shared.add(key);
+      }
+      index.set(key, page);
+    }
+    for (const key of shared) {
+      index.delete(key);
+    }
+
+    return index;
   }
 
   /**
@@ -137,10 +184,8 @@ export class SlugChangeDetectorService {
 
   /**
    * Nettoie le canonicalMap en supprimant les mappings obsolètes.
-   * Un mapping est obsolète si la source (oldRoute) n'existe plus dans aucune page.
-   *
-   * Garde les mappings tant que la source existe, pour gérer les chaînes de redirections:
-   * A → B → C devient: { A: C, B: C }
+   * Un mapping est obsolète si la destination (newRoute) n'existe plus, ou si la source
+   * (oldRoute) est de nouveau la route d'une page : la redirection la masquerait.
    */
   cleanupCanonicalMap(manifest: Manifest): Manifest {
     if (!manifest.canonicalMap || Object.keys(manifest.canonicalMap).length === 0) {
@@ -152,15 +197,16 @@ export class SlugChangeDetectorService {
     let removed = 0;
 
     for (const [oldRoute, newRoute] of Object.entries(manifest.canonicalMap)) {
-      // Garder le mapping si la destination existe toujours
-      if (currentRoutes.has(newRoute)) {
+      if (currentRoutes.has(newRoute) && !currentRoutes.has(oldRoute)) {
         cleanedMap[oldRoute] = newRoute;
       } else {
         removed++;
         this.logger?.debug('Removing obsolete canonical mapping', {
           from: oldRoute,
           to: newRoute,
-          reason: 'Destination route no longer exists',
+          reason: currentRoutes.has(oldRoute)
+            ? 'Source route belongs to a page again'
+            : 'Destination route no longer exists',
         });
       }
     }
