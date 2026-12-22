@@ -1,3 +1,13 @@
+## [6.30.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.29.2...6.30.0) (2026-12-22)
+
+### Features
+
+* **plugin:** show the publication result in a modal ([0572384](https://github.com/JoRouquette/obsidian-vps-publish/commit/057238449bca64f60764f3d7592183be741e560b))
+
+### Performance Improvements
+
+* **core:** memoize link key normalization and synthetic folder indexes ([a07aecf](https://github.com/JoRouquette/obsidian-vps-publish/commit/a07aecff078b726a92f978b999f8328f47aaca79))
+
 ## [6.29.2](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.29.1...6.29.2) (2026-12-18)
 
 ### Bug Fixes
