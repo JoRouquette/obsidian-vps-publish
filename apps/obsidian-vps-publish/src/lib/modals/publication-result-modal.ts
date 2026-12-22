@@ -39,6 +39,7 @@ export class PublicationResultModal extends Modal {
     if (outcome.status === 'failed') {
       titleEl.appendText(t.failed);
       contentEl.createEl('p', { text: outcome.error });
+      contentEl.createEl('p', { text: t.failedHint });
     } else {
       titleEl.appendText(
         outcome.status === 'success'
@@ -51,7 +52,8 @@ export class PublicationResultModal extends Modal {
     const buttons = contentEl.createDiv({ cls: 'modal-button-container' });
     const close = buttons.createEl('button', { text: t.close, cls: 'mod-cta' });
     close.addEventListener('click', () => this.close());
-    close.focus();
+    // Without this, a long report opens scrolled down to the button.
+    close.focus({ preventScroll: true });
   }
 
   onClose(): void {
@@ -91,9 +93,9 @@ export class PublicationResultModal extends Modal {
       case 'extension-mismatch':
         return this.t.extensionMismatch.replace(/\{extension\}/g, problem.expectedExtension);
       case 'missing':
-        return this.t.missing;
+        return this.t.missing.replace('{note}', () => problem.notePath);
       case 'rejected':
-        return this.t.rejected.replace('{detail}', problem.detail);
+        return this.t.rejected.replace('{detail}', () => problem.detail);
     }
   }
 }

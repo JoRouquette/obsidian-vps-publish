@@ -1187,6 +1187,28 @@ describe('SessionApiClient', () => {
     expect(eventSource.close).toHaveBeenCalledTimes(1);
   });
 
+  describe('files refused by an assets upload', () => {
+    const uploading = async (response: unknown) => {
+      jest.doMock('obsidian', () => ({ requestUrl: jest.fn().mockResolvedValue({}) }));
+      const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+      const handler = { handleResponseAsync: jest.fn().mockResolvedValue(response) };
+      const client = new Client('http://api', 'k', handler as any, mockLogger());
+      return client.uploadAssetChunk('s1', { metadata: { chunkIndex: 0 } } as any);
+    };
+
+    it('returns the files that the server names, and nothing else', async () => {
+      const errors = [{ assetName: 'a.png', message: 'refused' }, { assetName: 1 }, null];
+
+      await expect(uploading(responseOk(JSON.stringify({ errors })))).resolves.toEqual([
+        { assetName: 'a.png', message: 'refused' },
+      ]);
+    });
+
+    it('returns no file for a body that is not the expected JSON', async () => {
+      await expect(uploading(responseOk('accepted'))).resolves.toEqual([]);
+    });
+  });
+
   describe('stale base revision', () => {
     const STALE_ERROR =
       'STALE_BASE_REVISION: Session s1 was opened on content revision r1 but production is now at r2; publish again';

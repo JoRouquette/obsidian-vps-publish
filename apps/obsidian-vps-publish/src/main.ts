@@ -71,7 +71,11 @@ import { filterUnchangedNotes, type ResentNoteInfo } from './lib/utils/filter-un
 import { RequestUrlResponseMapper } from './lib/utils/http-response-status.mapper';
 import { insertNoPublishingMarker } from './lib/utils/insert-no-publishing-marker.util';
 import { buildPerformanceDebugReport } from './lib/utils/performance-debug-report.util';
-import { buildPublicationReport, type RejectedAsset } from './lib/utils/publication-report';
+import {
+  buildPublicationReport,
+  type MissingAsset,
+  type RejectedAsset,
+} from './lib/utils/publication-report';
 import {
   buildResentNotesDump,
   type DataviewNoteTiming,
@@ -1185,7 +1189,8 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       // these assets in production and removes the others that no note references any more.
       let unchangedAssetHashes: string[] = [];
       let rejectedAssets: RejectedAsset[] = [];
-      let missingAssetNames: string[] = [];
+      let missingAssets: MissingAsset[] = [];
+      let publishedFileCount = 0;
       if (notesWithAssets.length > 0 && assetsPlanned > 0) {
         trace.startStep('8-upload-assets');
 
@@ -1237,8 +1242,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         );
         const missingAssetsCount = totalExpectedAssets - resolvedAssets.length;
         if (missingAssetsCount > 0) {
-          const missingAssets = this.findMissingAssets(notesWithAssets, resolvedAssets);
-          missingAssetNames = missingAssets;
+          missingAssets = this.findMissingAssets(notesWithAssets, resolvedAssets);
           scopedLogger.warn('Some assets could not be found in vault', {
             totalExpectedAssets,
             resolvedAssets: resolvedAssets.length,
@@ -1289,6 +1293,8 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         rejectedAssets = assetsUploader.getRejectedAssets();
 
         stats.assetsUploaded = resolvedAssets.length;
+        // A file that several notes reference is published once.
+        publishedFileCount = new Set(resolvedAssets.map((asset) => asset.vaultPath)).size;
 
         perfTracker.endSpan(uploadAssetsSpan, {
           assetsUploaded: stats.assetsUploaded,
@@ -1458,9 +1464,9 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
           ...buildPublicationReport({
             notesSent: stats.notesUploaded,
             notesDeleted: stats.notesDeleted ?? 0,
-            attachments: stats.assetsUploaded,
+            attachments: publishedFileCount,
             rejected: rejectedAssets,
-            missing: missingAssetNames,
+            missing: missingAssets,
           }),
           duration: formatDuration(
             stats.completedAt.getTime() - stats.startedAt.getTime(),
@@ -1700,16 +1706,16 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
   private findMissingAssets(
     notesWithAssets: PublishableNote[],
     resolvedAssets: ResolvedAssetFile[]
-  ): string[] {
+  ): MissingAsset[] {
     const resolvedTargets = new Set(resolvedAssets.map((a) => a.fileName.toLowerCase()));
 
-    const missing: string[] = [];
+    const missing: MissingAsset[] = [];
     for (const note of notesWithAssets) {
       for (const asset of note.assets ?? []) {
         const target = asset.target?.toLowerCase();
         const baseName = target?.split('/').pop();
         if (baseName && !resolvedTargets.has(baseName)) {
-          missing.push(`${asset.target} (from ${note.vaultPath})`);
+          missing.push({ fileName: asset.target, notePath: note.vaultPath });
         }
       }
     }

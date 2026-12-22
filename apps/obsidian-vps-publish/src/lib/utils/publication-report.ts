@@ -4,10 +4,16 @@ export interface RejectedAsset {
   message: string;
 }
 
+/** A file that a note references and that the vault does not hold. */
+export interface MissingAsset {
+  fileName: string;
+  notePath: string;
+}
+
 export type PublicationProblem =
   | { kind: 'extension-mismatch'; fileName: string; expectedExtension: string }
   | { kind: 'rejected'; fileName: string; detail: string }
-  | { kind: 'missing'; fileName: string };
+  | ({ kind: 'missing' } & MissingAsset);
 
 export interface PublicationCounts {
   notesSent: number;
@@ -24,7 +30,7 @@ export interface PublicationReport {
 
 export interface PublicationReportInput extends PublicationCounts {
   rejected: readonly RejectedAsset[];
-  missing: readonly string[];
+  missing: readonly MissingAsset[];
 }
 
 const EXTENSION_MISMATCH = /^Asset extension does not match its content type: (\S+)/;
@@ -46,10 +52,13 @@ function toProblem({ assetName, message }: RejectedAsset): PublicationProblem {
 }
 
 export function buildPublicationReport(input: PublicationReportInput): PublicationReport {
-  const rejected = [...new Map(input.rejected.map((item) => [item.assetName, item])).values()];
+  // The server only names files, so two files of one name refused for one reason still count once.
+  const rejected = [
+    ...new Map(input.rejected.map((item) => [`${item.assetName}\n${item.message}`, item])).values(),
+  ];
   const problems: PublicationProblem[] = [
     ...rejected.map(toProblem),
-    ...input.missing.map((fileName): PublicationProblem => ({ kind: 'missing', fileName })),
+    ...input.missing.map((item): PublicationProblem => ({ kind: 'missing', ...item })),
   ];
 
   return {

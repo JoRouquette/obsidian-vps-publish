@@ -34,6 +34,7 @@ type PublishResultTranslations = {
   diagnostics: string;
   extensionMismatch: string;
   missing: string;
+  failedHint: string;
   rejected: string;
   close: string;
 };
@@ -981,8 +982,9 @@ export const en: Translations = {
     diagnostics: 'Performance details',
     extensionMismatch:
       'Not published: the content is a .{extension} file. Rename it to .{extension} and update the links.',
-    missing: 'Not found in the vault.',
-    rejected: 'Not published: {detail}',
+    missing: 'Not found. Check the link in {note} and the assets folder setting.',
+    failedHint: 'Open the developer console for details.',
+    rejected: 'Not published: {detail}. Publish again once the cause is fixed.',
     close: 'Close',
   },
   publishingStats: {
@@ -1582,8 +1584,9 @@ export const fr: Translations = {
     diagnostics: 'Détails de performance',
     extensionMismatch:
       'Non publié : le contenu est un fichier .{extension}. Renommez-le en .{extension} et mettez les liens à jour.',
-    missing: 'Introuvable dans le vault.',
-    rejected: 'Non publié : {detail}',
+    missing: 'Introuvable. Vérifiez le lien dans {note} et le réglage du dossier de ressources.',
+    failedHint: 'Ouvrez la console développeur pour le détail.',
+    rejected: 'Non publié : {detail}. Republiez une fois la cause corrigée.',
     close: 'Fermer',
   },
   publishingStats: {

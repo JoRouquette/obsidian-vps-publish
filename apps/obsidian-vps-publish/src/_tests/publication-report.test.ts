@@ -45,9 +45,27 @@ describe('buildPublicationReport', () => {
   });
 
   it('lists the files that are missing from the vault', () => {
-    const report = buildPublicationReport({ ...base, missing: ['map.png (from Note.md)'] });
+    const report = buildPublicationReport({
+      ...base,
+      missing: [{ fileName: 'map.png', notePath: 'Note.md' }],
+    });
 
     expect(report.status).toBe('issues');
-    expect(report.problems).toEqual([{ kind: 'missing', fileName: 'map.png (from Note.md)' }]);
+    expect(report.problems).toEqual([
+      { kind: 'missing', fileName: 'map.png', notePath: 'Note.md' },
+    ]);
+  });
+
+  it('keeps two files of the same name that are rejected for different reasons', () => {
+    const report = buildPublicationReport({
+      ...base,
+      rejected: [
+        { assetName: 'map.png', message: 'Asset size exceeds maximum' },
+        { assetName: 'map.png', message: 'Virus scan failed' },
+      ],
+    });
+
+    expect(report.problems).toHaveLength(2);
+    expect(report.counts.attachments).toBe(1);
   });
 });
