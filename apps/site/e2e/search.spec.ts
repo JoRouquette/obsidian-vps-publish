@@ -98,6 +98,8 @@ test.describe('Search Page', () => {
     const desktop = hasTopbarSearch(page);
     const overlay = page.locator('.search-overlay');
     if (!desktop) {
+      // The shell resets the query while it initializes: wait until that is done before typing.
+      await expect(page.locator('app-vault-explorer')).toBeAttached();
       await page.locator('button.mobile-search-btn').click();
       await expect(overlay).toBeVisible();
     }
