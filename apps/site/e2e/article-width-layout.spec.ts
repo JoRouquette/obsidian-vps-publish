@@ -135,22 +135,22 @@ async function measureArticleLayout(page: Page, url: string, articleSelector: st
       const tableWrapperRect = tableWrapper.getBoundingClientRect();
       const preRect = pre.getBoundingClientRect();
 
-      // Width allowed by the layout cap (--layout-content-max, in "ch" so it follows the font),
-      // measured with a probe so the test does not hard-code a pixel value
+      // Width allowed by the layout cap (--layout-content-max = min(100%, 96ch)). The probe is
+      // attached to <body> so the result does not depend on the page layout, and it uses the
+      // article font because "ch" follows the font: the cap is min(viewport width, 96ch).
+      const articleStyle = globalThis.getComputedStyle(articleRoot);
       const capProbe = document.createElement('div');
       capProbe.style.cssText =
-        'visibility:hidden;height:0;inline-size:var(--layout-content-max, 0px);';
-      // "ch" follows the font: use the article font, not the one of the probe's parent
-      const articleStyle = globalThis.getComputedStyle(articleRoot);
+        'position:absolute;left:0;top:0;visibility:hidden;height:0;' +
+        'inline-size:var(--layout-content-max, 0px);';
       capProbe.style.fontFamily = articleStyle.fontFamily;
       capProbe.style.fontSize = articleStyle.fontSize;
       capProbe.style.fontWeight = articleStyle.fontWeight;
       capProbe.style.fontStretch = articleStyle.fontStretch;
       capProbe.style.fontStyle = articleStyle.fontStyle;
-      (articleRoot.parentElement ?? articleRoot).appendChild(capProbe);
+      document.body.appendChild(capProbe);
       const pageCapWidth = capProbe.getBoundingClientRect().width;
       capProbe.remove();
-
       return {
         shellPaddingLeft: Number.parseFloat(shellStyle.paddingLeft),
         shellClientWidth: shell.clientWidth,
