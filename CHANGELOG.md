@@ -1,3 +1,9 @@
+## [6.31.2](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.1...6.31.2) (2026-12-23)
+
+### Bug Fixes
+
+* **plugin:** keep every VPS when settings are saved during a publication ([17a76c5](https://github.com/JoRouquette/obsidian-vps-publish/commit/17a76c5ca9bae4a692aeb91b6ef93e1d20414881))
+
 ## [6.31.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.0...6.31.1) (2026-12-23)
 
 ### Bug Fixes
