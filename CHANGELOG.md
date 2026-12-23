@@ -1,3 +1,10 @@
+## [6.31.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.0...6.31.1) (2026-12-23)
+
+### Bug Fixes
+
+* conserver la recherche saisie pendant le chargement ([27726a2](https://github.com/JoRouquette/obsidian-vps-publish/commit/27726a2d53dafc9791d3255a268409405389331f))
+* réactiver le suivi du paramètre de recherche ([5bd0748](https://github.com/JoRouquette/obsidian-vps-publish/commit/5bd0748ff02140d62af0a4e1dbe2833624f04b1f))
+
 ## [6.31.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.30.1...6.31.0) (2026-12-22)
 
 ### Features
