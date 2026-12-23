@@ -620,32 +620,27 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
     vps: VpsConfig,
     options: PublishExecutionOptions = DEFAULT_PUBLISH_OPTIONS
   ): Promise<void> {
-    // Temporarily replace first VPS with the selected one for upload
-    const originalVpsConfigs = [...this.settings.vpsConfigs];
-    this.settings.vpsConfigs = [vps];
-    try {
-      await this.publishToSiteAsync(options);
-    } finally {
-      // Restore original
-      this.settings.vpsConfigs = originalVpsConfigs;
-    }
+    // The settings stay untouched: a save during the publication must keep every VPS
+    await this.publishToSiteAsync(options, vps);
   }
 
   // ---------------------------------------------------------------------------
   // Publishing Logic
   // ---------------------------------------------------------------------------
-  async publishToSiteAsync(options: PublishExecutionOptions = DEFAULT_PUBLISH_OPTIONS) {
+  async publishToSiteAsync(
+    options: PublishExecutionOptions = DEFAULT_PUBLISH_OPTIONS,
+    target?: VpsConfig
+  ) {
     const settings = this.settings;
     const { t, locale } = getTranslations(this.app, this.settings);
     const deduplicationEnabled = options.deduplicationEnabled !== false;
 
-    if (!settings.vpsConfigs || settings.vpsConfigs.length === 0) {
+    const vps = target ?? settings.vpsConfigs?.[0];
+    if (!vps) {
       this.logger.error('No VPS config defined');
       new Notice(t.settings.errors?.missingVpsConfig ?? 'No VPS configured');
       return;
     }
-
-    const vps = settings.vpsConfigs[0];
 
     // Legacy folders are migrated to routeTree at load: routeTree is the only source
     const routeTree = vps.routeTree;
