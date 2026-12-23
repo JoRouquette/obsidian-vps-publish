@@ -46,11 +46,11 @@
   - `FINALIZATION_HISTORY_MAX_BYTES` (default `5242880`, `0` disables): bound of the finalization history, see below
   - `UPLOAD_MAX_CHUNKS_PER_UPLOAD` (default `200`), `UPLOAD_MAX_BYTES_PER_UPLOAD` (default `536870912`), `UPLOAD_MAX_INFLIGHT_BYTES_PER_SESSION` and `UPLOAD_MAX_INFLIGHT_BYTES_TOTAL` (default `1073741824`), `0` disables: bounds of chunked uploads. An upload over the first two is refused (413); a new upload over the in-flight bounds waits for bytes to be released. Each chunked upload must target `/session/:sessionId/notes/upload` or `/session/:sessionId/assets/upload` with an `uploadId` prefixed by `notes-<sessionId>-` or `assets-<sessionId>-`, and identical metadata on every chunk; otherwise it is refused (400). Sizing guide: [VPS setup](./vps-setup.md)
 - Per-client publication keys:
-  - `API_KEYS` holds a JSON list `[{"id":"laptop","label":"Laptop","hash":"<sha256 hex>"}]`. `hash` is the SHA-256 hex digest of the key (64 hex characters), e.g. `printf %s "$KEY" | sha256sum`; the key itself is never stored on the server. `id` is unique and not `default`; `label` is free text.
-  - `API_KEY` keeps working on its own and is the client `default`. Both can be set together; with `API_KEYS` alone, `API_KEY` is no longer required.
-  - The `x-api-key` header is hashed and compared in constant time with every entry. The id of the matching key is recorded on the session (`apiClientId`) and in its finalization history line.
+  - `API_KEYS` holds a JSON list `[{"id":"laptop","label":"Laptop","hash":"<sha256 hex>"}]`. `hash` is the SHA-256 hex digest of the key (64 hex characters), e.g. `printf %s "$KEY" | sha256sum`; the key itself is never stored on the server. Generate a random key, e.g. `openssl rand -hex 32`. `id` is unique and not `default`; `label` is free text.
+  - `API_KEY` keeps working on its own and is the client `default`. Both can be set together; with `API_KEYS` alone, `API_KEY` is no longer required. To make each key revocable, remove `API_KEY` once every client has its own.
+  - The `x-api-key` header is hashed and compared in constant time with every entry. The id of the matching key is recorded on the session (`apiClientId`) and in its finalization history line. It identifies the creator of the session.
   - Rotation: add an entry with a new id and the new hash, switch the client, then remove the old entry. Revocation: remove the entry. Restart the API after each change; the other keys are not affected.
-  - An invalid `API_KEYS` (bad JSON, missing id, duplicated id, hash that is not SHA-256 hex) stops the startup.
+  - An invalid `API_KEYS` (bad JSON, missing id, duplicated id or key, hash that is not SHA-256 hex) stops the startup.
   - With `API_KEYS` alone, the finalization stream tokens are signed with a per-process secret: a token issued before a restart is refused.
 - Abandoned sessions purge:
   - At startup, then every `SESSION_PURGE_INTERVAL_MINUTES`, the API looks for `pending` or `active` sessions without activity for more than `SESSION_ABANDON_AFTER_HOURS`. Each accepted notes or assets batch counts as activity.

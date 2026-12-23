@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import { EnvConfig } from '../infra/config/env-config';
@@ -98,8 +99,22 @@ describe('EnvConfig', () => {
         ]),
       ],
       ['the id reserved for API_KEY', JSON.stringify([{ id: 'default', hash: HASH }])],
+      [
+        'the same hash under two ids',
+        JSON.stringify([
+          { id: 'a', hash: HASH },
+          { id: 'b', hash: HASH },
+        ]),
+      ],
     ])('throws on %s', (_case, value) => {
       process.env.API_KEYS = value;
+      expect(() => EnvConfig.apiKeys()).toThrow(/API_KEYS/);
+    });
+
+    it('refuses an entry that repeats the key of API_KEY', () => {
+      process.env.API_KEY = 'shared-key';
+      const hash = createHash('sha256').update('shared-key').digest('hex');
+      process.env.API_KEYS = JSON.stringify([{ id: 'a', hash }]);
       expect(() => EnvConfig.apiKeys()).toThrow(/API_KEYS/);
     });
 

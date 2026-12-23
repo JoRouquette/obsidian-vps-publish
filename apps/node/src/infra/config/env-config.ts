@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -99,6 +100,10 @@ export class EnvConfig {
     }
 
     const ids = new Set<string>();
+    // A key listed twice would survive the removal of one of its entries.
+    const hashes = new Set<string>();
+    const singleKey = this.norm(process.env.API_KEY);
+    if (singleKey) hashes.add(createHash('sha256').update(singleKey).digest('hex'));
     return parsed.map((entry: { id?: unknown; label?: unknown; hash?: unknown }) => {
       const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
       const hash = typeof entry?.hash === 'string' ? entry.hash.trim().toLowerCase() : '';
@@ -110,7 +115,11 @@ export class EnvConfig {
       if (!/^[0-9a-f]{64}$/.test(hash)) {
         throw new Error(`API_KEYS: the hash of "${id}" must be the sha256 hex of the key`);
       }
+      if (hashes.has(hash)) {
+        throw new Error(`API_KEYS: the key of "${id}" is already used by API_KEY or another entry`);
+      }
       ids.add(id);
+      hashes.add(hash);
       return typeof entry.label === 'string' ? { id, label: entry.label, hash } : { id, hash };
     });
   }
