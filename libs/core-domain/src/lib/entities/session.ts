@@ -92,6 +92,8 @@ export interface Session {
    * Undefined for an older plugin: the promotion then keeps every production asset.
    */
   unchangedAssetHashes?: string[];
+  /** The publisher confirmed a publication that removes a large share of the published pages. */
+  allowMassDelete?: boolean;
   /**
    * `contentRevision` of production when the session was created. The promotion refuses the
    * session if production changed since. Undefined (older session, no revision yet): no check.

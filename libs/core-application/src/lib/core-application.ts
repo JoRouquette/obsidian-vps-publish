@@ -42,6 +42,7 @@ export * from './publishing/services/chunk-assembler.service';
 export * from './publishing/services/chunked-upload.service';
 export * from './publishing/utils/build-upload-session-notes.util';
 export * from './publishing/utils/select-unchanged-production-pages.util';
+export * from './publishing/utils/summarize-publication-changes.util';
 // NOTE: NoteHashService not exported here (uses node:crypto, not SSR-compatible)
 // Backend projects should import directly from './publishing/services/note-hash.service'
 

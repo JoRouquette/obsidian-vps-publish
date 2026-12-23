@@ -52,6 +52,9 @@
   - Rotation: add an entry with a new id and the new hash, switch the client, then remove the old entry. Revocation: remove the entry. Restart the API after each change; the other keys are not affected. A legacy finalization stream token (`ADMIN_LEGACY_STREAM_TOKEN`) already issued stays valid until it expires (15 minutes by default).
   - An invalid `API_KEYS` (bad JSON, missing id, duplicated id or key, hash that is not SHA-256 hex) stops the startup.
   - With `API_KEYS` alone, the finalization stream tokens are signed with a per-process secret: a token issued before a restart is refused.
+- Mass deletion guard:
+  - A publication that would remove more than `PUBLISH_MAX_DELETE_RATIO` (default `0.5`, `0` disables) of the published pages, or that sends an empty list of vault notes, fails with `MASS_DELETE_BLOCKED` before anything is written. A page renamed or moved is not counted.
+  - The plugin then asks for a confirmation and sends the finish again with `allowMassDelete: true`. A plugin older than the server cannot confirm: set the variable to `0` for that publication.
 - Abandoned sessions purge:
   - At startup, then every `SESSION_PURGE_INTERVAL_MINUTES`, the API looks for `pending` or `active` sessions without activity for more than `SESSION_ABANDON_AFTER_HOURS`. Each accepted notes or assets batch counts as activity.
   - For each one, it deletes the raw notes, the staged content and the staged assets, then marks the session `aborted`. Each purge is logged with the session id and its age in hours.

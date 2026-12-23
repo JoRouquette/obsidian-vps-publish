@@ -481,6 +481,12 @@ export type Translations = {
   common: CommonTranslations;
   placeholders: PlaceholdersTranslations;
   sessionErrors: SessionErrorsTranslations;
+  massDelete: {
+    title: string;
+    description: string;
+    confirmButton: string;
+    cancelButton: string;
+  };
   confirmation: ConfirmationTranslations;
   routesKeyboard: RoutesKeyboardTranslations;
 };
@@ -1041,6 +1047,12 @@ export const en: Translations = {
     tagsList: 'e.g. draft, private, internal',
     enterVpsName: 'Enter VPS name',
     calloutStylesPaths: 'snippets/callouts.css',
+  },
+  massDelete: {
+    title: 'Remove a large part of the site?',
+    description: 'This publication would remove many published pages. Nothing has been published.',
+    confirmButton: 'Publish and remove',
+    cancelButton: 'Cancel',
   },
   sessionErrors: {
     startFailed: 'Failed to start session',
@@ -1647,6 +1659,13 @@ export const fr: Translations = {
     tagsList: 'ex: draft, private, internal',
     enterVpsName: 'Nom exact du VPS',
     calloutStylesPaths: 'snippets/callouts.css',
+  },
+  massDelete: {
+    title: 'Retirer une grande partie du site ?',
+    description:
+      'Cette publication retirerait de nombreuses pages publiées. Rien n’a encore été publié.',
+    confirmButton: 'Publier et retirer',
+    cancelButton: 'Annuler',
   },
   sessionErrors: {
     startFailed: 'Échec du démarrage de la session',

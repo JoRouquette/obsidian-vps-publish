@@ -9,4 +9,6 @@ export interface FinishSessionCommand {
    * referenced. Absent when an older plugin finishes the session.
    */
   unchangedAssetHashes?: string[];
+  /** Confirmation sent after a `MASS_DELETE_BLOCKED` failure. */
+  allowMassDelete?: boolean;
 }

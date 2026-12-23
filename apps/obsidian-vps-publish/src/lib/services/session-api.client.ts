@@ -361,6 +361,8 @@ export class SessionApiClient {
       vaultPaths?: string[];
       /** Hashes of the assets skipped as already published: the server keeps them in production. */
       unchangedAssetHashes?: string[];
+      /** Sent after the publisher confirmed a `MassDeleteBlockedError`. */
+      allowMassDelete?: boolean;
     },
     options?: {
       onFinalizationUpdate?: (status: FinalizationStatusResponse) => void;
@@ -421,6 +423,13 @@ export class SessionApiClient {
     return {
       promotionStats: parsed?.promotionStats,
     };
+  }
+
+  private finalizationFailure(error: string | undefined, jobId: string): Error {
+    const message = this.finalizationFailureMessage(error, jobId);
+    return error?.startsWith('MASS_DELETE_BLOCKED:')
+      ? new MassDeleteBlockedError(message)
+      : new FinalizationTerminalError(message);
   }
 
   /**
@@ -568,7 +577,7 @@ export class SessionApiClient {
       }
 
       if (parsed.status === 'failed') {
-        throw new Error(this.finalizationFailureMessage(parsed.error, jobId));
+        throw this.finalizationFailure(parsed.error, jobId);
       }
 
       if (!(await sleepWithinBudget(pollIntervalMs))) {
@@ -698,7 +707,7 @@ export class SessionApiClient {
       }
 
       if (event.name === 'failed') {
-        throw new FinalizationTerminalError(this.finalizationFailureMessage(payload.error, jobId));
+        throw this.finalizationFailure(payload.error, jobId);
       }
 
       return undefined;
@@ -801,6 +810,14 @@ class FinalizationTerminalError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'FinalizationTerminalError';
+  }
+}
+
+/** The server refused to remove a large share of the site: the publisher may confirm. */
+export class MassDeleteBlockedError extends FinalizationTerminalError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MassDeleteBlockedError';
   }
 }
 

@@ -55,6 +55,7 @@ import { PublishingTraceService } from './lib/infra/publishing-trace.service';
 import { createStepMessages, getStepLabel } from './lib/infra/step-messages.factory';
 import { StepProgressManagerAdapter } from './lib/infra/step-progress-manager.adapter';
 import { UiPressureMonitorAdapter } from './lib/infra/ui-pressure-monitor.adapter';
+import { confirmMassDelete } from './lib/modals/mass-delete-confirm-modal';
 import { PublicationResultModal } from './lib/modals/publication-result-modal';
 import {
   PublishConfirmModal,
@@ -63,7 +64,7 @@ import {
 } from './lib/modals/publish-confirm-modal';
 import { getDataviewPlugin, getSettingsApi } from './lib/obsidian/app-capabilities.util';
 import { testVpsConnection } from './lib/services/http-connection.service';
-import { SessionApiClient } from './lib/services/session-api.client';
+import { MassDeleteBlockedError, SessionApiClient } from './lib/services/session-api.client';
 import { ObsidianVpsPublishSettingTab } from './lib/setting-tab.view';
 import type { PluginSettings } from './lib/settings/plugin-settings.type';
 import { enrichCleanupRules } from './lib/utils/create-default-folder-config.util';
@@ -1344,20 +1345,35 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       // pages of notes that left the vault.
       const vaultPaths = publishables.map((note) => note.vaultPath);
       finalizationRequested = true;
-      const finishResult = await sessionClient.finishSession(
-        sessionId,
-        {
-          notesProcessed: stats.notesUploaded,
-          assetsProcessed: stats.assetsUploaded,
-          vaultPaths,
-          unchangedAssetHashes,
-        },
-        {
-          onFinalizationUpdate: (update) => {
-            applyFinalizationProgressUpdate(stepProgressManager, t, update);
+      const finishedSessionId = sessionId;
+      const finish = (allowMassDelete?: boolean) =>
+        sessionClient!.finishSession(
+          finishedSessionId,
+          {
+            notesProcessed: stats.notesUploaded,
+            assetsProcessed: stats.assetsUploaded,
+            vaultPaths,
+            unchangedAssetHashes,
+            ...(allowMassDelete ? { allowMassDelete } : {}),
           },
+          {
+            onFinalizationUpdate: (update) => {
+              applyFinalizationProgressUpdate(stepProgressManager, t, update);
+            },
+          }
+        );
+      let finishResult: Awaited<ReturnType<typeof finish>>;
+      try {
+        finishResult = await finish();
+      } catch (error) {
+        if (
+          !(error instanceof MassDeleteBlockedError) ||
+          !(await confirmMassDelete(this.app, error.message, t))
+        ) {
+          throw error;
         }
-      );
+        finishResult = await finish(true);
+      }
 
       // Capture promotion stats from finalization
       if (finishResult.promotionStats) {

@@ -81,16 +81,19 @@ export class SessionFinalizationJobService {
   private readonly historyMaxBytes: number;
   private historyWrites: Promise<void> = Promise.resolve();
 
+  private readonly maxDeleteRatio: number;
+
   constructor(
     private readonly sessionFinalizer: SessionFinalizerService,
     private readonly stagingManager: StagingManager,
     private readonly sessionRepository: SessionRepository,
     private readonly logger?: LoggerPort,
     maxConcurrentJobs?: number,
-    options?: { historyMaxBytes?: number }
+    options?: { historyMaxBytes?: number; maxDeleteRatio?: number }
   ) {
     this.maxConcurrentJobs = maxConcurrentJobs ?? 5;
     this.historyMaxBytes = options?.historyMaxBytes ?? 0;
+    this.maxDeleteRatio = options?.maxDeleteRatio ?? 0;
     this.historyFilePath = path.join(
       this.stagingManager.contentRootPath,
       '.admin',
@@ -558,6 +561,11 @@ export class SessionFinalizationJobService {
           keepStaging: true,
           baseRevision: session?.baseRevision,
           unchangedAssetHashes: session?.unchangedAssetHashes,
+          deletionGuard: {
+            maxRatio: this.maxDeleteRatio,
+            emptyVault: session?.vaultPaths?.length === 0,
+            allowed: session?.allowMassDelete === true,
+          },
         }
       );
 

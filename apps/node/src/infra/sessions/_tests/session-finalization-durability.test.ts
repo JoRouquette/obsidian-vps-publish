@@ -639,7 +639,7 @@ describe('SessionFinalizationJobService - durable state', () => {
         undefined,
         undefined,
         expect.any(String),
-        { keepStaging: true }
+        { keepStaging: true, deletionGuard: { maxRatio: 0, emptyVault: false, allowed: false } }
       );
       expect(staging.releaseStaging).toHaveBeenCalledWith('s1');
       expect(stateWhenReleased).toBe('completed');

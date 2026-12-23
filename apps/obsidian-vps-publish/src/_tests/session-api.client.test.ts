@@ -172,6 +172,31 @@ describe('SessionApiClient', () => {
     jest.resetAllMocks();
   });
 
+  it.each([
+    ['MASS_DELETE_BLOCKED: 3 of 4 published pages would be removed', 'MassDeleteBlockedError'],
+    ['disk full', 'FinalizationTerminalError'],
+  ])('reports the finalization failure "%s" as %s', async (error, name) => {
+    const requestUrl = jest
+      .fn()
+      .mockResolvedValueOnce(acceptedFinalizationJob())
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        text: JSON.stringify({ jobId: 'job-1', status: 'failed', error }),
+      });
+    const handler = {
+      handleResponseAsync: jest.fn(async ({ response }) => responseOk(response.text)),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'key', handler as any, mockLogger());
+
+    await expect(
+      client.finishSession('s1', { notesProcessed: 1, assetsProcessed: 0 })
+    ).rejects.toMatchObject({ name, message: error });
+  });
+
   it('uses the strictest request size limit between client and server', async () => {
     const requestUrl = jest.fn().mockResolvedValue({
       status: 200,

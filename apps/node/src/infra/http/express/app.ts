@@ -321,7 +321,10 @@ export function createApp(rootLogger?: LoggerPort) {
     sessionRepository,
     rootLogger,
     EnvConfig.maxConcurrentFinalizationJobs(),
-    { historyMaxBytes: EnvConfig.finalizationHistoryMaxBytes() }
+    {
+      historyMaxBytes: EnvConfig.finalizationHistoryMaxBytes(),
+      maxDeleteRatio: EnvConfig.publishMaxDeleteRatio(),
+    }
   );
   // Single-use tickets open the stream; the signed token in the query only under
   // ADMIN_LEGACY_STREAM_TOKEN, for plugins older than the ticket. Without API_KEY (only

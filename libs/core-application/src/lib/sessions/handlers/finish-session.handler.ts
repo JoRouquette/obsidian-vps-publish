@@ -68,6 +68,7 @@ export class FinishSessionHandler implements CommandHandler<
       if (command.unchangedAssetHashes !== undefined) {
         session.unchangedAssetHashes = command.unchangedAssetHashes;
       }
+      session.allowMassDelete = command.allowMassDelete;
       session.updatedAt = new Date();
       await this.sessionRepository.save(session);
       return { sessionId: session.id, success: true, finalizationJobId };
@@ -93,6 +94,7 @@ export class FinishSessionHandler implements CommandHandler<
     // Saved with the finished status, so that a resumed finalization keeps the same pages.
     session.vaultPaths = command.vaultPaths;
     session.unchangedAssetHashes = command.unchangedAssetHashes;
+    session.allowMassDelete = command.allowMassDelete;
     session.status = 'finished';
     session.updatedAt = new Date();
     const finalizationJobId = this.recordQueuedFinalization(session);
