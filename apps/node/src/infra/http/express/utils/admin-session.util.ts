@@ -32,8 +32,10 @@ export function readAdminSessionCredential(
   req: Request,
   options: AdminSessionTransportOptions
 ): AdminSessionCredential {
-  if (options.bearerScriptsEnabled && req.header('authorization') !== undefined) {
-    return { token: extractBearerToken(req), via: 'bearer' };
+  // Un autre schéma (Basic posé par un proxy, par exemple) ne masque pas le cookie.
+  const bearer = options.bearerScriptsEnabled ? extractBearerToken(req) : undefined;
+  if (bearer !== undefined) {
+    return { token: bearer, via: 'bearer' };
   }
 
   const token = readCookie(req, ADMIN_SESSION_COOKIE);

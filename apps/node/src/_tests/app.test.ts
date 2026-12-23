@@ -563,6 +563,14 @@ describe('createApp', () => {
       expect(res.headers['access-control-allow-credentials']).toBeUndefined();
     });
 
+    it('answers the preflight before load shedding can refuse it', async () => {
+      (EnvConfig.maxActiveRequests as jest.Mock).mockReturnValueOnce(0);
+
+      const res = await preflight('/events/session/session-1/finalization', 'app://obsidian.md');
+
+      expect(res.status).toBe(204);
+    });
+
     it('does not extend the Obsidian allowance to other routes', async () => {
       const res = await preflight(
         '/api/session/session-1/finalization/ticket',

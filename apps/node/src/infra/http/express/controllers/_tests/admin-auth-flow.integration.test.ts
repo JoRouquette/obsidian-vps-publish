@@ -201,6 +201,18 @@ describe('admin auth flow', () => {
   });
 
   describe('bearer token for scripts', () => {
+    it('keeps the cookie session when another Authorization scheme is present', async () => {
+      const { app } = buildApp({ bearerScriptsEnabled: true });
+      const cookie = cookiePair(await login(app));
+
+      const response = await request(app)
+        .get('/admin-api/summary')
+        .set('Authorization', 'Basic dXNlcjpwYXNz')
+        .set('Cookie', cookie);
+
+      expect(response.status).toBe(200);
+    });
+
     it('refuses a bearer token by default', async () => {
       const { app, tokenService } = buildApp();
       const { token } = tokenService.createToken();

@@ -95,6 +95,9 @@ export function createApp(rootLogger?: LoggerPort) {
     },
     rootLogger
   );
+  // Before backpressure, so that load shedding cannot refuse the stream preflight, and before the
+  // global CORS, which answers every OPTIONS: the stream route answers its own.
+  app.use(finalizationStreamPreflight);
   app.use(backpressure.handle());
 
   // Initialize performance monitoring
@@ -121,8 +124,6 @@ export function createApp(rootLogger?: LoggerPort) {
   // Disable X-Powered-By header for security
   app.disable('x-powered-by');
 
-  // Before the global CORS, which answers every OPTIONS: the stream route answers its own.
-  app.use(finalizationStreamPreflight);
   app.use(createCorsMiddleware(EnvConfig.allowedOrigins()));
   const apiKeyMiddleware = createApiKeyAuthMiddleware(EnvConfig.apiKey());
 
@@ -450,6 +451,11 @@ export function createApp(rootLogger?: LoggerPort) {
     // Session en cookie HttpOnly ; le bearer n'est accepté que si les scripts sont autorisés.
     const adminTransport = { bearerScriptsEnabled: EnvConfig.adminBearerScriptsEnabled() };
     const adminRouter = express.Router();
+    // Cookie-authenticated responses must never be kept by a shared cache.
+    adminRouter.use((_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    });
     // Unauthenticated login endpoint that exchanges credentials for a token.
     adminRouter.use(
       createAdminAuthController(

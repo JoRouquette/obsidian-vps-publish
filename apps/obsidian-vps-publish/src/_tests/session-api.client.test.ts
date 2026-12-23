@@ -124,6 +124,7 @@ const originalFetch = globalThis.fetch;
 async function finishWithSse(options: {
   stream?: Response;
   fetchImpl?: jest.Mock;
+  job?: unknown;
   ticket?: unknown;
   polls?: unknown[];
   onFinalizationUpdate?: jest.Mock;
@@ -132,7 +133,7 @@ async function finishWithSse(options: {
   const requestUrlWithRetry = jest.fn().mockResolvedValue({ status: 200, headers: {}, text: '' });
   const handleResponseAsync = jest.fn();
   for (const response of [
-    queuedSseJobResponse(),
+    options.job ?? queuedSseJobResponse(),
     options.ticket ?? ticketResponse(),
     ...(options.polls ?? []),
   ]) {
@@ -1252,6 +1253,27 @@ describe('SessionApiClient', () => {
 
     await expect(result).resolves.toEqual(statsWith(16));
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(fallbackReason(logger)).toBe('invalid_metadata');
+  });
+
+  it('polls without opening the stream against a server that still grants a query token', async () => {
+    const realtime = {
+      transport: 'sse',
+      streamUrl: REALTIME.streamUrl,
+      token: 'signed-token',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    };
+    const { result, fetchMock, requestUrlWithRetry, logger } = await finishWithSse({
+      job: responseOk(
+        JSON.stringify({ sessionId: 's1', jobId: 'job-1', status: 'queued', realtime })
+      ),
+      // No ticket is requested, so the second response is the status poll.
+      ticket: completedPollResponse(18),
+    });
+
+    await expect(result).resolves.toEqual(statsWith(18));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(requestUrlWithRetry).toHaveBeenCalledTimes(2);
     expect(fallbackReason(logger)).toBe('invalid_metadata');
   });
 
