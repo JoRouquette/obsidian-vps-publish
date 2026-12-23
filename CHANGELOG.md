@@ -1,3 +1,9 @@
+## [6.31.4](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.3...6.31.4) (2026-12-23)
+
+### Bug Fixes
+
+* **site:** atteindre le titre visé par un lien direct ([fcb79ee](https://github.com/JoRouquette/obsidian-vps-publish/commit/fcb79eecc28404fd0aad68b9fb054f3619553d93))
+
 ## [6.31.3](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.2...6.31.3) (2026-12-23)
 
 ### Bug Fixes
