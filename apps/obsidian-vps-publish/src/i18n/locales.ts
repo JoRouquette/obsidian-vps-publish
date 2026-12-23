@@ -12,6 +12,7 @@ type NoticeTranslations = {
   publishingFailed: string;
   publishingFailedWithError: string;
   publishingCancelled: string;
+  publicationAlreadyRunning: string;
   analyzingVault: string;
   uploadingNotesBatches: string;
   uploadingAssetsBatches: string;
@@ -961,6 +962,7 @@ export const en: Translations = {
     publishingFailed: 'Publishing failed',
     publishingFailedWithError: '❌ Publishing failed: {error}\n\nCheck console for details.',
     publishingCancelled: 'Publishing cancelled by user.',
+    publicationAlreadyRunning: 'A publication is already running.',
     analyzingVault: '🔍 Analyzing vault notes...',
     uploadingNotesBatches: '📤 Uploading notes in {count} batch{plural}...',
     uploadingAssetsBatches: '📤 Uploading assets in {count} batch{plural}...',
@@ -1565,6 +1567,7 @@ export const fr: Translations = {
     publishingFailedWithError:
       '❌ Échec de la publication : {error}\n\nConsultez la console pour plus de détails.',
     publishingCancelled: "Publication annulée par l'utilisateur.",
+    publicationAlreadyRunning: 'Une publication est déjà en cours.',
     analyzingVault: '🔍 Analyse des notes du vault...',
     uploadingNotesBatches: '📤 Envoi des notes en {count} lot{plural}...',
     uploadingAssetsBatches: '📤 Envoi des ressources en {count} lot{plural}...',

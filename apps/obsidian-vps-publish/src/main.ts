@@ -631,6 +631,29 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
     options: PublishExecutionOptions = DEFAULT_PUBLISH_OPTIONS,
     target?: VpsConfig
   ) {
+    const { t } = getTranslations(this.app, this.settings);
+
+    // One at a time: the cancel command and ribbon drive a single publication
+    if (this.currentPublishAbortController) {
+      new Notice(translate(t, 'notice.publicationAlreadyRunning'));
+      return;
+    }
+
+    const abortController = new AbortController();
+    this.currentPublishAbortController = abortController;
+    try {
+      await this.runPublication(abortController.signal, options, target);
+    } finally {
+      this.currentPublishAbortController = null;
+      this.hideCancelRibbon();
+    }
+  }
+
+  private async runPublication(
+    signal: AbortSignal,
+    options: PublishExecutionOptions,
+    target?: VpsConfig
+  ) {
     const settings = this.settings;
     const { t, locale } = getTranslations(this.app, this.settings);
     const deduplicationEnabled = options.deduplicationEnabled !== false;
@@ -650,10 +673,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       return;
     }
 
-    // Create AbortController for cancellation support
-    const abortController = new AbortController();
-    this.currentPublishAbortController = abortController;
-    const cancellation = new AbortCancellationAdapter(abortController.signal);
+    const cancellation = new AbortCancellationAdapter(signal);
 
     // Show cancel ribbon icon
     this.showCancelRibbon();
@@ -1536,11 +1556,6 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         const errorMsg = err instanceof Error ? err.message : 'Unknown error';
         new PublicationResultModal(this.app, { status: 'failed', error: errorMsg }, t).open();
       }
-    } finally {
-      // Clean up abort controller
-      this.currentPublishAbortController = null;
-      // Hide cancel ribbon icon
-      this.hideCancelRibbon();
     }
   }
 
