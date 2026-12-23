@@ -145,8 +145,14 @@ describe('ViewerComponent math HTML rendering', () => {
     destroyAll: jest.Mock;
   };
 
-  async function createComponent(platformId: 'browser' | 'server' = 'browser') {
+  async function createComponent(
+    platformId: 'browser' | 'server' = 'browser',
+    slowContent?: Promise<string>
+  ) {
     fetch.mockImplementation(async (path: string) => {
+      if (path === '/slow.html' && slowContent) {
+        return slowContent;
+      }
       if (path === '/math-note.html') {
         return mathPageHtml;
       }
@@ -193,6 +199,7 @@ describe('ViewerComponent math HTML rendering', () => {
           { path: '', component: DummyRouteComponent },
           { path: 'math-note', component: DummyRouteComponent },
           { path: 'math-note-2', component: DummyRouteComponent },
+          { path: 'slow', component: DummyRouteComponent },
           { path: 'ektaron', component: DummyRouteComponent },
           { path: 'leaflet-controls', component: DummyRouteComponent },
           { path: 'unresolved', component: DummyRouteComponent },
@@ -404,5 +411,50 @@ describe('ViewerComponent math HTML rendering', () => {
     internalLink?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 
     expect(navigateByUrlSpy).toHaveBeenCalledWith('/lore/pantheon/index');
+  });
+
+  it('scrolls to the fragment of the address on first render', async () => {
+    window.history.replaceState({}, '', '/math-note#chapter-1');
+
+    const fixture = await createComponent();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(anchorScrollService.scrollToAnchor).toHaveBeenCalledWith('chapter-1');
+  });
+
+  it('waits for the content before scrolling to the fragment of the address', async () => {
+    window.history.replaceState({}, '', '/slow#chapter-1');
+    let deliver: (html: string) => void = () => undefined;
+
+    const fixture = await createComponent(
+      'browser',
+      new Promise<string>((resolve) => (deliver = resolve))
+    );
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(anchorScrollService.scrollToAnchor).not.toHaveBeenCalled();
+
+    deliver('<div class="markdown-body"><h2 id="chapter-1">Chapter</h2></div>');
+    await new Promise((resolve) => setTimeout(resolve));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(anchorScrollService.scrollToAnchor).toHaveBeenCalledWith('chapter-1');
+  });
+
+  it('drops the pending fragment when another page is opened before the content arrives', async () => {
+    window.history.replaceState({}, '', '/slow#chapter-1');
+
+    const fixture = await createComponent('browser', new Promise<string>(() => undefined));
+    await router.navigateByUrl('/math-note');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(fixture.nativeElement.querySelector('.katex-display')).toBeTruthy();
+    expect(anchorScrollService.scrollToAnchor).not.toHaveBeenCalled();
   });
 });

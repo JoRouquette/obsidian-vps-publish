@@ -37,8 +37,8 @@ export default defineConfig({
     timeout: 10000,
   },
 
-  /* Retry failed tests on CI */
-  retries: isCI ? 2 : 0,
+  /* No retry: an unstable test must fail its run instead of passing on a second try */
+  retries: 0,
 
   /* Parallel workers: limit to avoid port conflicts */
   workers: isCI ? 2 : undefined,
@@ -54,8 +54,8 @@ export default defineConfig({
   /* Shared settings for all the projects below. */
   use: {
     baseURL,
-    /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
-    trace: 'on-first-retry',
+    /* Keep the trace of a failed test. See https://playwright.dev/docs/trace-viewer */
+    trace: 'retain-on-failure',
     /* Take screenshot on failure */
     screenshot: 'only-on-failure',
     /* Video recording on failure */
