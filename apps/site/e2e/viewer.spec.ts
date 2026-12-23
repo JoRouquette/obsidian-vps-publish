@@ -73,26 +73,16 @@ test.describe('Viewer Page', () => {
   test('should open images in viewer modal', async ({ page }) => {
     await page.goto(`/${pageWithAssets}`);
 
-    // Find first image in content
     const contentImage = page.locator('[data-testid="viewer-content"] img').first();
+    await expect(contentImage).toBeVisible();
+    await contentImage.click();
 
-    if (await contentImage.isVisible()) {
-      await contentImage.click();
+    const imageViewer = page.locator('[data-testid="image-viewer"]');
+    await expect(imageViewer).toBeVisible();
 
-      // Image viewer modal should open (if feature exists)
-      const imageViewer = page.locator('[data-testid="image-viewer"]');
-
-      if ((await imageViewer.count()) > 0) {
-        await expect(imageViewer).toBeVisible();
-
-        // Close button should exist
-        const closeButton = page.getByRole('button', { name: /fermer|close/i });
-        await expect(closeButton).toBeVisible();
-
-        await closeButton.click();
-        await expect(imageViewer).not.toBeVisible();
-      }
-    }
+    // Scoped to the modal: the sidebar buttons also mention "Fermer"
+    await imageViewer.getByRole('button', { name: 'Fermer', exact: true }).click();
+    await expect(imageViewer).not.toBeVisible();
   });
 
   test('should handle non-existent page gracefully', async ({ page }) => {

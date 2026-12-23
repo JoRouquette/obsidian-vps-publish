@@ -151,6 +151,12 @@ export class ViewerComponent implements OnDestroy {
     private readonly catalog: CatalogFacade,
     private readonly environmentInjector: EnvironmentInjector
   ) {
+    // On a direct visit the first NavigationEnd happens before this component exists,
+    // so the fragment has to be read from the address itself.
+    if (this.isBrowser && globalThis.window !== undefined) {
+      this.pendingScrollFragment.set(globalThis.window.location.hash.slice(1) || null);
+    }
+
     effect(() => {
       const manifest = this.catalog.manifest();
       const route = this.currentRoute();
@@ -190,10 +196,8 @@ export class ViewerComponent implements OnDestroy {
         takeUntilDestroyed()
       )
       .subscribe((event) => {
-        const fragment = this.extractFragmentFromUrl(event.urlAfterRedirects);
-        if (fragment) {
-          this.pendingScrollFragment.set(fragment);
-        }
+        // A navigation without fragment drops the one still waiting for another page
+        this.pendingScrollFragment.set(this.extractFragmentFromUrl(event.urlAfterRedirects));
       });
   }
 
@@ -368,6 +372,9 @@ export class ViewerComponent implements OnDestroy {
   private scrollToFragmentIfPending(): void {
     const fragment = this.pendingScrollFragment();
     if (!fragment) return;
+
+    // Keep it until the page is there: the scroll gives up after a short delay
+    if (this.rawHtml() === 'Chargement...') return;
 
     if (!isPlatformBrowser(this.platformId)) {
       this.pendingScrollFragment.set(null);
