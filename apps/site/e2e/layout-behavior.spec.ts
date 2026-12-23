@@ -187,7 +187,7 @@ test.describe('Navigation and shell layout behavior', () => {
     await page.goto('/search');
     await page.waitForLoadState('domcontentloaded');
 
-    const searchInput = page.getByRole('searchbox', { name: /rechercher/i }).first();
+    const searchInput = page.locator('app-search-bar.desktop-search input');
     await expect(searchInput).toBeVisible();
     await searchInput.fill('te');
 
