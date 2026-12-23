@@ -1,3 +1,10 @@
+## [6.31.3](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.2...6.31.3) (2026-12-23)
+
+### Bug Fixes
+
+* ne pas mémoriser la vue d'une carte avant son cadrage initial ([0763d35](https://github.com/JoRouquette/obsidian-vps-publish/commit/0763d35b066c5bd9954deb7197dc583f8c516276))
+* **plugin:** run one publication at a time ([6487204](https://github.com/JoRouquette/obsidian-vps-publish/commit/64872045cc595f89949470ba9ffa521e19e74742))
+
 ## [6.31.2](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.1...6.31.2) (2026-12-23)
 
 ### Bug Fixes
