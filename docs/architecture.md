@@ -49,7 +49,7 @@
   - `API_KEYS` holds a JSON list `[{"id":"laptop","label":"Laptop","hash":"<sha256 hex>"}]`. `hash` is the SHA-256 hex digest of the key (64 hex characters), e.g. `printf %s "$KEY" | sha256sum`; the key itself is never stored on the server. Generate a random key, e.g. `openssl rand -hex 32`. `id` is unique and not `default`; `label` is free text.
   - `API_KEY` keeps working on its own and is the client `default`. Both can be set together; with `API_KEYS` alone, `API_KEY` is no longer required. To make each key revocable, remove `API_KEY` once every client has its own.
   - The `x-api-key` header is hashed and compared in constant time with every entry. The id of the matching key is recorded on the session (`apiClientId`) and in its finalization history line. It identifies the creator of the session.
-  - Rotation: add an entry with a new id and the new hash, switch the client, then remove the old entry. Revocation: remove the entry. Restart the API after each change; the other keys are not affected.
+  - Rotation: add an entry with a new id and the new hash, switch the client, then remove the old entry. Revocation: remove the entry. Restart the API after each change; the other keys are not affected. A legacy finalization stream token (`ADMIN_LEGACY_STREAM_TOKEN`) already issued stays valid until it expires (15 minutes by default).
   - An invalid `API_KEYS` (bad JSON, missing id, duplicated id or key, hash that is not SHA-256 hex) stops the startup.
   - With `API_KEYS` alone, the finalization stream tokens are signed with a per-process secret: a token issued before a restart is refused.
 - Abandoned sessions purge:
