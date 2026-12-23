@@ -72,6 +72,9 @@ export class LeafletMapComponent implements AfterViewInit, OnChanges, OnDestroy 
   private lastSimpleCrsWheelZoomAt = 0;
   private renderToken = 0;
   private hasLoggedUnmeasurableContainer = false;
+  // Until then the map only shows its default view, which must not be remembered.
+  private initialViewApplied = false;
+  private pendingViewPrefersPersisted = false;
 
   ngAfterViewInit(): void {
     this.isBrowser = isPlatformBrowser(this.platformId);
@@ -419,6 +422,21 @@ export class LeafletMapComponent implements AfterViewInit, OnChanges, OnDestroy 
       return;
     }
 
+    // A pending first view is dropped with the previous render, so it is applied again.
+    const resetView = (opts?.resetView ?? false) || !this.initialViewApplied;
+    if (opts?.resetView) {
+      this.pendingViewPrefersPersisted = opts.preferPersistedView ?? false;
+    }
+    const preferPersistedView = this.pendingViewPrefersPersisted;
+    if (resetView) {
+      this.initialViewApplied = false;
+      // A framing scheduled by the previous render must not apply to this one.
+      if (this.fitBoundsTimeoutId !== null) {
+        clearTimeout(this.fitBoundsTimeoutId);
+        this.fitBoundsTimeoutId = null;
+      }
+    }
+
     this.renderToken++;
     this.clearLayers();
     this.syncContainerClasses(container);
@@ -429,11 +447,11 @@ export class LeafletMapComponent implements AfterViewInit, OnChanges, OnDestroy 
 
     if ((this.block.imageOverlays?.length ?? 0) > 0) {
       this.addImageOverlays(L, this.renderToken, {
-        resetView: opts?.resetView ?? false,
-        preferPersistedView: opts?.preferPersistedView ?? false,
+        resetView,
+        preferPersistedView,
       });
-    } else if (opts?.resetView) {
-      this.setBaseView(opts.preferPersistedView);
+    } else if (resetView) {
+      this.setBaseView(preferPersistedView);
     }
 
     if ((this.block.markers?.length ?? 0) > 0) {
@@ -674,6 +692,7 @@ export class LeafletMapComponent implements AfterViewInit, OnChanges, OnDestroy 
       return;
     }
 
+    this.initialViewApplied = true;
     this.map.fitBounds(finalBounds, {
       padding: [20, 20],
       animate: false,
@@ -691,6 +710,8 @@ export class LeafletMapComponent implements AfterViewInit, OnChanges, OnDestroy 
     if (preferPersistedView && this.restorePersistedView()) {
       return;
     }
+
+    this.initialViewApplied = true;
 
     const center = this.usesSimpleCrs(this.block)
       ? ([0, 0] as [number, number])
@@ -783,6 +804,7 @@ export class LeafletMapComponent implements AfterViewInit, OnChanges, OnDestroy 
 
     this.initInProgress = false;
     this.hasLoggedUnmeasurableContainer = false;
+    this.initialViewApplied = false;
 
     if (!opts?.preserveLeafletRuntime) {
       this.leafletRuntime = null;
@@ -1103,6 +1125,7 @@ export class LeafletMapComponent implements AfterViewInit, OnChanges, OnDestroy 
       return false;
     }
 
+    this.initialViewApplied = true;
     this.map.setView(state.center, state.zoom, { animate: false });
     return true;
   }
@@ -1116,7 +1139,7 @@ export class LeafletMapComponent implements AfterViewInit, OnChanges, OnDestroy 
     }
 
     const persist = () => {
-      if (!this.map || this.isDestroyed) {
+      if (!this.map || this.isDestroyed || !this.initialViewApplied) {
         return;
       }
 
