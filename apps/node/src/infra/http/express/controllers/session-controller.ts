@@ -16,7 +16,13 @@ import {
   type LoggerPort,
   type SessionFinalization,
 } from '@core-domain';
-import { SessionInvalidError, SessionNotesStorageError, SessionNotFoundError } from '@core-domain';
+import {
+  API_PROTOCOL_VERSION,
+  MIN_CLIENT_PROTOCOL_VERSION,
+  SessionInvalidError,
+  SessionNotesStorageError,
+  SessionNotFoundError,
+} from '@core-domain';
 import { type Request, type Response, Router } from 'express';
 
 import { EnvConfig } from '../../../config/env-config';
@@ -25,6 +31,7 @@ import { type CalloutRendererService } from '../../../markdown/callout-renderer.
 import { KeyedMutex } from '../../../sessions/keyed-mutex';
 import { type SessionFinalizationJobService } from '../../../sessions/session-finalization-job.service';
 import { BYTES_LIMIT } from '../app';
+import { isClientProtocolSupported } from '../client-protocol';
 import { CreateSessionBodyDto } from '../dto/create-session-body.dto';
 import { FinishSessionBodyDto } from '../dto/finish-session-body.dto';
 import { PreviewSessionBodyDto } from '../dto/preview-session-body.dto';
@@ -220,6 +227,18 @@ export function createSessionController({
         return res.status(400).json({ status: 'invalid_payload' });
       }
 
+      // Refused before any session exists: an outdated plugin must not publish half a site.
+      if (!isClientProtocolSupported(parsed.data.protocolVersion)) {
+        routeLogger?.warn('Plugin protocol version no longer supported', {
+          protocolVersion: parsed.data.protocolVersion,
+        });
+        return res.status(426).json({
+          status: 'incompatible_client',
+          protocolVersion: API_PROTOCOL_VERSION,
+          minClientProtocolVersion: MIN_CLIENT_PROTOCOL_VERSION,
+        });
+      }
+
       // Ensure required fields are present for CreateSessionCommand
       const {
         notesPlanned,
@@ -281,6 +300,7 @@ export function createSessionController({
         return res.status(201).json({
           sessionId: result.sessionId,
           success: result.success,
+          protocolVersion: API_PROTOCOL_VERSION,
           maxBytesPerRequest: effectiveMaxBytesPerRequest,
           existingAssetHashes: result.existingAssetHashes ?? [],
           existingSourceHashes: result.existingSourceHashes ?? [],

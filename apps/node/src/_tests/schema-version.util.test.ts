@@ -1,0 +1,27 @@
+import {
+  MANIFEST_MIGRATIONS,
+  readVersioned,
+  SCHEMA_VERSION,
+  type SchemaMigration,
+  SESSION_MIGRATIONS,
+} from '../infra/utils/schema-version.util';
+
+describe('schema versions', () => {
+  it.each([
+    ['session', SESSION_MIGRATIONS],
+    ['manifest', MANIFEST_MIGRATIONS],
+  ])('has a %s migration for every version older than the current one', (_name, chain) => {
+    for (let version = 1; version < SCHEMA_VERSION; version++) {
+      expect(chain[version]).toBeDefined();
+    }
+  });
+
+  it('applies the migrations in order from the version of the document', () => {
+    const chain: SchemaMigration[] = [];
+    chain[1] = (doc) => ({ ...doc, steps: ['1'] });
+    chain[2] = (doc) => ({ ...doc, steps: [...(doc.steps as string[]), '2'] });
+
+    expect(readVersioned({ id: 'a' }, chain)).toEqual({ id: 'a', steps: ['1', '2'] });
+    expect(readVersioned({ schemaVersion: 2, steps: [] }, chain)).toEqual({ steps: ['2'] });
+  });
+});

@@ -11,7 +11,7 @@ import {
 } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
-import { readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
+import { MANIFEST_MIGRATIONS, readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
 import { renderFolderIndex, renderRootIndex } from './site-index-templates';
 
 // Path-keyed mutex map to serialize concurrent writes to the same manifest file
@@ -95,7 +95,7 @@ export class ManifestFileSystem implements ManifestPort {
   async load(): Promise<Manifest | null> {
     try {
       const raw = await fs.readFile(this.manifestPath(), 'utf8');
-      const parsed = readVersioned(JSON.parse(raw)) as {
+      const parsed = readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as {
         pages?: unknown;
         sessionId?: string;
         createdAt?: string;

@@ -26,7 +26,7 @@ folder or by its `obsidianVpsPublishReport` property.
 - Stack: Express, TypeScript; CI builds on Node.js 22 and the container runtime is Node 20-alpine.
 - Authentication: all `/api/**` routes require the `x-api-key` header.
 - Session workflow:
-  - `POST /api/session/start` creates a publish session with planned counts, ignore rules, folder display names, and the current pipeline signature.
+  - `POST /api/session/start` creates a publish session with planned counts, ignore rules, folder display names, and the current pipeline signature. Plugin and server also exchange `protocolVersion` (absent = 1); the server answers `426` to a plugin older than the oldest version it accepts.
   - `POST /api/session/:sessionId/notes/upload` uploads note source packages: raw Markdown, normalized frontmatter, and Obsidian-only enrichments.
   - `POST /api/session/:sessionId/assets/upload` uploads binary assets.
   - `POST /api/session/:sessionId/finish` marks the session complete and enqueues finalization.

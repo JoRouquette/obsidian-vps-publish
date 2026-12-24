@@ -140,6 +140,20 @@ describe('sessionController', () => {
     expect(createSessionHandler.handle).toHaveBeenCalled();
   });
 
+  it('announces its protocol version and accepts a plugin that sends one', async () => {
+    const res = await request(buildApp())
+      .post('/session/start')
+      .send({
+        notesPlanned: 1,
+        assetsPlanned: 1,
+        batchConfig: { maxBytesPerRequest: 1000 },
+        protocolVersion: 1,
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.protocolVersion).toBe(1);
+  });
+
   it('returns authoritative source hashes keyed by vaultPath when provided', async () => {
     createSessionHandler.handle.mockResolvedValueOnce({
       sessionId: 's1',
