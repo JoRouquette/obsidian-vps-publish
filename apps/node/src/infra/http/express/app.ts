@@ -74,6 +74,7 @@ import {
   isInertAssetPath,
 } from './security-headers';
 import { sanitizeLogUrl } from './utils/sanitize-log-url.util';
+import { MANIFEST_MIGRATIONS, readVersioned } from '../../utils/schema-version.util';
 
 export const BYTES_LIMIT = process.env.MAX_REQUEST_SIZE || '50mb';
 
@@ -499,7 +500,7 @@ export function createApp(rootLogger?: LoggerPort) {
     const fs = await import('node:fs/promises');
     const manifestPath = path.join(EnvConfig.contentRoot(), '_manifest.json');
     const raw = await fs.readFile(manifestPath, 'utf-8');
-    return JSON.parse(raw) as Manifest;
+    return readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as Manifest;
   };
 
   const seoRouter = createSeoController(manifestLoader, EnvConfig.baseUrl(), rootLogger);

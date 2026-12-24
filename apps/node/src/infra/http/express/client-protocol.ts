@@ -7,3 +7,9 @@ export function isClientProtocolSupported(
 ): boolean {
   return (version ?? 1) >= minimum;
 }
+
+/** The declared version, read on its own: the rest of the body may not validate any more. */
+export function readClientProtocolVersion(body: unknown): number | undefined {
+  const version = (body as { protocolVersion?: unknown } | null | undefined)?.protocolVersion;
+  return typeof version === 'number' ? version : undefined;
+}

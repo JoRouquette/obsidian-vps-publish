@@ -4,12 +4,15 @@ import {
   SCHEMA_VERSION,
   type SchemaMigration,
   SESSION_MIGRATIONS,
+  UPLOADS_MIGRATIONS,
 } from '../infra/utils/schema-version.util';
 
 describe('schema versions', () => {
+  // A guard for later: it asserts nothing while SCHEMA_VERSION is 1.
   it.each([
     ['session', SESSION_MIGRATIONS],
     ['manifest', MANIFEST_MIGRATIONS],
+    ['uploads', UPLOADS_MIGRATIONS],
   ])('has a %s migration for every version older than the current one', (_name, chain) => {
     for (let version = 1; version < SCHEMA_VERSION; version++) {
       expect(chain[version]).toBeDefined();

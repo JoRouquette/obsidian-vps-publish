@@ -31,7 +31,7 @@ import { type CalloutRendererService } from '../../../markdown/callout-renderer.
 import { KeyedMutex } from '../../../sessions/keyed-mutex';
 import { type SessionFinalizationJobService } from '../../../sessions/session-finalization-job.service';
 import { BYTES_LIMIT } from '../app';
-import { isClientProtocolSupported } from '../client-protocol';
+import { isClientProtocolSupported, readClientProtocolVersion } from '../client-protocol';
 import { CreateSessionBodyDto } from '../dto/create-session-body.dto';
 import { FinishSessionBodyDto } from '../dto/finish-session-body.dto';
 import { PreviewSessionBodyDto } from '../dto/preview-session-body.dto';
@@ -221,22 +221,24 @@ export function createSessionController({
     asyncRoute(async (req: Request, res: Response) => {
       const routeLogger = log?.child({ route: '/session/start', method: 'POST' });
 
-      const parsed = CreateSessionBodyDto.safeParse(req.body);
-      if (!parsed.success) {
-        routeLogger?.warn('Invalid create session payload', { error: parsed.error });
-        return res.status(400).json({ status: 'invalid_payload' });
-      }
-
-      // Refused before any session exists: an outdated plugin must not publish half a site.
-      if (!isClientProtocolSupported(parsed.data.protocolVersion)) {
+      // Checked before the body: an outdated plugin may send a body that no longer validates, and
+      // must still be told to update. No session exists yet, so nothing is half published.
+      const protocolVersion = readClientProtocolVersion(req.body);
+      if (!isClientProtocolSupported(protocolVersion)) {
         routeLogger?.warn('Plugin protocol version no longer supported', {
-          protocolVersion: parsed.data.protocolVersion,
+          protocolVersion,
         });
         return res.status(426).json({
           status: 'incompatible_client',
           protocolVersion: API_PROTOCOL_VERSION,
           minClientProtocolVersion: MIN_CLIENT_PROTOCOL_VERSION,
         });
+      }
+
+      const parsed = CreateSessionBodyDto.safeParse(req.body);
+      if (!parsed.success) {
+        routeLogger?.warn('Invalid create session payload', { error: parsed.error });
+        return res.status(400).json({ status: 'invalid_payload' });
       }
 
       // Ensure required fields are present for CreateSessionCommand

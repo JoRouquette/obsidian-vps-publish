@@ -8,6 +8,7 @@ import {
 } from '../infra/http/express/controllers/session-controller';
 import { FinalizationStreamTicketService } from '../infra/http/express/finalization-stream-ticket.service';
 import { KeyedMutex } from '../infra/sessions/keyed-mutex';
+import * as clientProtocol from '../infra/http/express/client-protocol';
 
 describe('sessionController', () => {
   const createSessionHandler = {
@@ -152,6 +153,22 @@ describe('sessionController', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.protocolVersion).toBe(1);
+  });
+
+  it('answers 426 to an outdated plugin before validating the body or creating a session', async () => {
+    const supported = jest
+      .spyOn(clientProtocol, 'isClientProtocolSupported')
+      .mockReturnValueOnce(false);
+    createSessionHandler.handle.mockClear();
+
+    const res = await request(buildApp())
+      .post('/session/start')
+      .send({ protocolVersion: 1, shape: 'of an older contract' });
+
+    expect(res.status).toBe(426);
+    expect(res.body.status).toBe('incompatible_client');
+    expect(createSessionHandler.handle).not.toHaveBeenCalled();
+    supported.mockRestore();
   });
 
   it('returns authoritative source hashes keyed by vaultPath when provided', async () => {

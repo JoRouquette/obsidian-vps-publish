@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import type { LoggerPort, Manifest, ManifestPage } from '@core-domain';
+import { MANIFEST_MIGRATIONS, readVersioned } from '../utils/schema-version.util';
 
 /**
  * Service pour détecter les changements de slug entre deux versions du manifest
@@ -159,7 +160,7 @@ export class SlugChangeDetectorService {
 
     try {
       const raw = await fs.readFile(manifestPath, 'utf-8');
-      const manifest = JSON.parse(raw) as Manifest;
+      const manifest = readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as Manifest;
 
       this.logger?.debug('Production manifest loaded', {
         path: manifestPath,

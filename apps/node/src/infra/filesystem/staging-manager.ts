@@ -18,7 +18,7 @@ import { Mutex } from 'async-mutex';
 import { SlugChangeDetectorService } from '../sessions/slug-change-detector.service';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { assertSafeId } from '../utils/safe-id.util';
-import { SCHEMA_VERSION } from '../utils/schema-version.util';
+import { MANIFEST_MIGRATIONS, SCHEMA_VERSION, readVersioned } from '../utils/schema-version.util';
 import { sessionNotesRoot } from './session-notes-file.storage';
 
 /**
@@ -566,7 +566,7 @@ export class StagingManager {
     const manifestPath = path.join(this.contentRoot, '_manifest.json');
     try {
       const raw = await fs.readFile(manifestPath, 'utf8');
-      const parsed = JSON.parse(raw) as {
+      const parsed = readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as {
         sessionId?: string;
         createdAt?: string;
         lastUpdatedAt?: string;
@@ -626,7 +626,7 @@ export class StagingManager {
     const manifestPath = path.join(this.contentStagingPath(sessionId), '_manifest.json');
     try {
       const raw = await fs.readFile(manifestPath, 'utf8');
-      const parsed = JSON.parse(raw) as {
+      const parsed = readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as {
         sessionId?: string;
         createdAt?: string;
         lastUpdatedAt?: string;
