@@ -186,9 +186,11 @@ describe('finalizationEventsController', () => {
     });
 
     it('refuses a ticket presented more than 30 s after it was issued', async () => {
+      // Frozen while issuing: one millisecond later and the ticket would not be expired yet.
       const issuedAt = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(issuedAt);
       const ticket = ticketFor();
-      jest.spyOn(Date, 'now').mockReturnValue(issuedAt + 30_000);
+      clock.mockReturnValue(issuedAt + 30_000);
 
       const res = await request(app)
         .get(STREAM_PATH)
