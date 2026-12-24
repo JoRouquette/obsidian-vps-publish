@@ -66,7 +66,9 @@ export class MassDeleteBlockedError extends SessionError {
   constructor(removed: number, total: number, emptyVault: boolean) {
     super(
       `${MassDeleteBlockedError.code}: ${removed} of ${total} published pages would be removed` +
-        `${emptyVault ? ' (the list of vault notes is empty)' : ''}; nothing was published.`
+        `${emptyVault ? ' (the list of vault notes is empty)' : ''}; nothing was published. ` +
+        'Confirm from an up to date plugin, or raise PUBLISH_MAX_DELETE_RATIO on the server ' +
+        '(0 disables this guard).'
     );
     this.name = 'MassDeleteBlockedError';
   }

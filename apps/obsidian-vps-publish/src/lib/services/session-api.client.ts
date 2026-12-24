@@ -1,4 +1,4 @@
-import { type UploadSessionNote } from '@core-application';
+import { type PublicationPreview, type UploadSessionNote } from '@core-application';
 import { type HttpResponseHandler } from '@core-application/vault-parsing/handler/http-response.handler';
 import {
   type CustomIndexConfig,
@@ -47,6 +47,26 @@ interface FinalizationStatusResponse {
       assetsDeduplicated: number;
     };
     contentRevision?: string;
+  } & FinalizationReport;
+}
+
+/** What the server says about a finished publication, beyond its counts. */
+export interface FinalizationReport {
+  warnings?: string[];
+  brokenLinks?: { count: number; items: { page: string; target: string }[] };
+  finalizationTimings?: Record<string, number>;
+}
+
+type FinishOutcome = {
+  promotionStats?: FinishSessionResponse['promotionStats'];
+} & FinalizationReport;
+
+function toFinishOutcome(result: FinalizationStatusResponse['result']): FinishOutcome {
+  return {
+    promotionStats: result?.promotionStats,
+    warnings: result?.warnings,
+    brokenLinks: result?.brokenLinks,
+    finalizationTimings: result?.finalizationTimings,
   };
 }
 
@@ -352,6 +372,18 @@ export class SessionApiClient {
     return readRejectedAssets(result.text);
   }
 
+  /** What the finish of this session would change. Nothing is published. */
+  async previewSession(sessionId: string, vaultPaths: string[]): Promise<PublicationPreview> {
+    const result = await this.postJson(`/api/session/${sessionId}/preview`, { vaultPaths });
+    if (result.isError) {
+      const errorMsg = this.translations
+        ? translate(this.translations, 'sessionErrors.previewFailed')
+        : 'previewSession failed';
+      throw new Error(errorMsg, { cause: result.error });
+    }
+    return JSON.parse(result.text ?? '{}') as PublicationPreview;
+  }
+
   async finishSession(
     sessionId: string,
     payload: {
@@ -367,15 +399,7 @@ export class SessionApiClient {
     options?: {
       onFinalizationUpdate?: (status: FinalizationStatusResponse) => void;
     }
-  ): Promise<{
-    promotionStats?: {
-      notesPublished: number;
-      notesDeduplicated: number;
-      notesDeleted: number;
-      assetsPublished: number;
-      assetsDeduplicated: number;
-    };
-  }> {
+  ): Promise<FinishOutcome> {
     const result = await this.postJson(`/api/session/${sessionId}/finish`, payload);
     if (result.isError) {
       const errorMsg = this.translations
@@ -471,15 +495,7 @@ export class SessionApiClient {
     sessionId: string,
     jobId: string,
     onFinalizationUpdate?: (status: FinalizationStatusResponse) => void
-  ): Promise<{
-    promotionStats?: {
-      notesPublished: number;
-      notesDeduplicated: number;
-      notesDeleted: number;
-      assetsPublished: number;
-      assetsDeduplicated: number;
-    };
-  }> {
+  ): Promise<FinishOutcome> {
     const timeoutMs = 10 * 60 * 1000;
     const startTime = Date.now();
 
@@ -571,9 +587,7 @@ export class SessionApiClient {
       });
 
       if (parsed.status === 'completed') {
-        return {
-          promotionStats: parsed.result?.promotionStats,
-        };
+        return toFinishOutcome(parsed.result);
       }
 
       if (parsed.status === 'failed') {
@@ -596,15 +610,7 @@ export class SessionApiClient {
     jobId: string,
     realtime: FinalizationRealtimeMetadata,
     onFinalizationUpdate?: (status: FinalizationStatusResponse) => void
-  ): Promise<{
-    promotionStats?: {
-      notesPublished: number;
-      notesDeduplicated: number;
-      notesDeleted: number;
-      assetsPublished: number;
-      assetsDeduplicated: number;
-    };
-  }> {
+  ): Promise<FinishOutcome> {
     // Détection de capacité : le plugin tourne dans le renderer Electron, où `fetch` est porté
     // par `window`. `requestUrl` d'Obsidian ne sait pas lire une réponse en flux.
     if (typeof window.fetch !== 'function') {
@@ -677,9 +683,7 @@ export class SessionApiClient {
     };
 
     /** Returns the result on `completed`, throws on `failed`, and `undefined` otherwise. */
-    const handleEvent = (
-      event: SseEvent
-    ): { promotionStats?: FinishSessionResponse['promotionStats'] } | undefined => {
+    const handleEvent = (event: SseEvent): FinishOutcome | undefined => {
       if (event.name === 'heartbeat') {
         markConnected();
         this.logger.debug('Finalization SSE heartbeat received', { sessionId, jobId });
@@ -703,7 +707,7 @@ export class SessionApiClient {
       });
 
       if (event.name === 'completed') {
-        return { promotionStats: payload.result?.promotionStats };
+        return toFinishOutcome(payload.result);
       }
 
       if (event.name === 'failed') {

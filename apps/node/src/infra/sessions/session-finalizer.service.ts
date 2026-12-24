@@ -15,6 +15,7 @@ import {
 } from '@core-application';
 import { NoteHashService } from '@core-application/publishing/services/note-hash.service';
 import {
+  type BrokenLink,
   buildNoteSourceFingerprintInput,
   type CustomIndexConfig,
   type FinalizationPhase,
@@ -80,7 +81,8 @@ export class SessionFinalizerService {
 
   async rebuildFromStored(
     sessionId: string,
-    reportPhase?: FinalizationPhaseReporter
+    reportPhase?: FinalizationPhaseReporter,
+    reportBrokenLink?: (link: BrokenLink) => void
   ): Promise<Map<string, string> | undefined> {
     const startTime = performance.now();
     const log = this.logger.child({ sessionId });
@@ -343,10 +345,11 @@ export class SessionFinalizerService {
         folderDisplayNames: manifest.folderDisplayNames,
         log,
       });
-      const validationResult = await linkValidator.validateAllLinks(contentRoot, {
-        ...manifest,
-        pages: linkTargetPages,
-      });
+      const validationResult = await linkValidator.validateAllLinks(
+        contentRoot,
+        { ...manifest, pages: linkTargetPages },
+        reportBrokenLink
+      );
       timings.validateLinks = performance.now() - stepStart;
 
       log.info('Link validation completed', {

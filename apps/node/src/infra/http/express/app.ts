@@ -422,6 +422,7 @@ export function createApp(rootLogger?: LoggerPort) {
       logger: rootLogger,
       sessionLocks,
       uploadAcknowledgements: sessionRepository,
+      sessionNotesStorage,
     })
   );
 

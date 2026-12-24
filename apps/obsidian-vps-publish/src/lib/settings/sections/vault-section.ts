@@ -42,4 +42,26 @@ export function renderVaultSection(root: HTMLElement, ctx: SettingsViewContext):
         await ctx.save();
       })
     );
+
+  new Setting(vaultBlock)
+    .setName(t.settings.vault?.previewBeforePublishingLabel)
+    .setDesc(t.settings.vault?.previewBeforePublishingDescription)
+    .addToggle((toggle) =>
+      toggle.setValue(settings.previewBeforePublishing ?? false).onChange(async (value) => {
+        settings.previewBeforePublishing = value;
+        await ctx.save();
+      })
+    );
+
+  new Setting(vaultBlock)
+    .setName(t.settings.vault?.publicationReportFolderLabel)
+    .setDesc(t.settings.vault?.publicationReportFolderDescription)
+    .addText((text) => {
+      text.setValue(settings.publicationReportFolder ?? '').onChange(async (value) => {
+        settings.publicationReportFolder = value.trim();
+        await ctx.save();
+      });
+
+      new FolderSuggest(ctx.app, text.inputEl);
+    });
 }

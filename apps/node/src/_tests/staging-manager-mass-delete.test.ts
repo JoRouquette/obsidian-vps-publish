@@ -63,6 +63,19 @@ describe('StagingManager - mass deletion guard', () => {
     );
   });
 
+  // Known limit: a publication that sends no note stages no manifest. It must keep failing
+  // without touching production until the asset, index and link steps can handle that case.
+  it('leaves production untouched when a publication sends no note', async () => {
+    const before = await fs.readFile(path.join(contentRoot, '_manifest.json'), 'utf8');
+    await fs.rm(stagingManager.contentStagingPath(sessionId), { recursive: true, force: true });
+
+    await expect(promote(['/notes/a'])).rejects.toThrow(/Staging manifest not found/);
+
+    await expect(fs.readFile(path.join(contentRoot, '_manifest.json'), 'utf8')).resolves.toBe(
+      before
+    );
+  });
+
   it('promotes the same publication once confirmed', async () => {
     await promote(['/notes/a'], { allowed: true });
 

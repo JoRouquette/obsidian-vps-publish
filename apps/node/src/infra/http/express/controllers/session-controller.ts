@@ -3,6 +3,8 @@ import {
   type CreateSessionCommand,
   type CreateSessionHandler,
   type FinishSessionHandler,
+  previewPublication,
+  type SessionNotesStoragePort,
   type SessionRepository,
   type UploadAssetsCommand,
   type UploadAssetsHandler,
@@ -25,6 +27,7 @@ import { type SessionFinalizationJobService } from '../../../sessions/session-fi
 import { BYTES_LIMIT } from '../app';
 import { CreateSessionBodyDto } from '../dto/create-session-body.dto';
 import { FinishSessionBodyDto } from '../dto/finish-session-body.dto';
+import { PreviewSessionBodyDto } from '../dto/preview-session-body.dto';
 import { ApiAssetsBodyDto } from '../dto/upload-assets.dto';
 import { UploadSessionNotesBodyDto } from '../dto/upload-session-notes-body.dto';
 import { asyncRoute } from './async-route.util';
@@ -47,6 +50,8 @@ export type SessionControllerDependencies = {
   sessionLocks?: KeyedMutex;
   /** Batches fully processed, by uploadId; absent, no batch is acknowledged. */
   uploadAcknowledgements?: UploadAcknowledgements;
+  /** Notes received by a session, read by the preview; absent, there is no preview route. */
+  sessionNotesStorage?: SessionNotesStoragePort;
 };
 
 /** Implemented by the session repository: a file apart per session, called under the lock. */
@@ -108,6 +113,11 @@ export class SessionControllerBuilder {
     return this;
   }
 
+  withSessionNotesStorage(sessionNotesStorage: SessionNotesStoragePort): this {
+    this.dependencies.sessionNotesStorage = sessionNotesStorage;
+    return this;
+  }
+
   withLogger(logger?: LoggerPort): this {
     this.dependencies.logger = logger;
     return this;
@@ -148,6 +158,7 @@ export function createSessionController({
   logger,
   sessionLocks: injectedSessionLocks,
   uploadAcknowledgements,
+  sessionNotesStorage,
 }: SessionControllerDependencies): Router {
   const router = Router();
 
@@ -476,6 +487,58 @@ export function createSessionController({
       }
     })
   );
+
+  // What the finish of this session would change. Reads only: nothing is rendered or promoted.
+  if (sessionNotesStorage) {
+    router.post(
+      '/session/:sessionId/preview',
+      asyncRoute(async (req: Request, res: Response) => {
+        const { sessionId } = req.params;
+        const routeLogger = log?.child({
+          route: '/session/:sessionId/preview',
+          method: 'POST',
+          sessionId,
+        });
+
+        const parsed = PreviewSessionBodyDto.safeParse(req.body);
+        if (!parsed.success) {
+          routeLogger?.warn('Invalid preview payload', { error: parsed.error });
+          return res.status(400).json({ status: 'invalid_payload' });
+        }
+
+        try {
+          const outcome = await sessionLocks.run(sessionId, async () => {
+            const session = await sessionRepository.findById(sessionId);
+            if (!session) return { status: 404, body: { status: 'session_not_found' } };
+            if (!acceptsUploads(session)) {
+              return { status: 409, body: { status: 'invalid_session_state' } };
+            }
+
+            // A custom index is published in its folder page, never listed as a page.
+            const customIndexes = new Set(
+              (session.customIndexConfigs ?? []).map((config) => config.indexFilePath)
+            );
+            const notes = await sessionNotesStorage.loadAll(sessionId);
+            return {
+              status: 200,
+              body: previewPublication({
+                published: await stagingManager.loadAllProductionPages(),
+                sent: notes.filter((note) => !customIndexes.has(note.vaultPath)),
+                vaultPaths: parsed.data.vaultPaths,
+                ignoredFrontmatterKeys: session.ignoredFrontmatterKeys,
+              }),
+            };
+          });
+          return res.status(outcome.status).json(outcome.body);
+        } catch (err) {
+          routeLogger?.error('Error while previewing session', {
+            error: err instanceof Error ? err : new Error(String(err)),
+          });
+          return res.status(500).json({ status: 'error' });
+        }
+      })
+    );
+  }
 
   // Fin de session (async with job queue)
   router.post(

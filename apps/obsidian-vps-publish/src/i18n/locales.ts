@@ -17,6 +17,7 @@ type NoticeTranslations = {
   uploadingNotesBatches: string;
   uploadingAssetsBatches: string;
   missingAssets: string;
+  reportNoteFailed: string;
   dataviewNotDetected: string;
   completedIn: string;
   debugModeHint: string;
@@ -93,6 +94,7 @@ type PlaceholdersTranslations = {
 
 type SessionErrorsTranslations = {
   startFailed: string;
+  previewFailed: string;
   startFailedHint: string;
   uploadNotesFailed: string;
   uploadNotesFailedHint: string;
@@ -383,6 +385,10 @@ export type VaultTranslations = {
   assetsFolderDescription: string;
   enableAssetsVaultFallbackLabel: string;
   enableAssetsVaultFallbackDescription: string;
+  previewBeforePublishingLabel: string;
+  previewBeforePublishingDescription: string;
+  publicationReportFolderLabel: string;
+  publicationReportFolderDescription: string;
 };
 
 export type AdvancedTranslations = {
@@ -481,9 +487,31 @@ export type Translations = {
   common: CommonTranslations;
   placeholders: PlaceholdersTranslations;
   sessionErrors: SessionErrorsTranslations;
+  publicationPreview: {
+    title: string;
+    summary: string;
+    added: string;
+    removed: string;
+    properties: string;
+    noProperties: string;
+    confirmButton: string;
+    cancelButton: string;
+  };
+  publicationReportNote: {
+    intro: string;
+    succeeded: string;
+    failed: string;
+    errors: string;
+    brokenLinks: string;
+    missingAssets: string;
+    ignoredNotes: string;
+    warnings: string;
+    timings: string;
+  };
   massDelete: {
     title: string;
     description: string;
+    detail: string;
     confirmButton: string;
     cancelButton: string;
   };
@@ -749,6 +777,12 @@ export const en: Translations = {
       assetsFolderLabel: 'Assets folder in vault',
       assetsFolderDescription:
         'Folder in the vault where assets (images, files) are located. Example: Assets, Media, etc.',
+      publicationReportFolderLabel: 'Publication report folder',
+      publicationReportFolderDescription:
+        'Writes a report note there after each publication. Empty: no report. The report notes are never published.',
+      previewBeforePublishingLabel: 'Preview before publishing',
+      previewBeforePublishingDescription:
+        'Show the pages added and removed and the visible properties, then ask to confirm. Requires an up-to-date server.',
       enableAssetsVaultFallbackLabel: 'Allow system to fallback on vault root',
       enableAssetsVaultFallbackDescription:
         'If enabled, when an asset is not found in the specified folder, the system will look for it in the vault root and in all folders.',
@@ -963,6 +997,7 @@ export const en: Translations = {
   notice: {
     noFoldersConfigured: 'No folders configured for publishing.',
     noPublishableNotes: 'No publishable notes to upload.',
+    reportNoteFailed: 'The publication report note could not be written.',
     publishing: 'Publishing to VPS',
     publishingCompleted: '✅ {label} completed in {duration}',
     publishingFailed: 'Publishing failed',
@@ -1048,14 +1083,39 @@ export const en: Translations = {
     enterVpsName: 'Enter VPS name',
     calloutStylesPaths: 'snippets/callouts.css',
   },
+  publicationPreview: {
+    title: 'Publish these changes?',
+    summary:
+      '{added} pages added, {modified} modified, {removed} removed, out of {total} published.',
+    added: 'Added notes',
+    removed: 'Removed pages',
+    properties: 'Properties shown on the site, among the notes sent',
+    noProperties: 'No property of the notes sent is shown on the site.',
+    confirmButton: 'Publish',
+    cancelButton: 'Cancel',
+  },
+  publicationReportNote: {
+    intro: 'Publication report for {vps}.',
+    succeeded: 'The publication succeeded.',
+    failed: 'The publication failed.',
+    errors: 'Errors',
+    brokenLinks: 'Broken links, on the pages sent',
+    missingAssets: 'Files not found in the vault',
+    ignoredNotes: 'Notes not published',
+    warnings: 'Server warnings',
+    timings: 'Time per server phase',
+  },
   massDelete: {
     title: 'Remove a large part of the site?',
     description: 'This publication would remove many published pages. Nothing has been published.',
+    detail: '{removed} of {total} published pages would be removed.',
     confirmButton: 'Publish and remove',
     cancelButton: 'Cancel',
   },
   sessionErrors: {
     startFailed: 'Failed to start session',
+    previewFailed:
+      'The preview failed. Nothing has been published. Update the server, or turn the preview off.',
     startFailedHint: 'Check your VPS URL and ensure the server is running.',
     uploadNotesFailed: 'Failed to upload notes',
     uploadNotesFailedHint: 'The server rejected the notes. Check your API key and try again.',
@@ -1358,6 +1418,12 @@ export const fr: Translations = {
       assetsFolderLabel: "Dossier d'assets dans le vault",
       assetsFolderDescription:
         'Dossier dans le vault où les assets (images, fichiers) sont situés. Ex : Assets, Media, etc.',
+      publicationReportFolderLabel: 'Dossier des rapports de publication',
+      publicationReportFolderDescription:
+        'Une note de rapport y est écrite après chaque publication. Vide : aucun rapport. Les notes de rapport ne sont jamais publiées.',
+      previewBeforePublishingLabel: 'Prévisualiser avant de publier',
+      previewBeforePublishingDescription:
+        'Affiche les pages ajoutées et retirées et les propriétés visibles, puis demande confirmation. Nécessite un serveur à jour.',
       enableAssetsVaultFallbackLabel: 'Permettre le recours a la racine du vault',
       enableAssetsVaultFallbackDescription:
         "Si active, lorsqu'un asset n'est pas trouve dans le dossier specifie, le systeme le cherchera a la racine du vault et dans tous les dossiers.",
@@ -1573,6 +1639,7 @@ export const fr: Translations = {
   notice: {
     noFoldersConfigured: 'Aucun dossier configuré pour la publication.',
     noPublishableNotes: 'Aucune note publiable à envoyer.',
+    reportNoteFailed: 'La note de rapport de publication n’a pas pu être écrite.',
     publishing: 'Publication vers le VPS',
     publishingCompleted: '✅ {label} terminé en {duration}',
     publishingFailed: 'Échec de la publication',
@@ -1660,15 +1727,40 @@ export const fr: Translations = {
     enterVpsName: 'Nom exact du VPS',
     calloutStylesPaths: 'snippets/callouts.css',
   },
+  publicationPreview: {
+    title: 'Publier ces changements ?',
+    summary:
+      '{added} pages ajoutées, {modified} modifiées, {removed} retirées, sur {total} publiées.',
+    added: 'Notes ajoutées',
+    removed: 'Pages retirées',
+    properties: 'Propriétés visibles sur le site, parmi les notes envoyées',
+    noProperties: 'Aucune propriété des notes envoyées n’est visible sur le site.',
+    confirmButton: 'Publier',
+    cancelButton: 'Annuler',
+  },
+  publicationReportNote: {
+    intro: 'Rapport de publication pour {vps}.',
+    succeeded: 'La publication a réussi.',
+    failed: 'La publication a échoué.',
+    errors: 'Erreurs',
+    brokenLinks: 'Liens cassés, sur les pages envoyées',
+    missingAssets: 'Fichiers introuvables dans le vault',
+    ignoredNotes: 'Notes non publiées',
+    warnings: 'Avertissements du serveur',
+    timings: 'Temps par phase côté serveur',
+  },
   massDelete: {
     title: 'Retirer une grande partie du site ?',
     description:
       'Cette publication retirerait de nombreuses pages publiées. Rien n’a encore été publié.',
+    detail: '{removed} pages publiées sur {total} seraient retirées.',
     confirmButton: 'Publier et retirer',
     cancelButton: 'Annuler',
   },
   sessionErrors: {
     startFailed: 'Échec du démarrage de la session',
+    previewFailed:
+      'La prévisualisation a échoué. Rien n’a été publié. Mettez le serveur à jour, ou désactivez la prévisualisation.',
     startFailedHint: "Vérifiez l'URL du VPS et assurez-vous que le serveur fonctionne.",
     uploadNotesFailed: "Échec de l'envoi des notes",
     uploadNotesFailedHint: 'Le serveur a refusé les notes. Vérifiez votre clé API.',

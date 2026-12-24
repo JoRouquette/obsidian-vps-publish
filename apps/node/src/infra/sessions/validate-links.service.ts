@@ -12,6 +12,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import {
+  type BrokenLink,
   type LoggerPort,
   type ManifestPage,
   UNAVAILABLE_INTERNAL_PAGE_MESSAGE,
@@ -38,7 +39,8 @@ export class ValidateLinksService {
    */
   async validateAllLinks(
     contentRoot: string,
-    manifest: { pages: ManifestPage[] }
+    manifest: { pages: ManifestPage[] },
+    onUnresolved?: (link: BrokenLink) => void
   ): Promise<{ filesProcessed: number; linksFixed: number; filesModified: number }> {
     const log = this.logger?.child({ operation: 'validateAllLinks' });
     const startTime = performance.now();
@@ -69,6 +71,12 @@ export class ValidateLinksService {
           log,
           (manifest as { folderDisplayNames?: Record<string, string> }).folderDisplayNames
         );
+
+        if (onUnresolved) {
+          for (const target of this.findUnresolvedTargets(fixedHtml)) {
+            onUnresolved({ page: currentRoutePath, target });
+          }
+        }
 
         // Only write if content changed
         if (fixedHtml !== originalHtml) {
@@ -117,6 +125,17 @@ export class ValidateLinksService {
     });
 
     return { filesProcessed, linksFixed, filesModified };
+  }
+
+  /** Targets of the links of one page that lead nowhere, each listed once. */
+  private findUnresolvedTargets(html: string): string[] {
+    if (!html.includes('wikilink-unresolved')) return [];
+    const $ = cheerio.load(html);
+    const targets = $('.wikilink-unresolved, .fm-wikilink-unresolved')
+      .toArray()
+      .map((el) => ($(el).attr('data-wikilink') ?? $(el).text()).trim())
+      .filter(Boolean);
+    return [...new Set(targets)];
   }
 
   /**
