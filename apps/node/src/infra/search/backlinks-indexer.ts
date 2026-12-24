@@ -3,12 +3,16 @@ import path from 'node:path';
 
 import { type ContentBacklinks, type LoggerPort, type Manifest } from '@core-domain';
 
+import { writeFileAtomic } from '../utils/atomic-write.util';
 import { isIndexPage, resolvePageHtmlPath } from './page-html.util';
 
 export const BACKLINKS_FILE = '_backlinks.json';
 
 /** Internal links of the rendered HTML: the validation pass has already made them canonical. */
 const INTERNAL_HREF = /<a\b[^>]*?\shref="(\/[^"#?]*)/gi;
+
+/** The page lists generated around a custom index are navigation, not references. */
+const GENERATED_LINK = /<a class="index-link"[^>]*>/g;
 
 /**
  * Writes, for every published page, the pages that link to it. It reads every page on each build:
@@ -43,7 +47,7 @@ export class BacklinksIndexer {
         continue;
       }
 
-      for (const [, href] of html.matchAll(INTERNAL_HREF)) {
+      for (const [, href] of html.replace(GENERATED_LINK, '').matchAll(INTERNAL_HREF)) {
         const route = this.toRoute(href);
         if (route === page.route || !routes.has(route)) continue;
         const linking = sources.get(route) ?? new Set<string>();
@@ -61,7 +65,7 @@ export class BacklinksIndexer {
     }
 
     const index: ContentBacklinks = { contentRevision, pages };
-    await fs.writeFile(target, JSON.stringify(index), 'utf8');
+    await writeFileAtomic(target, JSON.stringify(index));
   }
 
   private toRoute(href: string): string {

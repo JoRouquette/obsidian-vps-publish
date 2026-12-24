@@ -13,11 +13,11 @@
 
 > La sauvegarde contient les secrets des fichiers passés à `--config`. Gardez-la hors du dépôt et de tout dossier servi par le web, et chiffrez-la avant de la copier ailleurs. Sous Linux, le dossier créé n'est lisible que par son propriétaire.
 
-Si `ADMIN_REVOKED_TOKENS_FILE` place les jetons révoqués hors de `SESSIONS_ROOT`, ajoutez ce fichier avec `--config`.
+Si `ADMIN_REVOKED_TOKENS_FILE` place les jetons révoqués hors de `SESSIONS_ROOT`, ajoutez ce fichier avec `--config`. Après une restauration, recopiez-le à son emplacement : sinon les jetons révoqués redeviennent valides jusqu'à leur expiration.
 
 ## Sauvegarder
 
-Arrêtez le serveur pendant la copie : une publication en cours donnerait une sauvegarde incohérente.
+Copiez `scripts/backup.mjs` sur l'hôte, dans le dossier du déploiement. Arrêtez le serveur pendant la copie : une publication en cours donnerait une sauvegarde incohérente.
 
 ```bash
 cd /srv/apps/<app>
@@ -40,12 +40,18 @@ node backup.mjs verify --from /srv/backups/<app>/<date>
 Les dossiers de destination doivent être vides ou absents : le script n'écrase rien. Il vérifie toute la sauvegarde avant d'écrire.
 
 ```bash
-docker compose stop
-mv content content.old && mv assets assets.old && mv sessions sessions.old
+old=$(date +%Y%m%d-%H%M%S)
+node backup.mjs verify --from /srv/backups/<app>/<date> &&
+docker compose stop &&
+mv content "content.old-$old" && mv assets "assets.old-$old" && mv sessions "sessions.old-$old" &&
 node backup.mjs restore --from /srv/backups/<app>/<date> \
-  --content content --assets assets --sessions sessions --config-out restored-config
-docker compose start
+  --content content --assets assets --sessions sessions --config-out restored-config &&
+docker compose start &&
 curl -fsS http://127.0.0.1:3000/health
 ```
 
-Comparez `restored-config/` avec la configuration en place avant de la remplacer. Supprimez les dossiers `.old` une fois le site vérifié.
+La suite s'arrête à la première erreur et ne redémarre pas le service sur des données incomplètes. Pour revenir en arrière, supprimez les dossiers restaurés et renommez les dossiers `.old-*`.
+
+Les fichiers restaurés appartiennent à l'utilisateur qui lance le script. L'image Docker corrige les droits des volumes au démarrage quand le conteneur démarre en root ; sinon, appliquez `chown` à l'utilisateur du conteneur avant de redémarrer.
+
+Comparez `restored-config/` avec la configuration en place avant de la remplacer. Supprimez les dossiers `.old-*` une fois le site vérifié.

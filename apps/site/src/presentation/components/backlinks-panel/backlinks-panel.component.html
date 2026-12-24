@@ -4,7 +4,9 @@
   </button>
 
   @if (open()) {
-    @if (failed()) {
+    @if (missing()) {
+      <p>Aucun index de rétroliens n'est publié pour ce site.</p>
+    } @else if (failed()) {
       <p role="alert">Rétroliens indisponibles pour le moment.</p>
     } @else if (data()) {
       @if (backlinks().pages.length) {

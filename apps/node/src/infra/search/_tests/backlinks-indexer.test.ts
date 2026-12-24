@@ -48,6 +48,24 @@ describe('BacklinksIndexer', () => {
     });
   });
 
+  it('reads what a custom index says, not the page list generated around it', async () => {
+    await write(
+      'dir/index.html',
+      link('/a') +
+        '<a class="index-link" href="/b">b</a><a class="index-link" href="/dir/index">d</a>'
+    );
+
+    await new BacklinksIndexer(root).build(
+      manifest(page('/a'), page('/b'), page('/dir/index', { isCustomIndex: true })),
+      100
+    );
+
+    expect((await read()).pages).toEqual({
+      '/a': { backlinks: ['/b', '/dir/index'] },
+      '/b': { backlinks: ['/a'] },
+    });
+  });
+
   it('forgets the links of a page that is no longer published', async () => {
     await new BacklinksIndexer(root).build(all, 100);
 

@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
@@ -73,11 +74,21 @@ describe('BacklinksPanelComponent', () => {
   });
 
   it('says so when the file cannot be loaded', async () => {
-    load.mockRejectedValue(new Error('404'));
+    load.mockRejectedValue(new HttpErrorResponse({ status: 500 }));
     const { element, openPanel } = await render();
 
     await openPanel();
 
     expect(element.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it('does not report a failure when no backlinks file is published', async () => {
+    load.mockRejectedValue(new HttpErrorResponse({ status: 404 }));
+    const { element, openPanel } = await render();
+
+    await openPanel();
+
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    expect(element.textContent).toContain('publié pour ce site');
   });
 });

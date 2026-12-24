@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -36,7 +37,11 @@ export class BacklinksPanelComponent {
   readonly open = signal(false);
   readonly depth = signal(1);
   readonly failed = signal(false);
+  /** No file on the server: feature disabled, or nothing published since the update. */
+  readonly missing = signal(false);
   readonly data = signal<ContentBacklinks | null>(null);
+
+  private request = 0;
 
   private readonly titles = computed(
     () => new Map(this.catalog.manifest().pages.map((page) => [page.route, page.title]))
@@ -96,11 +101,17 @@ export class BacklinksPanelComponent {
   }
 
   private async load(): Promise<void> {
+    const request = ++this.request;
     this.failed.set(false);
+    this.missing.set(false);
     try {
-      this.data.set(await this.repository.load());
-    } catch {
-      this.failed.set(true);
+      const data = await this.repository.load();
+      // A slower, older answer must not replace a newer one.
+      if (request === this.request) this.data.set(data);
+    } catch (error) {
+      if (request !== this.request) return;
+      const notFound = error instanceof HttpErrorResponse && error.status === 404;
+      (notFound ? this.missing : this.failed).set(true);
     }
   }
 

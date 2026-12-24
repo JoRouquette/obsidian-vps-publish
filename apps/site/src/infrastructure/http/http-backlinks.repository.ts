@@ -23,12 +23,14 @@ export class HttpBacklinksRepository implements BacklinksRepository {
 
   load(): Promise<ContentBacklinks> {
     // A failed load is not kept, so that opening the panel again retries.
-    this.cache ??= firstValueFrom(
+    if (this.cache) return this.cache;
+    const request: Promise<ContentBacklinks> = firstValueFrom(
       this.http.get<ContentBacklinks>(this.url, { headers: { 'Cache-Control': 'no-cache' } })
     ).catch((error: unknown) => {
-      this.cache = null;
+      if (this.cache === request) this.cache = null;
       throw error;
     });
-    return this.cache;
+    this.cache = request;
+    return request;
   }
 }

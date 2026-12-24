@@ -103,6 +103,13 @@ describe('scripts/backup.mjs', () => {
     expect(await exists('new/assets')).toBe(false);
   });
 
+  it('refuses an option it does not know', async () => {
+    const result = run('backup', '--configs', at('live/compose.yml'), '--out', at('backups'));
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Unknown option for backup: --configs');
+  });
+
   it('refuses to write a backup inside the data it saves', async () => {
     const result = backup('live/content/backups');
 

@@ -13,6 +13,11 @@ import { pipeline } from 'node:stream/promises';
 
 const DATA_PARTS = ['content', 'assets', 'sessions'];
 const MANIFEST = 'backup-manifest.json';
+const OPTIONS = {
+  backup: ['content', 'assets', 'sessions', 'config', 'out'],
+  verify: ['from'],
+  restore: ['content', 'assets', 'sessions', 'config-out', 'from'],
+};
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
@@ -21,6 +26,10 @@ function parseArgs(argv) {
     const name = rest[i];
     const value = rest[i + 1];
     if (!name.startsWith('--') || value === undefined) throw new Error(`Invalid argument: ${name}`);
+    // A mistyped option would silently leave something out of the backup or the restore.
+    if (OPTIONS[command] && !OPTIONS[command].includes(name.slice(2))) {
+      throw new Error(`Unknown option for ${command}: ${name}`);
+    }
     if (name === '--config') options.config.push(value);
     else options[name.slice(2)] = value;
   }
