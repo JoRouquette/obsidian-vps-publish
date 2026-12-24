@@ -18,7 +18,7 @@ import { Mutex } from 'async-mutex';
 import { SlugChangeDetectorService } from '../sessions/slug-change-detector.service';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { assertSafeId } from '../utils/safe-id.util';
-import { MANIFEST_MIGRATIONS, SCHEMA_VERSION, readVersioned } from '../utils/schema-version.util';
+import { MANIFEST_MIGRATIONS, readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
 import { sessionNotesRoot } from './session-notes-file.storage';
 
 /**

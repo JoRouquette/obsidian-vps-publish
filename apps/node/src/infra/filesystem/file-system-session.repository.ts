@@ -7,10 +7,10 @@ import { writeFileAtomic } from '../utils/atomic-write.util';
 import { resolveWithinRoot } from '../utils/path-utils.util';
 import { assertSafeId, isSafeId } from '../utils/safe-id.util';
 import {
+  readVersioned,
   SCHEMA_VERSION,
   SESSION_MIGRATIONS,
   UPLOADS_MIGRATIONS,
-  readVersioned,
 } from '../utils/schema-version.util';
 
 /** `<sessionId>.uploads.json`: acknowledged uploads of a session, never a session file. */

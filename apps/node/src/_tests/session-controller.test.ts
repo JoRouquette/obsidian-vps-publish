@@ -2,13 +2,13 @@ import { SessionInvalidError, SessionNotesStorageError, SessionNotFoundError } f
 import express from 'express';
 import request from 'supertest';
 
+import * as clientProtocol from '../infra/http/express/client-protocol';
 import {
   createSessionController,
   SessionControllerBuilder,
 } from '../infra/http/express/controllers/session-controller';
 import { FinalizationStreamTicketService } from '../infra/http/express/finalization-stream-ticket.service';
 import { KeyedMutex } from '../infra/sessions/keyed-mutex';
-import * as clientProtocol from '../infra/http/express/client-protocol';
 
 describe('sessionController', () => {
   const createSessionHandler = {

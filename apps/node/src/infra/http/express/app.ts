@@ -39,6 +39,7 @@ import { SessionFinalizerService } from '../../sessions/session-finalizer.servic
 import { SessionRetentionService } from '../../sessions/session-retention.service';
 import { createAngularSSRService } from '../../ssr/angular-ssr.service';
 import { AssetHashService } from '../../utils/asset-hash.service';
+import { MANIFEST_MIGRATIONS, readVersioned } from '../../utils/schema-version.util';
 import { FileTypeAssetValidator } from '../../validation/file-type-asset-validator';
 import { createAdminAuthController } from './controllers/admin-auth.controller';
 import { createAdminDashboardController } from './controllers/admin-dashboard.controller';
@@ -74,7 +75,6 @@ import {
   isInertAssetPath,
 } from './security-headers';
 import { sanitizeLogUrl } from './utils/sanitize-log-url.util';
-import { MANIFEST_MIGRATIONS, readVersioned } from '../../utils/schema-version.util';
 
 export const BYTES_LIMIT = process.env.MAX_REQUEST_SIZE || '50mb';
 

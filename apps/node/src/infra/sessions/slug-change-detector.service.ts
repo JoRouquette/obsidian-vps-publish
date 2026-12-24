@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import type { LoggerPort, Manifest, ManifestPage } from '@core-domain';
+
 import { MANIFEST_MIGRATIONS, readVersioned } from '../utils/schema-version.util';
 
 /**
