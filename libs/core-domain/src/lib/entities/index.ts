@@ -41,6 +41,7 @@ export * from './route-node-migration';
 export * from './route-node-validation';
 export * from './sanitization-rules';
 export * from './search-index';
+export * from './backlinks';
 export * from './session';
 export * from './source-package-note';
 export * from './vps-config';

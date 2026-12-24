@@ -43,6 +43,7 @@ import { CatalogFacade } from '../../../application/facades/catalog-facade';
 import { CONTENT_REPOSITORY } from '../../../domain/ports/tokens';
 import { HttpContentRepository } from '../../../infrastructure/http/http-content.repository';
 import { OfflineDetectionService, VisitedPagesService } from '../../../infrastructure/offline';
+import { BacklinksPanelComponent } from '../../components/backlinks-panel/backlinks-panel.component';
 import { ImageOverlayComponent } from '../../components/image-overlay/image-overlay.component';
 import { LeafletMapComponent } from '../../components/leaflet-map/leaflet-map.component';
 import { AnchorScrollService } from '../../services/anchor-scroll.service';
@@ -58,7 +59,7 @@ import { LeafletInjectionService } from '../../services/leaflet-injection.servic
   selector: 'app-viewer',
   templateUrl: './viewer.component.html',
   styleUrls: ['./viewer.component.scss'],
-  imports: [MatIconModule, MatTooltipModule, ImageOverlayComponent],
+  imports: [MatIconModule, MatTooltipModule, BacklinksPanelComponent, ImageOverlayComponent],
   encapsulation: ViewEncapsulation.None,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

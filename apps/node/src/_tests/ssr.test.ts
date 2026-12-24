@@ -130,6 +130,7 @@ jest.mock('../infra/config/env-config', () => ({
     uploadMaxDecompressedBytes: jest.fn(() => 512 * 1024 * 1024),
     finalizationHistoryMaxBytes: jest.fn(() => 0), // History rotation disabled
     publishMaxDeleteRatio: jest.fn(() => 0.5),
+    backlinksMaxPerPage: jest.fn(() => 100),
   },
 }));
 

@@ -6,7 +6,7 @@ import { defaultManifest, type Manifest } from '@core-domain';
 import type { LeafletBlock } from '@core-domain';
 
 import { CatalogFacade } from '../application/facades/catalog-facade';
-import { CONTENT_REPOSITORY } from '../domain/ports/tokens';
+import { BACKLINKS_REPOSITORY, CONTENT_REPOSITORY } from '../domain/ports/tokens';
 import { OfflineDetectionService, VisitedPagesService } from '../infrastructure/offline';
 import { AnchorScrollService } from '../presentation/services/anchor-scroll.service';
 import { LeafletInjectionService } from '../presentation/services/leaflet-injection.service';
@@ -210,6 +210,7 @@ describe('ViewerComponent math HTML rendering', () => {
         provideLocationMocks(),
         { provide: PLATFORM_ID, useValue: platformId },
         { provide: CONTENT_REPOSITORY, useValue: { fetch } },
+        { provide: BACKLINKS_REPOSITORY, useValue: { load: jest.fn() } },
         { provide: CatalogFacade, useValue: { manifest: manifestSignal } },
         { provide: LeafletInjectionService, useValue: leafletInjectionService },
         { provide: VisitedPagesService, useValue: { recordVisit } },

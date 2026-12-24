@@ -24,6 +24,7 @@ import {
 import { ManifestFileSystem } from '../filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../filesystem/notes-file-system.storage';
 import { type StagingManager } from '../filesystem/staging-manager';
+import { BacklinksIndexer } from '../search/backlinks-indexer';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { type SessionFinalizerService } from './session-finalizer.service';
@@ -86,6 +87,7 @@ export class SessionFinalizationJobService {
   private historyWrites: Promise<void> = Promise.resolve();
 
   private readonly maxDeleteRatio: number;
+  private readonly backlinksMaxPerPage: number;
 
   constructor(
     private readonly sessionFinalizer: SessionFinalizerService,
@@ -93,11 +95,12 @@ export class SessionFinalizationJobService {
     private readonly sessionRepository: SessionRepository,
     private readonly logger?: LoggerPort,
     maxConcurrentJobs?: number,
-    options?: { historyMaxBytes?: number; maxDeleteRatio?: number }
+    options?: { historyMaxBytes?: number; maxDeleteRatio?: number; backlinksMaxPerPage?: number }
   ) {
     this.maxConcurrentJobs = maxConcurrentJobs ?? 5;
     this.historyMaxBytes = options?.historyMaxBytes ?? 0;
     this.maxDeleteRatio = options?.maxDeleteRatio ?? 0;
+    this.backlinksMaxPerPage = options?.backlinksMaxPerPage ?? 100;
     this.historyFilePath = path.join(
       this.stagingManager.contentRootPath,
       '.admin',
@@ -590,6 +593,7 @@ export class SessionFinalizationJobService {
       // CRITICAL: This must happen AFTER promoteSession to include all pages
       // (staging pages + unchanged production pages from deduplication)
       await this.rebuildProductionSearchIndex(contentRevision, job.sessionId);
+      await this.rebuildProductionBacklinks(contentRevision, warnings);
 
       // STEP 4: Validate production (a page missing on disk fails the job, other gaps warn)
       transitionToPhase('validating_links');
@@ -969,6 +973,27 @@ export class SessionFinalizationJobService {
       pageCount: manifest.pages.length,
       contentRevision,
     });
+  }
+
+  /** Backlinks are a reading aid: a failure is reported, the publication stays. */
+  private async rebuildProductionBacklinks(
+    contentRevision: string,
+    warnings: string[]
+  ): Promise<void> {
+    const contentRoot = this.stagingManager.contentRootPath;
+    try {
+      const manifest = await new ManifestFileSystem(contentRoot, this.logger).load();
+      if (!manifest) return;
+      await new BacklinksIndexer(contentRoot, this.logger).build(
+        manifest,
+        this.backlinksMaxPerPage,
+        contentRevision
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      warnings.push(`Backlinks were not updated: ${message}`);
+      this.logger?.warn('[JOB] Failed to build backlinks', { error: message });
+    }
   }
 
   /**

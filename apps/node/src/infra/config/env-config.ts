@@ -345,6 +345,11 @@ export class EnvConfig {
     return raw !== '' && Number.isSafeInteger(val) && val >= 0 ? val : fallback;
   }
 
+  /** Pages listed as linking to a page, at most. 0 disables backlinks. Default: 100 */
+  static backlinksMaxPerPage(): number {
+    return this.nonNegativeInteger(process.env.BACKLINKS_MAX_PER_PAGE, 100);
+  }
+
   /** Chunks an upload may announce; a larger upload is refused. 0 disables. Default: 200 */
   static uploadMaxChunksPerUpload(): number {
     return this.nonNegativeInteger(process.env.UPLOAD_MAX_CHUNKS_PER_UPLOAD, 200);

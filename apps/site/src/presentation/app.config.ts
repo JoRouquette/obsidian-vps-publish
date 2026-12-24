@@ -15,12 +15,14 @@ import {
   CONFIG_REPOSITORY,
   CONTENT_REPOSITORY,
   MANIFEST_REPOSITORY,
+  BACKLINKS_REPOSITORY,
   SEARCH_INDEX_REPOSITORY,
 } from '../domain/ports/tokens';
 import { contentVersionInterceptor } from '../infrastructure/content-version';
 import { HttpConfigRepository } from '../infrastructure/http/http-config.repository';
 import { HttpContentRepository } from '../infrastructure/http/http-content.repository';
 import { HttpManifestRepository } from '../infrastructure/http/http-manifest.repository';
+import { HttpBacklinksRepository } from '../infrastructure/http/http-backlinks.repository';
 import { HttpSearchIndexRepository } from '../infrastructure/http/http-search-index.repository';
 import { APP_ROUTES } from './routes/app.routes';
 
@@ -47,6 +49,7 @@ export const appConfig: ApplicationConfig = {
     { provide: CONFIG_REPOSITORY, useClass: HttpConfigRepository },
     { provide: CONTENT_REPOSITORY, useClass: HttpContentRepository },
     { provide: SEARCH_INDEX_REPOSITORY, useClass: HttpSearchIndexRepository },
+    { provide: BACKLINKS_REPOSITORY, useClass: HttpBacklinksRepository },
     { provide: ANIMATION_MODULE_TYPE, useValue: 'BrowserAnimationsModule' },
     { provide: MATERIAL_ANIMATIONS, useValue: 'enabled' },
   ],

@@ -168,7 +168,7 @@ export function createApp(rootLogger?: LoggerPort) {
           res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
         }
         // Search index: always revalidate to ensure fresh results after publication
-        else if (filePath.endsWith('_search-index.json')) {
+        else if (filePath.endsWith('_search-index.json') || filePath.endsWith('_backlinks.json')) {
           res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
         }
         // HTML content: moderate cache with revalidation
@@ -324,6 +324,7 @@ export function createApp(rootLogger?: LoggerPort) {
     {
       historyMaxBytes: EnvConfig.finalizationHistoryMaxBytes(),
       maxDeleteRatio: EnvConfig.publishMaxDeleteRatio(),
+      backlinksMaxPerPage: EnvConfig.backlinksMaxPerPage(),
     }
   );
   // Single-use tickets open the stream; the signed token in the query only under

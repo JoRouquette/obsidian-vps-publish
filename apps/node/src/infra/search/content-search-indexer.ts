@@ -6,8 +6,9 @@ import {
   type ContentSearchIndexEntry,
   type LoggerPort,
   type Manifest,
-  type ManifestPage,
 } from '@core-domain';
+
+import { isIndexPage, resolvePageHtmlPath } from './page-html.util';
 
 /** A full build is forced when the last one is at least this old. */
 const FULL_BUILD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -48,7 +49,7 @@ export class ContentSearchIndexer {
     for (const page of manifest.pages) {
       const title = page.title ?? String(page.slug ?? page.route);
       const previous =
-        reusable && changedRoutes && !changedRoutes.has(page.route) && !this.isIndexPage(page)
+        reusable && changedRoutes && !changedRoutes.has(page.route) && !isIndexPage(page)
           ? reusable.entries.get(page.route)
           : undefined;
       if (previous) {
@@ -56,7 +57,7 @@ export class ContentSearchIndexer {
         continue;
       }
 
-      const filePath = this.resolveHtmlPath(page.route);
+      const filePath = resolvePageHtmlPath(this.contentRoot, page.route);
       try {
         const html = await fs.readFile(filePath, 'utf8');
         const sentences = this.splitSentences(this.extractText(html));
@@ -114,23 +115,6 @@ export class ContentSearchIndexer {
       }
     }
     return { entries, fullBuiltAt: previous.fullBuiltAt };
-  }
-
-  /**
-   * The root, folder and custom index pages are rewritten after the promotion to list the other
-   * pages: their content changes without the page being part of the session.
-   */
-  private isIndexPage(page: ManifestPage): boolean {
-    if (page.isCustomIndex) return true;
-    const segments = page.route.split('/').filter(Boolean);
-    return segments.length === 0 || segments[segments.length - 1] === 'index';
-  }
-  private resolveHtmlPath(route: string): string {
-    const normalized = route.replace(/^\/+/, '').replace(/\/+$/, '');
-    if (!normalized) return path.join(this.contentRoot, 'index.html');
-    const segments = normalized.split('/');
-    const file = segments.pop() ?? 'index';
-    return path.join(this.contentRoot, ...segments, `${file}.html`);
   }
 
   private extractText(html: string): string {
