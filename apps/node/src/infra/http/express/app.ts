@@ -147,6 +147,7 @@ export function createApp(rootLogger?: LoggerPort) {
     enabled: EnvConfig.revisionsEnabled(),
     keep: EnvConfig.revisionsKeep(),
     logger: rootLogger,
+    privateRoots: [EnvConfig.sessionsRoot()],
   });
   revisions.initialize(randomUUID);
 
@@ -507,7 +508,15 @@ export function createApp(rootLogger?: LoggerPort) {
     adminRouter.use(
       createAdminRevisionsController(
         revisions,
-        () => contentVersionService.updateVersion(),
+        async () => {
+          await contentVersionService.updateVersion();
+          ssrService.clearCache();
+        },
+        () => {
+          // `pending` covers a job taken from the queue and not yet marked as processing.
+          const { pending, processing } = finalizationJobService.getQueueStats();
+          return pending + processing > 0;
+        },
         rootLogger
       )
     );

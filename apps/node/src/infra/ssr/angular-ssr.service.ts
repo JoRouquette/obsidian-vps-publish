@@ -307,6 +307,11 @@ export class AngularSSRService {
   getCacheStats(): { size: number; buildId: string; maxEntries: number } | null {
     return this.ssrCache?.getStats() ?? null;
   }
+
+  /** Drops every rendered page: the served publication changed. */
+  clearCache(): void {
+    this.ssrCache?.clear();
+  }
 }
 
 /**

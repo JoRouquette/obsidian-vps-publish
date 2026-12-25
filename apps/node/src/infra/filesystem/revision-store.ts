@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { LoggerPort } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
+import { LEGACY_SESSION_FILE } from './legacy-session-cleanup';
 import { type PublishedRoots, REVISIONS_DIR } from './published-roots';
 
 const POINTER_FILE = 'current.json';
@@ -13,8 +14,10 @@ const JOURNAL_FILE = 'migration.json';
 const BUILDING_SUFFIX = '.building';
 const META_SUFFIX = '.meta.json';
 const INTENT_PREFIX = 'intent-';
-const REVISION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REVISION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+// The temporary file of an atomic write: it can vanish while a tree is being linked.
+const ATOMIC_TEMPORARY = /\.[0-9a-f-]{36}\.tmp$/;
 
 /** `active`: a revision is served. `disabled`: back on the base roots. `empty`: purged. */
 export type PointerState = 'active' | 'disabled' | 'empty';
@@ -54,6 +57,8 @@ export interface RevisionStoreOptions {
   enabled: boolean;
   keep: number;
   logger?: Pick<LoggerPort, 'info' | 'warn' | 'error'>;
+  /** Folders a migration must never move into a revision, such as the sessions. */
+  privateRoots?: string[];
 }
 
 export class RevisionUnavailableError extends Error {
@@ -129,11 +134,13 @@ export class RevisionStore implements PublishedRoots {
     const journal = this.readJson<MigrationJournal>(this.journalPath());
     this.pointer = this.readPointer(journal !== null);
     if (journal) this.migrate(journal);
+    else this.assertBaseUntouched();
     this.removeLeftovers();
     this.settleSwitchedIntents();
 
     if (this.options.enabled) {
       if (!this.currentRevision() && this.publishedEntries(this.base.contentRoot()).length > 0) {
+        this.assertNoInterruptedPromotion();
         this.migrate({ direction: 'enable', revision: newRevisionId() });
       }
       return;
@@ -182,7 +189,10 @@ export class RevisionStore implements PublishedRoots {
       JSON.stringify({ revision, createdAt: new Date().toISOString() })
     );
     this.switchPointer('active', revision, this.currentRevision());
-    await this.prune();
+    // The publication is served from here on: nothing below may report it as failed.
+    await this.prune().catch((error: unknown) => {
+      this.options.logger?.warn('Could not remove old revisions', { error });
+    });
   }
 
   /** Complete revisions, newest first. */
@@ -355,10 +365,42 @@ export class RevisionStore implements PublishedRoots {
     this.options.logger?.info('Publication revisions migrated', { ...journal });
   }
 
-  /** What belongs to the publication: dot entries (staging, notes, revisions) stay in place. */
+  /**
+   * What belongs to the publication: dot entries (staging, notes, revisions) and session files
+   * left by older versions (removed at startup) stay in place.
+   */
   private publishedEntries(root: string): string[] {
     if (!existsSync(root)) return [];
-    return readdirSync(root).filter((name) => !name.startsWith('.'));
+    return readdirSync(root).filter(
+      (name) => !name.startsWith('.') && !LEGACY_SESSION_FILE.test(name)
+    );
+  }
+
+  /**
+   * While a revision is served, the base roots hold no publication. One there was written by a
+   * version without revisions: serving the revision would hide it, migrating would delete it.
+   */
+  private assertBaseUntouched(): void {
+    if (!this.currentRevision()) return;
+    const found = [this.base.contentRoot(), this.base.assetsRoot()].flatMap((root) =>
+      this.publishedEntries(root).map((name) => path.join(root, name))
+    );
+    if (found.length > 0) {
+      throw new Error(
+        `Publication files outside the served revision: ${found.slice(0, 5).join(', ')}. ` +
+          'Keep the publication you want, then move the other one away (see docs/revisions.md)'
+      );
+    }
+  }
+
+  /** A promotion stopped halfway left the base roots half published: do not seal that. */
+  private assertNoInterruptedPromotion(): void {
+    if (existsSync(path.join(this.base.contentRoot(), '.promotion-intent.json'))) {
+      throw new Error(
+        'A publication was interrupted: start with REVISIONS_ENABLED=false, publish again, ' +
+          'then enable revisions'
+      );
+    }
   }
 
   private removeLeftovers(): void {
@@ -366,12 +408,22 @@ export class RevisionStore implements PublishedRoots {
       const folder = this.revisionsDir(root);
       if (!existsSync(folder)) continue;
       for (const name of readdirSync(folder)) {
-        if (name.endsWith(BUILDING_SUFFIX) || name.endsWith('.tmp')) {
+        if (name.endsWith(BUILDING_SUFFIX) || name.endsWith('.tmp') || this.isOrphan(name)) {
           rmSync(path.join(folder, name), { recursive: true, force: true });
         }
       }
     }
     if (this.pointer?.state === 'empty') this.removeRevisions();
+  }
+
+  /** A revision folder a stop left without its marker: never served, never restorable. */
+  private isOrphan(name: string): boolean {
+    return (
+      REVISION_ID.test(name) &&
+      this.pointer?.state === 'active' &&
+      name !== this.pointer.revision &&
+      !existsSync(this.metaPath(name))
+    );
   }
 
   private removeRevisions(): void {
@@ -402,7 +454,7 @@ export class RevisionStore implements PublishedRoots {
       if (entry.isDirectory()) {
         await fs.mkdir(target, { recursive: true });
         await this.linkTree(source, target);
-      } else if (entry.isFile()) {
+      } else if (entry.isFile() && !ATOMIC_TEMPORARY.test(entry.name)) {
         // A file system without hard links gets a copy.
         await fs
           .link(source, target)
@@ -471,6 +523,12 @@ export class RevisionStore implements PublishedRoots {
     const assets = path.resolve(this.base.assetsRoot()) + path.sep;
     if (content.startsWith(assets) || assets.startsWith(content)) {
       throw new Error('REVISIONS_ENABLED needs CONTENT_ROOT and ASSETS_ROOT not to overlap');
+    }
+    for (const folder of this.options.privateRoots ?? []) {
+      const resolved = path.resolve(folder) + path.sep;
+      if (resolved.startsWith(content) || resolved.startsWith(assets)) {
+        throw new Error('REVISIONS_ENABLED needs SESSIONS_ROOT outside the published roots');
+      }
     }
   }
 

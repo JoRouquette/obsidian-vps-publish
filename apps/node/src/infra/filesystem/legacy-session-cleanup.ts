@@ -3,7 +3,8 @@ import path from 'node:path';
 
 import type { LoggerPort } from '@core-domain';
 
-const LEGACY_SESSION_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/i;
+export const LEGACY_SESSION_FILE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/i;
 
 /**
  * Older versions stored session files at the root of the content folder, which is served on

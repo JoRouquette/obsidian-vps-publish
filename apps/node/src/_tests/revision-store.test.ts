@@ -129,6 +129,62 @@ describe('RevisionStore', () => {
     expect(await fs.readdir(path.join(assetsRoot, '.revisions'))).toEqual([]);
   });
 
+  const enabledStore = () =>
+    new RevisionStore(
+      { contentRoot: () => contentRoot, assetsRoot: () => assetsRoot },
+      { enabled: true, keep: 3 }
+    );
+
+  it('refuses to seal an interrupted promotion', async () => {
+    await fs.mkdir(contentRoot, { recursive: true });
+    await fs.writeFile(path.join(contentRoot, 'page.html'), 'half');
+    await fs.writeFile(path.join(contentRoot, '.promotion-intent.json'), '{}');
+
+    expect(() => enabledStore().initialize(randomUUID)).toThrow('interrupted');
+  });
+
+  it('refuses a publication written outside the served revision', async () => {
+    await fs.mkdir(contentRoot, { recursive: true });
+    await fs.writeFile(path.join(contentRoot, 'page.html'), 'first');
+    enabledStore().initialize(randomUUID);
+    await fs.writeFile(path.join(contentRoot, 'page.html'), 'from an older image');
+
+    expect(() => enabledStore().initialize(randomUUID)).toThrow('outside the served revision');
+  });
+
+  it('removes a revision folder left without its marker', async () => {
+    await fs.mkdir(contentRoot, { recursive: true });
+    await fs.writeFile(path.join(contentRoot, 'page.html'), 'first');
+    enabledStore().initialize(randomUUID);
+    const orphan = path.join(contentRoot, '.revisions', randomUUID());
+    await fs.mkdir(orphan, { recursive: true });
+
+    enabledStore().initialize(randomUUID);
+
+    await expect(fs.stat(orphan)).rejects.toThrow('ENOENT');
+  });
+
+  it('leaves session files of older versions out of the first revision', async () => {
+    const legacy = `${randomUUID()}.json`;
+    await fs.mkdir(contentRoot, { recursive: true });
+    await fs.writeFile(path.join(contentRoot, 'page.html'), 'first');
+    await fs.writeFile(path.join(contentRoot, legacy), '{}');
+    const revisions = enabledStore();
+
+    revisions.initialize(randomUUID);
+
+    await expect(fs.stat(path.join(revisions.contentRoot(), legacy))).rejects.toThrow('ENOENT');
+  });
+
+  it('refuses to move the sessions into a revision', () => {
+    const revisions = new RevisionStore(
+      { contentRoot: () => contentRoot, assetsRoot: () => assetsRoot },
+      { enabled: true, keep: 3, privateRoots: [path.join(contentRoot, 'sessions')] }
+    );
+
+    expect(() => revisions.initialize(randomUUID)).toThrow('SESSIONS_ROOT');
+  });
+
   it('refuses published roots that contain one another', () => {
     assetsRoot = path.join(contentRoot, 'assets');
 

@@ -202,7 +202,10 @@ describe('Publication in revisions', () => {
     const first = revisions.currentRevision()!;
     await publish('Second text');
     const afterRollback = jest.fn(async () => undefined);
-    const app = express().use(createAdminRevisionsController(revisions, afterRollback));
+    let publishing = false;
+    const app = express().use(
+      createAdminRevisionsController(revisions, afterRollback, () => publishing)
+    );
 
     const list = await request(app).get('/revisions').expect(200);
     expect(list.body.revisions).toHaveLength(2);
@@ -214,6 +217,9 @@ describe('Publication in revisions', () => {
     const release = await revisions.acquire();
     await request(app).post(`/revisions/${first}/rollback`).expect(409);
     release();
+    publishing = true;
+    await request(app).post(`/revisions/${first}/rollback`).expect(409);
+    publishing = false;
     await request(app).post(`/revisions/${randomUUID()}/rollback`).expect(404);
     await request(app).post(`/revisions/${first}/rollback`).expect(200);
 
@@ -250,7 +256,11 @@ describe('Publication in revisions', () => {
   };
 
   // Each entry stops the process between two steps of a publication.
-  const stops: [string, boolean, (revisions: RevisionStore, reached: () => void) => void][] = [
+  const stops: [
+    string,
+    boolean,
+    (revisions: RevisionStore, reached: () => void, jobs: SessionFinalizationJobService) => void,
+  ][] = [
     [
       'before the revision is built',
       false,
@@ -274,15 +284,17 @@ describe('Publication in revisions', () => {
     [
       'with the revision served but not recorded',
       true,
-      (revisions, reached) => {
+      (revisions, reached, jobs) => {
         const write = revisions.writeIntent.bind(revisions);
         jest.spyOn(revisions, 'writeIntent').mockImplementation((sessionId, intent) => {
-          if (intent.status === 'switched') {
-            reached();
-            crash();
-          }
-          write(sessionId, intent);
+          if (intent.status !== 'switched') write(sessionId, intent);
         });
+        jest
+          .spyOn(
+            jobs as unknown as { triggerCompletionCallbacks: () => Promise<void> },
+            'triggerCompletionCallbacks'
+          )
+          .mockImplementation(() => (reached(), hang()));
       },
     ],
   ];
@@ -294,7 +306,7 @@ describe('Publication in revisions', () => {
       await before.publish('Old text');
       let reached!: () => void;
       const stopped = new Promise<void>((resolve) => (reached = resolve));
-      install(before.revisions, reached);
+      install(before.revisions, reached, before.jobs);
       // A thrown stop must not run the failure handling a dead process would not run.
       jest.spyOn(before.revisions, 'discard').mockImplementation(async () => undefined);
       jest

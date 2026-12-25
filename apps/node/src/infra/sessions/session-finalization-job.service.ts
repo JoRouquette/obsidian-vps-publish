@@ -632,10 +632,18 @@ export class SessionFinalizationJobService {
       await this.validatePostPromotion(builtRoot, contentRevision, warnings);
       if (this.revisions) {
         await this.revisions.publish(contentRevision);
-        this.revisions.writeIntent(job.sessionId, {
-          targetRevision: contentRevision,
-          status: 'switched',
-        });
+        try {
+          this.revisions.writeIntent(job.sessionId, {
+            targetRevision: contentRevision,
+            status: 'switched',
+          });
+        } catch (error) {
+          // Already served: the next startup settles the intent from the pointer.
+          this.logger?.warn('[JOB] Could not record the switch', {
+            jobId: job.jobId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
         releaseRevisions?.();
         releaseRevisions = undefined;
       }

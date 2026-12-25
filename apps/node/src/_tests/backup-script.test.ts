@@ -51,6 +51,18 @@ describe('scripts/backup.mjs', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it.each([
+    ['an unfinished migration', 'migration.json', 'unfinished'],
+    ['revisions without pointer', '11111111-1111-4111-8111-111111111111.meta.json', 'pointer'],
+  ])('refuses to back up %s', async (_label, file, message) => {
+    await write(`live/content/.revisions/${file}`, '{}');
+
+    const result = backup();
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(message);
+  });
+
   it('keeps only the served revision and its pointer', async () => {
     const served = '11111111-1111-4111-8111-111111111111';
     const older = '22222222-2222-4222-8222-222222222222';

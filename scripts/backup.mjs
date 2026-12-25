@@ -73,16 +73,25 @@ async function assertSeparate(folders) {
  * removed by a publication, and are history.
  */
 async function servedRevision(content) {
-  let raw;
-  try {
-    raw = await fs.readFile(path.join(content, '.revisions', 'current.json'), 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
+  const folder = path.join(content, '.revisions');
+  const names = await fs.readdir(folder).catch((error) => {
+    if (error.code === 'ENOENT') return [];
     throw error;
+  });
+  // Half moved: a backup taken now would miss part of the publication and still verify.
+  if (names.includes('migration.json')) {
+    throw new Error('A revision migration is unfinished: start the server, then back up');
   }
+  if (!names.includes('current.json')) {
+    if (names.some((name) => name.endsWith('.meta.json'))) {
+      throw new Error('Revisions exist without their pointer: restore current.json first');
+    }
+    return null;
+  }
+  const raw = await fs.readFile(path.join(folder, 'current.json'), 'utf8');
   const { state, revision } = JSON.parse(raw);
   if (state !== 'active') return { pointer: raw, revision: null };
-  if (!/^[0-9a-f-]{36}$/i.test(revision)) throw new Error('Invalid revision pointer');
+  if (!/^[0-9a-f-]{36}$/.test(revision)) throw new Error('Invalid revision pointer');
   return { pointer: raw, revision };
 }
 
@@ -151,6 +160,13 @@ async function backup(options) {
   };
 
   const served = await servedRevision(sources.content);
+  if (served?.revision) {
+    for (const part of ['content', 'assets']) {
+      await fs.access(path.join(sources[part], '.revisions', served.revision)).catch(() => {
+        throw new Error(`The served revision is missing from --${part}: check the folder`);
+      });
+    }
+  }
   for (const part of DATA_PARTS) {
     const keep = (relative) => part === 'sessions' || inRevisionBackup(relative, served);
     const { files, folders } = await walk(sources[part], keep);

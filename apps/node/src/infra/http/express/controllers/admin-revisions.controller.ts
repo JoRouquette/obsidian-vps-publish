@@ -17,6 +17,8 @@ import { asyncRoute } from './async-route.util';
 export function createAdminRevisionsController(
   revisions: RevisionStore,
   afterRollback: () => Promise<unknown>,
+  /** True while a finalization is queued or running, even before it takes the lock. */
+  isPublishing: () => boolean,
   logger?: LoggerPort
 ): Router {
   const router = Router();
@@ -57,7 +59,7 @@ export function createAdminRevisionsController(
     asyncRoute(async (req: Request, res: Response) => {
       const revision = String(req.params['revision']);
       // Refused rather than queued: the publication running now would be served right after.
-      if (revisions.isBusy()) {
+      if (isPublishing() || revisions.isBusy()) {
         return res.status(409).json({ ok: false, error: 'publication_in_progress' });
       }
       const release = await revisions.acquire();
