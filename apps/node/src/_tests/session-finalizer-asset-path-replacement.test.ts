@@ -12,6 +12,7 @@ import { LogLevel } from '@core-domain';
 
 import {
   replaceAssetPath,
+  replaceAssetPathsInHtml,
   replaceAssetPathsInLeafletBlocks,
   replaceAssetPathsInManifestPages,
 } from '../infra/sessions/session-finalizer-asset-paths.util';
@@ -538,5 +539,72 @@ describe('SessionFinalizerService.replaceAssetPathsInManifestPages', () => {
     expect((manifest.pages[0].leafletBlocks![0] as LeafletBlock).imageOverlays![0].path).toBe(
       '/assets/Île de France (carte).webp'
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tests: a rename is applied once, to the file it names
+// ---------------------------------------------------------------------------
+
+describe('asset rename applied several times', () => {
+  const twice = (html: string, mappings: Record<string, string>): string =>
+    replaceAssetPathsInHtml(replaceAssetPathsInHtml(html, mappings), mappings);
+
+  it.each([
+    ['a file moved to a folder', 'report.pdf', 'archive/report.pdf'],
+    ['a longer name that ends the same', 'report.pdf', 'annual-report.pdf'],
+  ])('rewrites %s only once', (_case, original, renamed) => {
+    const mappings = { [original]: renamed };
+
+    expect(twice(`<a href="/assets/${original}">r</a>`, mappings)).toBe(
+      `<a href="/assets/${renamed}">r</a>`
+    );
+    expect(replaceAssetPath(replaceAssetPath(`/assets/${original}`, mappings), mappings)).toBe(
+      `/assets/${renamed}`
+    );
+  });
+
+  it.each([
+    ['as a URL', encodeURI],
+    ['as a single URL component', encodeURIComponent],
+  ])('renames a file of a folder with a space and an accent, encoded %s', (_case, encode) => {
+    const mappings = { 'dossier/mon image é.png': 'dossier/mon image é.webp' };
+
+    expect(twice(`<img src="/assets/${encode('dossier/mon image é.png')}">`, mappings)).toBe(
+      `<img src="/assets/${encode('dossier/mon image é.webp')}">`
+    );
+  });
+
+  it.each(['/assets/world-map.png', '/assets/other/map.png'])(
+    'leaves %s, another file, when map.png is renamed',
+    (url) => {
+      const html = `<img src="${url}">`;
+
+      expect(replaceAssetPathsInHtml(html, { 'map.png': 'map.webp' })).toBe(html);
+      expect(replaceAssetPath(url, { 'map.png': 'map.webp' })).toBe(url);
+    }
+  );
+
+  it('keeps the query and the fragment of a renamed file', () => {
+    expect(
+      replaceAssetPathsInHtml('<a data-href="/assets/doc.png?v=2#top">d</a>', {
+        'doc.png': 'doc.webp',
+      })
+    ).toBe('<a data-href="/assets/doc.webp?v=2#top">d</a>');
+  });
+
+  it('applies a rename that only changes the case', () => {
+    expect(twice('<img src="/assets/photo.WEBP">', { 'photo.WEBP': 'photo.webp' })).toBe(
+      '<img src="/assets/photo.webp">'
+    );
+  });
+
+  it.each([
+    ['a chain', { 'a.pdf': 'b.pdf', 'b.pdf': 'c.pdf' }, ['b.pdf', 'c.pdf']],
+    ['a swap', { 'a.pdf': 'b.pdf', 'b.pdf': 'a.pdf' }, ['b.pdf', 'a.pdf']],
+  ])('follows each name of %s in one pass', (_case, mappings, expected) => {
+    expect(
+      replaceAssetPathsInHtml('<a href="/assets/a.pdf"></a><a href="/assets/b.pdf"></a>', mappings)
+    ).toBe(expected.map((name) => `<a href="/assets/${name}"></a>`).join(''));
   });
 });

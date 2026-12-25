@@ -108,6 +108,8 @@ interface Sent {
   indexConfigs?: typeof customIndexConfigs;
   /** Stands for the server refusing a file (type, size or scan). */
   refuses?: string;
+  /** Stands for the renames that the upload of the assets returns. */
+  renames?: Record<string, string>;
   /** The publisher confirmed a publication that removes a large share of the pages. */
   allowMassDelete?: boolean;
 }
@@ -130,7 +132,8 @@ describe('Publication without any note to upload', () => {
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    // Windows can keep a handle on a file for a moment after its last write.
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   const publish = async (
@@ -142,6 +145,7 @@ describe('Publication without any note to upload', () => {
       indexConfigs = customIndexConfigs,
       refuses,
       allowMassDelete,
+      renames,
     }: Sent = {}
   ) => {
     const stagingManager = new StagingManager(
@@ -237,6 +241,10 @@ describe('Publication without any note to upload', () => {
       if (session && uploaded.renamedAssets) {
         await sessionRepository.save({ ...session, assetPathMappings: uploaded.renamedAssets });
       }
+    }
+    const opened = await sessionRepository.findById(started.sessionId);
+    if (renames && opened) {
+      await sessionRepository.save({ ...opened, assetPathMappings: renames });
     }
     await new FinishSessionHandler(sessionRepository).handle({
       sessionId: started.sessionId,
@@ -489,6 +497,28 @@ describe('Publication without any note to upload', () => {
     expect(after!.pages.find((page) => page.vaultPath === ALPHA)!.coverImage).toBe(
       '/assets/map.webp'
     );
+  });
+
+  it.each([
+    ['no note sent', false],
+    ['one of the two notes sent', true],
+  ])('follows two files that traded their names, once, with %s', async (_case, resend) => {
+    const link = (title: string, file: string, text = 'link') =>
+      note(title, `<a href="/assets/${file}">${text}</a>`);
+    await publish([firstNotes[0], link('Alpha', 'a.pdf'), link('Beta', 'b.pdf')], ALL);
+    const storage = new ManifestFileSystem(contentRoot, silentLogger);
+    const before = await storage.load();
+    before!.pages.find((page) => page.vaultPath === BETA)!.coverImage = '/assets/b.pdf';
+    await storage.save(before!);
+
+    await publish(resend ? [link('Alpha', 'a.pdf', 'edited')] : [], ALL, {
+      renames: { 'a.pdf': 'b.pdf', 'b.pdf': 'a.pdf' },
+    });
+
+    await expect(read('blog/alpha.html')).resolves.toContain('href="/assets/b.pdf"');
+    await expect(read('blog/beta.html')).resolves.toContain('href="/assets/a.pdf"');
+    const after = await storage.load();
+    expect(after!.pages.find((page) => page.vaultPath === BETA)!.coverImage).toBe('/assets/a.pdf');
   });
 
   it('keeps the custom index text when the finalization stops after the promotion', async () => {

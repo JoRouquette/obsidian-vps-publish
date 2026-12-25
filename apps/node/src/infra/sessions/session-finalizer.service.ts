@@ -27,10 +27,12 @@ import { load } from 'cheerio';
 
 import { type StagingManager } from '../filesystem/staging-manager';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
+import { writeFileAtomic } from '../utils/atomic-write.util';
 import { resolveWithinRoot } from '../utils/path-utils.util';
 import { buildFolderDisplayNamesFromPublishedNotes } from './folder-display-names-from-notes.util';
 import { selectSkippedPagesWithStaleLinks } from './select-stale-link-pages.util';
 import {
+  replaceAssetPathsInHtml,
   replaceAssetPathsInHtmlFiles,
   replaceAssetPathsInManifestPages,
 } from './session-finalizer-asset-paths.util';
@@ -348,7 +350,13 @@ export class SessionFinalizerService {
         log,
       });
       if (session) {
-        await this.applyAssetRenames(session, contentRoot, keptProductionPages, log);
+        await this.applyAssetRenames(
+          session,
+          contentRoot,
+          keptProductionPages,
+          manifest.pages,
+          log
+        );
       }
       const validationResult = await linkValidator.validateAllLinks(
         contentRoot,
@@ -416,7 +424,7 @@ export class SessionFinalizerService {
       folderDisplayNames: session.folderDisplayNames,
       log,
     });
-    await this.applyAssetRenames(session, contentRoot, keptProductionPages, log);
+    await this.applyAssetRenames(session, contentRoot, keptProductionPages, [], log);
     await new ValidateLinksService(this.logger).validateAllLinks(
       contentRoot,
       { pages: keptProductionPages },
@@ -778,35 +786,35 @@ export class SessionFinalizerService {
   }
 
   /**
-   * A session without note can publish a file under another name (.png to .webp): the published
-   * pages that name it are staged and rewritten, as the rendered pages of a session are.
+   * A session can publish a file under another name (.png to .webp) while published pages that are
+   * not rendered again name it: they are staged and rewritten. A page is rewritten once, or two
+   * files that trade their names would be swapped back.
    */
   private async applyAssetRenames(
     session: { assetPathMappings?: Record<string, string>; baseRevision?: unknown },
     contentRoot: string,
     keptPages: readonly ManifestPage[],
+    renderedPages: readonly ManifestPage[],
     log: LoggerPort
   ): Promise<void> {
     const mappings = session.assetPathMappings ?? {};
-    const names = Object.keys(mappings).flatMap((original) => {
-      const name = path.basename(original);
-      return [name, encodeURIComponent(name)];
-    });
     // Without a base revision a published page must not be copied: see the stale links.
-    if (names.length === 0 || session.baseRevision === undefined) return;
+    if (Object.keys(mappings).length === 0 || session.baseRevision === undefined) return;
 
+    const rendered = new Set(renderedPages.map((page) => page.route));
     for (const page of keptPages) {
+      if (rendered.has(page.route)) continue;
       try {
         const segments = this.pageSegments(page);
         const source = resolveWithinRoot(this.stagingManager.publishedContentRoot, ...segments);
         const destination = resolveWithinRoot(contentRoot, ...segments);
-        // A page already staged carries its corrected links: it is rewritten where it is.
+        // A page already staged carries its corrected links: it is rewritten from there.
         const staged = await fs.readFile(destination, 'utf-8').catch(() => undefined);
-        if (staged !== undefined) continue;
-        const html = await fs.readFile(source, 'utf-8');
-        if (!names.some((name) => html.includes(name))) continue;
+        const html = staged ?? (await fs.readFile(source, 'utf-8'));
+        const rewritten = replaceAssetPathsInHtml(html, mappings, log);
+        if (rewritten === html) continue;
         await fs.mkdir(path.dirname(destination), { recursive: true });
-        await fs.copyFile(source, destination);
+        await writeFileAtomic(destination, rewritten);
       } catch (error) {
         log.warn('A page could not be staged for an asset rename: it keeps the former name', {
           route: page.route,
@@ -814,7 +822,6 @@ export class SessionFinalizerService {
         });
       }
     }
-    await replaceAssetPathsInHtmlFiles(contentRoot, mappings, log);
   }
 
   /**

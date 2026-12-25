@@ -627,6 +627,9 @@ export class SessionFinalizationJobService {
         status: 'pending',
       });
       const target = await this.revisions?.prepare(contentRevision);
+      // Read before the promotion moves the staging: these pages already carry the new asset names.
+      const renderedRoutes = await this.stagedRoutes(job.sessionId);
+
       const promotionStats = await this.stagingManager.promoteSession(
         job.sessionId,
         allCollectedRoutes,
@@ -663,7 +666,8 @@ export class SessionFinalizationJobService {
         builtRoot,
         customIndexesHtml,
         publishedIndexContents,
-        session?.assetPathMappings ?? {}
+        session?.assetPathMappings ?? {},
+        renderedRoutes
       );
 
       // STEP 3: Rebuild search index from PRODUCTION manifest (after merge)
@@ -1128,6 +1132,15 @@ export class SessionFinalizationJobService {
     }
   }
 
+  private async stagedRoutes(sessionId: string): Promise<Set<string>> {
+    const staging = new ManifestFileSystem(
+      this.stagingManager.contentStagingPath(sessionId),
+      this.logger
+    );
+    const manifest = await staging.load();
+    return new Set((manifest?.pages ?? []).map((page) => page.route));
+  }
+
   /**
    * Rebuild HTML index files (root + folder indexes) from the PRODUCTION manifest.
    * Called after promoteSession() so indexes reflect all pages (staging + production merged).
@@ -1136,7 +1149,8 @@ export class SessionFinalizationJobService {
     contentRoot: string,
     customIndexesHtml: Map<string, string> | undefined,
     publishedIndexContents: PublishedIndexContent[],
-    assetPathMappings: Record<string, string>
+    assetPathMappings: Record<string, string>,
+    renderedRoutes: ReadonlySet<string>
   ): Promise<void> {
     const manifestStorage = new ManifestFileSystem(contentRoot, this.logger);
     const manifest = await manifestStorage.load();
@@ -1146,11 +1160,17 @@ export class SessionFinalizationJobService {
       return;
     }
 
-    // The pages kept from production still name the former file in their manifest entry.
+    // The pages kept from production still name the former file in their manifest entry. A rename
+    // is applied once to a page, or two files that trade their names would be swapped back.
     const renamed = Object.keys(assetPathMappings).length > 0;
+    const keptPages = manifest.pages.filter((page) => !renderedRoutes.has(page.route));
     if (
       renamed &&
-      replaceAssetPathsInManifestPages(manifest, assetPathMappings, this.logger).modified
+      replaceAssetPathsInManifestPages(
+        { ...manifest, pages: keptPages },
+        assetPathMappings,
+        this.logger
+      ).modified
     ) {
       await manifestStorage.save(manifest);
     }
