@@ -1,3 +1,27 @@
+## [7.0.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.4...7.0.0) (2026-12-25)
+
+### ⚠ BREAKING CHANGES
+
+* **plugin:** le plugin exige un serveur qui expose realtime.ticketUrl.
+* **session:** le plugin doit demander un ticket et ouvrir le flux avec Authorization.
+* **admin:** un admin d'une version anterieure ne fonctionne plus avec
+ce serveur ; le jeton bearer est refuse sauf ADMIN_BEARER_SCRIPTS_ENABLED=true.
+
+### Features
+
+* **auth:** clés API par client (API_KEYS) avec id suivi en session et historique ([3cb1049](https://github.com/JoRouquette/obsidian-vps-publish/commit/3cb1049dd3a81b0fc4097e385aa794929ab61a04))
+* **publish:** bloquer une suppression massive de pages avant promotion ([f0c819d](https://github.com/JoRouquette/obsidian-vps-publish/commit/f0c819d28b77673cfb436f7305e8fc5c6639c41a))
+* **publish:** prévisualiser avant publication et écrire un rapport dans le vault ([68cf918](https://github.com/JoRouquette/obsidian-vps-publish/commit/68cf9182f9a1bfc514010ba1f5eddc12f4fc8c2b))
+
+### Bug Fixes
+
+* **admin:** durcir la session admin et le pré-vol du flux après revue ([c9903c8](https://github.com/JoRouquette/obsidian-vps-publish/commit/c9903c84d80ff0dd4406b4449a9215879f73101b))
+* **admin:** session admin en cookie HttpOnly avec protection CSRF ([9c77f85](https://github.com/JoRouquette/obsidian-vps-publish/commit/9c77f851263c2f4d6be69f9bd63680afe5b3fca5))
+* **auth:** refuser au démarrage une clé API déclarée deux fois ([116c9e5](https://github.com/JoRouquette/obsidian-vps-publish/commit/116c9e5b7ba3466025ebe58ee2b3ecf139039fc3))
+* **plugin:** suivre la finalisation par fetch en flux avec un ticket à usage unique ([5f177c1](https://github.com/JoRouquette/obsidian-vps-publish/commit/5f177c1cebaebf734a47e6f6dbde5e3cafbe73aa))
+* **session:** ouvrir le flux de finalisation par un ticket à usage unique ([bac5114](https://github.com/JoRouquette/obsidian-vps-publish/commit/bac51145bda35a0af12f33b32c8e777b0ab79e08))
+* **session:** trier les imports de app.ts après l'ajout du ticket de flux ([268f310](https://github.com/JoRouquette/obsidian-vps-publish/commit/268f310d5babb95e3dfcb2182741e6f29ed85eab))
+
 ## [6.31.4](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.3...6.31.4) (2026-12-23)
 
 ### Bug Fixes
