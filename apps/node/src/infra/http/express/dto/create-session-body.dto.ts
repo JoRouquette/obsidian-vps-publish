@@ -49,4 +49,6 @@ export const CreateSessionBodyDto = z.object({
    */
   locale: z.enum(['en', 'fr']).optional(),
   deduplicationEnabled: z.boolean().optional(),
+  /** Contract version of the plugin; absent from plugins older than the field. */
+  protocolVersion: z.number().int().positive().optional(),
 });

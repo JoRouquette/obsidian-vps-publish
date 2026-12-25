@@ -1,6 +1,7 @@
 import { type PublicationPreview, type UploadSessionNote } from '@core-application';
 import { type HttpResponseHandler } from '@core-application/vault-parsing/handler/http-response.handler';
 import {
+  API_PROTOCOL_VERSION,
   type CustomIndexConfig,
   type FinalizationPhase,
   type IgnoreRule,
@@ -218,11 +219,16 @@ export class SessionApiClient {
       pipelineSignature: payload.pipelineSignature,
       locale: payload.locale,
       deduplicationEnabled: payload.deduplicationEnabled ?? true,
+      protocolVersion: API_PROTOCOL_VERSION,
     });
 
     if (result.isError) {
+      // 426: the server no longer accepts the contract of this plugin version.
+      const key = result.httpStatus?.startsWith('426')
+        ? 'sessionErrors.pluginOutdated'
+        : 'sessionErrors.startFailed';
       const errorMsg = this.translations
-        ? translate(this.translations, 'sessionErrors.startFailed')
+        ? translate(this.translations, key)
         : 'startSession failed';
       throw new Error(errorMsg, { cause: result.error });
     }

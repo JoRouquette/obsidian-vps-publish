@@ -39,6 +39,8 @@ jest.mock('../infra/config/env-config', () => ({
     apiKeys: jest.fn(() => []),
     assetsRoot: jest.fn(() => './tmp/assets'),
     contentRoot: jest.fn(() => './tmp/content'),
+    revisionsEnabled: jest.fn(() => false),
+    revisionsKeep: jest.fn(() => 3),
     sessionsRoot: jest.fn(() => './tmp/sessions'),
     uiRoot: jest.fn(() => './tmp/ui'),
     uiServerRoot: jest.fn(() => './tmp/ui-server'),
@@ -132,6 +134,28 @@ describe('createApp', () => {
     } finally {
       setIntervalSpy.mockRestore();
     }
+  });
+
+  describe('/assets dot entries', () => {
+    beforeAll(async () => {
+      for (const folder of ['.staging', '.revisions']) {
+        const target = path.join(EnvConfig.assetsRoot(), folder, 'x');
+        await fs.mkdir(target, { recursive: true });
+        await fs.writeFile(path.join(target, 'hidden.txt'), 'hidden');
+      }
+    });
+
+    it.each([
+      '/assets/.staging/x/hidden.txt',
+      '/assets/.revisions/x/hidden.txt',
+      '/assets/%2Estaging/x/hidden.txt',
+    ])('does not serve %s', async (url) => {
+      const { app } = createApp();
+
+      const res = await request(app).get(url);
+
+      expect(res.text).not.toBe('hidden');
+    });
   });
 
   // Rendered notes opened directly as a top-level document must not run any

@@ -11,7 +11,8 @@ import {
 } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
-import { readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
+import { writeFileAtomic } from '../utils/atomic-write.util';
+import { MANIFEST_MIGRATIONS, readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
 import { renderFolderIndex, renderRootIndex } from './site-index-templates';
 
 // Path-keyed mutex map to serialize concurrent writes to the same manifest file
@@ -19,9 +20,14 @@ const manifestMutexes = new Map<string, Mutex>();
 
 export class ManifestFileSystem implements ManifestPort {
   constructor(
-    private readonly contentRoot: string,
+    private readonly root: string | (() => string),
     private readonly _logger?: LoggerPort
   ) {}
+
+  /** Read at each use: the served revision changes while the process runs. */
+  private get contentRoot(): string {
+    return typeof this.root === 'function' ? this.root() : this.root;
+  }
 
   /**
    * Get or create a mutex for this manifest's content root.
@@ -95,7 +101,7 @@ export class ManifestFileSystem implements ManifestPort {
   async load(): Promise<Manifest | null> {
     try {
       const raw = await fs.readFile(this.manifestPath(), 'utf8');
-      const parsed = readVersioned(JSON.parse(raw)) as {
+      const parsed = readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as {
         pages?: unknown;
         sessionId?: string;
         createdAt?: string;
@@ -196,7 +202,7 @@ export class ManifestFileSystem implements ManifestPort {
         }),
       };
 
-      await fs.writeFile(this.manifestPath(), JSON.stringify(serializable, null, 2), 'utf8');
+      await writeFileAtomic(this.manifestPath(), JSON.stringify(serializable, null, 2));
       this._logger?.debug('Manifest saved', { path: this.manifestPath() });
     } catch (error) {
       this._logger?.error('Failed to save manifest', { error });
@@ -330,7 +336,7 @@ export class ManifestFileSystem implements ManifestPort {
   private async writeHtml(filePath: string, html: string) {
     try {
       await fs.mkdir(path.dirname(filePath), { recursive: true });
-      await fs.writeFile(filePath, html, 'utf8');
+      await writeFileAtomic(filePath, html);
       this._logger?.debug('HTML file written', { filePath });
     } catch (error) {
       this._logger?.error('Failed to write HTML file', { filePath, error });

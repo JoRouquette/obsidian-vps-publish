@@ -94,6 +94,7 @@ type PlaceholdersTranslations = {
 
 type SessionErrorsTranslations = {
   startFailed: string;
+  pluginOutdated: string;
   previewFailed: string;
   startFailedHint: string;
   uploadNotesFailed: string;
@@ -1114,6 +1115,8 @@ export const en: Translations = {
   },
   sessionErrors: {
     startFailed: 'Failed to start session',
+    pluginOutdated:
+      'The server no longer accepts this plugin version. Update the plugin, then publish again.',
     previewFailed:
       'The preview failed. Nothing has been published. Update the server, or turn the preview off.',
     startFailedHint: 'Check your VPS URL and ensure the server is running.',
@@ -1759,6 +1762,8 @@ export const fr: Translations = {
   },
   sessionErrors: {
     startFailed: 'Échec du démarrage de la session',
+    pluginOutdated:
+      'Le serveur n’accepte plus cette version du plugin. Mettez le plugin à jour, puis republiez.',
     previewFailed:
       'La prévisualisation a échoué. Rien n’a été publié. Mettez le serveur à jour, ou désactivez la prévisualisation.',
     startFailedHint: "Vérifiez l'URL du VPS et assurez-vous que le serveur fonctionne.",

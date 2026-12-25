@@ -6,7 +6,12 @@ import { type LoggerPort, type Session, SessionNotFoundError } from '@core-domai
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { resolveWithinRoot } from '../utils/path-utils.util';
 import { assertSafeId, isSafeId } from '../utils/safe-id.util';
-import { readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
+import {
+  readVersioned,
+  SCHEMA_VERSION,
+  SESSION_MIGRATIONS,
+  UPLOADS_MIGRATIONS,
+} from '../utils/schema-version.util';
 
 /** `<sessionId>.uploads.json`: acknowledged uploads of a session, never a session file. */
 const UPLOADS_SUFFIX = '.uploads.json';
@@ -49,7 +54,7 @@ export class FileSystemSessionRepository implements SessionRepository {
    * (Tu peux ajouter plus de validation si nécessaire.)
    */
   private deserialize(persisted: Session & { createdAt: string; updatedAt: string }): Session {
-    const raw = readVersioned(persisted);
+    const raw = readVersioned(persisted, SESSION_MIGRATIONS);
     return {
       ...raw,
       createdAt: new Date(raw.createdAt),
@@ -160,7 +165,8 @@ export class FileSystemSessionRepository implements SessionRepository {
     const filePath = this.getUploadsFilePath(sessionId);
     try {
       const { uploadIds } = readVersioned(
-        JSON.parse(await fs.readFile(filePath, 'utf-8')) as { uploadIds?: unknown }
+        JSON.parse(await fs.readFile(filePath, 'utf-8')) as { uploadIds?: unknown },
+        UPLOADS_MIGRATIONS
       );
       return Array.isArray(uploadIds)
         ? uploadIds.filter((id): id is string => typeof id === 'string')

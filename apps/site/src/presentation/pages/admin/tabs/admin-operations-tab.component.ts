@@ -161,6 +161,41 @@ import {
           </div>
         }
       </mat-card>
+
+      @if (snapshot().revisions?.length) {
+        <mat-card class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-kicker">Retour arriere</p>
+              <h2>Revisions publiees</h2>
+            </div>
+            <span class="badge">{{ snapshot().revisions?.length }}</span>
+          </div>
+
+          <div class="history-list">
+            @for (item of snapshot().revisions; track item.revision) {
+              <article class="history-row">
+                <div class="history-head">
+                  <strong>{{ item.revision }}</strong>
+                  <span>{{ formatDate(item.createdAt) }}</span>
+                </div>
+                @if (item.current) {
+                  <p>En ligne</p>
+                } @else {
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    (click)="onRollback()(item.revision)"
+                    [disabled]="actionLoading()"
+                  >
+                    Revenir a cette version
+                  </button>
+                }
+              </article>
+            }
+          </div>
+        </mat-card>
+      }
     </div>
   `,
 })
@@ -175,6 +210,7 @@ export class AdminOperationsTabComponent {
   readonly onToggleMaintenance = input.required<() => Promise<void>>();
   readonly onSaveBackpressure = input.required<() => Promise<void>>();
   readonly onRotateLogs = input.required<() => Promise<void>>();
+  readonly onRollback = input.required<(revision: string) => Promise<void>>();
 
   formatDate(value: string): string {
     return new Intl.DateTimeFormat('fr-FR', {

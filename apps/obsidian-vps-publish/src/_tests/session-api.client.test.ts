@@ -197,6 +197,40 @@ describe('SessionApiClient', () => {
     ).rejects.toMatchObject({ name, message: error });
   });
 
+  it('sends its protocol version when starting a session', async () => {
+    const requestUrl = jest.fn().mockResolvedValue({ status: 201, headers: {}, text: '{}' });
+    const handler = {
+      handleResponseAsync: jest
+        .fn()
+        .mockResolvedValue(responseOk('{"sessionId":"s1","maxBytesPerRequest":1024}')),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const client = new Client('http://api', 'k', handler as any, mockLogger());
+    await client.startSession({ notesPlanned: 1, assetsPlanned: 0, maxBytesPerRequest: 1024 });
+
+    expect(JSON.parse(requestUrl.mock.calls[0][0].body)).toMatchObject({ protocolVersion: 1 });
+  });
+
+  it('tells the user to update the plugin when the server refuses its version', async () => {
+    const requestUrl = jest.fn().mockResolvedValue({ status: 426, headers: {}, text: '{}' });
+    const handler = {
+      handleResponseAsync: jest
+        .fn()
+        .mockResolvedValue({ isError: true, httpStatus: '426 Upgrade Required', text: '{}' }),
+    };
+    jest.doMock('obsidian', () => ({ requestUrl }));
+
+    const { SessionApiClient: Client } = await import('../lib/services/session-api.client');
+    const { en } = await import('../i18n/locales');
+    const client = new Client('http://api', 'k', handler as any, mockLogger(), en);
+
+    await expect(
+      client.startSession({ notesPlanned: 1, assetsPlanned: 0, maxBytesPerRequest: 1024 })
+    ).rejects.toThrow(en.sessionErrors.pluginOutdated);
+  });
+
   it('uses the strictest request size limit between client and server', async () => {
     const requestUrl = jest.fn().mockResolvedValue({
       status: 200,
