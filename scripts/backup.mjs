@@ -68,14 +68,41 @@ async function assertSeparate(folders) {
   });
 }
 
+/**
+ * The revision served when the backup starts, read once. Only it is copied: the others can be
+ * removed by a publication, and are history.
+ */
+async function servedRevision(content) {
+  let raw;
+  try {
+    raw = await fs.readFile(path.join(content, '.revisions', 'current.json'), 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  const { state, revision } = JSON.parse(raw);
+  if (state !== 'active') return { pointer: raw, revision: null };
+  if (!/^[0-9a-f-]{36}$/i.test(revision)) throw new Error('Invalid revision pointer');
+  return { pointer: raw, revision };
+}
+
+/** What of `.revisions` belongs to the backup. */
+function inRevisionBackup(relative, served) {
+  const [top, name] = relative.split('/');
+  if (top !== '.revisions' || name === undefined) return true;
+  if (name.startsWith('intent-')) return true;
+  return served?.revision === name || name === `${served?.revision}.meta.json`;
+}
+
 /** Files and folders under root, as sorted paths relative to it. A symbolic link is refused. */
-async function walk(root, relative = '') {
+async function walk(root, keep = () => true, relative = '') {
   const found = { files: [], folders: [] };
   const entries = await fs.readdir(path.join(root, relative), { withFileTypes: true });
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const child = relative ? `${relative}/${entry.name}` : entry.name;
+    if (!keep(child)) continue;
     if (entry.isDirectory()) {
-      const below = await walk(root, child);
+      const below = await walk(root, keep, child);
       found.folders.push(child, ...below.folders);
       found.files.push(...below.files);
     } else if (entry.isFile()) {
@@ -123,14 +150,30 @@ async function backup(options) {
     manifest.files.push({ path: relative, sha256: await sha256(copy) });
   };
 
+  const served = await servedRevision(sources.content);
   for (const part of DATA_PARTS) {
-    const { files, folders } = await walk(sources[part]);
+    const keep = (relative) => part === 'sessions' || inRevisionBackup(relative, served);
+    const { files, folders } = await walk(sources[part], keep);
     await fs.mkdir(path.join(partial, part), { recursive: true });
     for (const folder of folders) {
       await fs.mkdir(path.join(partial, part, folder), { recursive: true });
       manifest.folders.push(`${part}/${folder}`);
     }
     for (const file of files) await add(path.join(sources[part], file), `${part}/${file}`);
+  }
+  if (served) {
+    const relative = 'content/.revisions/current.json';
+    await fs.mkdir(path.dirname(path.join(partial, relative)), { recursive: true });
+    await fs.writeFile(path.join(partial, relative), served.pointer, 'utf8');
+    manifest.files.push({ path: relative, sha256: await sha256(path.join(partial, relative)) });
+  }
+  if (served?.revision) {
+    // A publication that ran during the copy may have removed it: the backup would be partial.
+    await fs
+      .access(path.join(sources.content, '.revisions', `${served.revision}.meta.json`))
+      .catch(() => {
+        throw new Error('The served revision was removed during the backup: run it again');
+      });
   }
   for (const file of options.config) {
     await add(path.resolve(file), `config/${path.basename(file)}`);

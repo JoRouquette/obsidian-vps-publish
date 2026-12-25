@@ -51,6 +51,27 @@ describe('scripts/backup.mjs', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it('keeps only the served revision and its pointer', async () => {
+    const served = '11111111-1111-4111-8111-111111111111';
+    const older = '22222222-2222-4222-8222-222222222222';
+    const pointer = JSON.stringify({ state: 'active', revision: served });
+    await write('live/content/.revisions/current.json', pointer);
+    for (const id of [served, older]) {
+      await write(`live/content/.revisions/${id}.meta.json`, '{}');
+      await write(`live/content/.revisions/${id}/page.html`, id);
+      await write(`live/assets/.revisions/${id}/image.png`, id);
+    }
+
+    expect(backup().status).toBe(0);
+    expect(restore(await latestBackup()).stderr).toBe('');
+
+    expect(await read('new/content/.revisions/current.json')).toBe(pointer);
+    expect(await read(`new/content/.revisions/${served}/page.html`)).toBe(served);
+    expect(await read(`new/assets/.revisions/${served}/image.png`)).toBe(served);
+    expect(await exists(`new/content/.revisions/${older}`)).toBe(false);
+    expect(await exists(`new/assets/.revisions/${older}`)).toBe(false);
+  });
+
   it('restores what was backed up, history and empty folders included', async () => {
     expect(backup().status).toBe(0);
 

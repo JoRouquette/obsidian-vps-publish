@@ -10,6 +10,8 @@ import path from 'node:path';
 
 import { CreateSessionHandler, FinishSessionHandler, UploadNotesHandler } from '@core-application';
 import { type LoggerPort, LogLevel, type PublishableNote } from '@core-domain';
+import express from 'express';
+import request from 'supertest';
 
 import { FileSystemSessionRepository } from '../infra/filesystem/file-system-session.repository';
 import { ManifestFileSystem } from '../infra/filesystem/manifest-file-system';
@@ -17,6 +19,7 @@ import { NotesFileSystemStorage } from '../infra/filesystem/notes-file-system.st
 import { RevisionStore } from '../infra/filesystem/revision-store';
 import { SessionNotesFileStorage } from '../infra/filesystem/session-notes-file.storage';
 import { StagingManager } from '../infra/filesystem/staging-manager';
+import { createAdminRevisionsController } from '../infra/http/express/controllers/admin-revisions.controller';
 import { UuidIdGenerator } from '../infra/id/uuid-id.generator';
 import { CalloutRendererService } from '../infra/markdown/callout-renderer.service';
 import { MarkdownItRenderer } from '../infra/markdown/markdown-it.renderer';
@@ -191,6 +194,31 @@ describe('Publication in revisions', () => {
     expect(await served(revisions)).toContain('First text');
     expect(await served(revisions)).not.toContain('Second text');
     expect(boot().revisions.currentRevision()).toBe(first);
+  }, 120_000);
+
+  it('lists, shows and serves again a revision through the admin routes', async () => {
+    const { revisions, publish } = boot();
+    await publish('First text');
+    const first = revisions.currentRevision()!;
+    await publish('Second text');
+    const afterRollback = jest.fn(async () => undefined);
+    const app = express().use(createAdminRevisionsController(revisions, afterRollback));
+
+    const list = await request(app).get('/revisions').expect(200);
+    expect(list.body.revisions).toHaveLength(2);
+    const view = await request(app).get(`/revisions/${first}/content/_manifest.json`).expect(200);
+    expect(view.headers['content-security-policy']).toContain('sandbox');
+    expect(view.headers['x-content-type-options']).toBe('nosniff');
+    await request(app).get(`/revisions/${randomUUID()}/content/_manifest.json`).expect(404);
+
+    const release = await revisions.acquire();
+    await request(app).post(`/revisions/${first}/rollback`).expect(409);
+    release();
+    await request(app).post(`/revisions/${randomUUID()}/rollback`).expect(404);
+    await request(app).post(`/revisions/${first}/rollback`).expect(200);
+
+    expect(revisions.currentRevision()).toBe(first);
+    expect(afterRollback).toHaveBeenCalledTimes(1);
   }, 120_000);
 
   it('keeps no more revisions than asked', async () => {

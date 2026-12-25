@@ -104,6 +104,11 @@ export class RevisionStore implements PublishedRoots {
     return revision ? this.rootsOf(revision).assetsRoot : this.base.assetsRoot();
   }
 
+  /** A publication, a rollback or a purge holds the lock. */
+  isBusy(): boolean {
+    return this.mutex.isLocked();
+  }
+
   /** Holds the publication lock until the returned release is called. */
   acquire(): Promise<() => void> {
     return this.mutex.acquire();

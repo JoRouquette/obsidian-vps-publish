@@ -46,6 +46,7 @@ import { MANIFEST_MIGRATIONS, readVersioned } from '../../utils/schema-version.u
 import { FileTypeAssetValidator } from '../../validation/file-type-asset-validator';
 import { createAdminAuthController } from './controllers/admin-auth.controller';
 import { createAdminDashboardController } from './controllers/admin-dashboard.controller';
+import { createAdminRevisionsController } from './controllers/admin-revisions.controller';
 import { createContentVersionController } from './controllers/content-version.controller';
 import {
   createFinalizationEventsController,
@@ -503,7 +504,14 @@ export function createApp(rootLogger?: LoggerPort) {
     adminRouter.use(
       createAdminTokenAuthMiddleware(adminSessionTokenService, rootLogger, adminTransport)
     );
-    adminRouter.use(createAdminDashboardController(adminDashboardService, rootLogger));
+    adminRouter.use(
+      createAdminRevisionsController(
+        revisions,
+        () => contentVersionService.updateVersion(),
+        rootLogger
+      )
+    );
+    adminRouter.use(createAdminDashboardController(adminDashboardService, rootLogger, revisions));
     app.use(EnvConfig.adminApiPath(), adminRouter);
   }
 
