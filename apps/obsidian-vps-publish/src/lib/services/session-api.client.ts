@@ -5,6 +5,7 @@ import {
   type CustomIndexConfig,
   type FinalizationPhase,
   type IgnoreRule,
+  MassDeleteBlockedError,
   type VpsConfig,
 } from '@core-domain';
 import { type ChunkedData } from '@core-domain/entities/chunked-data';
@@ -113,6 +114,7 @@ const FINALIZATION_STATUS_RETRY_CONFIG: RetryConfig = {
 };
 
 /** Interval between two status polls while the server answers normally. */
+const TICKET_RETRY_DELAYS_MS = [1_000, 3_000];
 const FINALIZATION_POLL_INTERVAL_MS = 1500;
 
 /**
@@ -399,7 +401,7 @@ export class SessionApiClient {
       vaultPaths?: string[];
       /** Hashes of the assets skipped as already published: the server keeps them in production. */
       unchangedAssetHashes?: string[];
-      /** Sent after the publisher confirmed a `MassDeleteBlockedError`. */
+      /** Sent after the publisher confirmed a `MassDeleteRefusedError`. */
       allowMassDelete?: boolean;
     },
     options?: {
@@ -457,8 +459,8 @@ export class SessionApiClient {
 
   private finalizationFailure(error: string | undefined, jobId: string): Error {
     const message = this.finalizationFailureMessage(error, jobId);
-    return error?.startsWith('MASS_DELETE_BLOCKED:')
-      ? new MassDeleteBlockedError(message)
+    return error?.startsWith(`${MassDeleteBlockedError.code}:`)
+      ? new MassDeleteRefusedError(message)
       : new FinalizationTerminalError(message);
   }
 
@@ -790,7 +792,13 @@ export class SessionApiClient {
    * carries the API key like any other call; the ticket alone then opens the stream.
    */
   private async requestStreamTicket(ticketUrl: string, jobId: string): Promise<string> {
-    const result = await this.postJson(ticketUrl, { jobId });
+    let result = await this.postJson(ticketUrl, { jobId });
+    // A finalization loads the server, which then sheds requests: ask again before giving up.
+    for (const delayMs of TICKET_RETRY_DELAYS_MS) {
+      if (!isTransientBackpressureResponse(result)) break;
+      await sleep(delayMs);
+      result = await this.postJson(ticketUrl, { jobId });
+    }
     if (result.isError) {
       throw new FinalizationRealtimeError(
         'connection_error',
@@ -824,10 +832,10 @@ class FinalizationTerminalError extends Error {
 }
 
 /** The server refused to remove a large share of the site: the publisher may confirm. */
-export class MassDeleteBlockedError extends FinalizationTerminalError {
+export class MassDeleteRefusedError extends FinalizationTerminalError {
   constructor(message: string) {
     super(message);
-    this.name = 'MassDeleteBlockedError';
+    this.name = 'MassDeleteRefusedError';
   }
 }
 

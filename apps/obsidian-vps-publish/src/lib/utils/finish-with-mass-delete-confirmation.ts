@@ -1,6 +1,6 @@
 import { CancellationError } from '@core-domain';
 
-import { MassDeleteBlockedError } from '../services/session-api.client';
+import { MassDeleteRefusedError } from '../services/session-api.client';
 
 /**
  * Finishes a session. When the server refuses to remove a large share of the site, asks the
@@ -13,7 +13,7 @@ export async function finishWithMassDeleteConfirmation<T>(
   try {
     return await finish();
   } catch (error) {
-    if (!(error instanceof MassDeleteBlockedError)) throw error;
+    if (!(error instanceof MassDeleteRefusedError)) throw error;
     if (!(await confirm(error.message))) throw new CancellationError();
     return finish(true);
   }

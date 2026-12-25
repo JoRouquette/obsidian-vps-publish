@@ -173,7 +173,7 @@ describe('SessionApiClient', () => {
   });
 
   it.each([
-    ['MASS_DELETE_BLOCKED: 3 of 4 published pages would be removed', 'MassDeleteBlockedError'],
+    ['MASS_DELETE_BLOCKED: 3 of 4 published pages would be removed', 'MassDeleteRefusedError'],
     ['disk full', 'FinalizationTerminalError'],
   ])('reports the finalization failure "%s" as %s', async (error, name) => {
     const requestUrl = jest
@@ -1302,6 +1302,17 @@ describe('SessionApiClient', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(requestUrlWithRetry).toHaveBeenCalledTimes(3);
     expect(fallbackReason(logger)).toBe('connection_error');
+  });
+
+  it('asks again for a ticket the loaded server has shed', async () => {
+    const { result, fetchMock } = await finishWithSse({
+      ticket: { isError: true, httpStatus: '429 Too Many Requests', text: '' },
+      polls: [ticketResponse(), completedPollResponse(17)],
+      stream: { ok: false, status: 503, body: null } as unknown as Response,
+    });
+
+    await expect(result).resolves.toEqual(statsWith(17));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to polling when the server grants no ticket', async () => {

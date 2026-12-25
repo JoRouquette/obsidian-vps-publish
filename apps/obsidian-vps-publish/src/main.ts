@@ -1400,12 +1400,18 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
             },
           }
         );
-      const finishResult = await finishWithMassDeleteConfirmation(finish, (serverMessage) => {
+      const finishResult = await finishWithMassDeleteConfirmation(finish, async (serverMessage) => {
         const counts = /(\d+) of (\d+) published pages/.exec(serverMessage);
-        const detail = counts
+        let detail = counts
           ? translate(t, 'massDelete.detail', { removed: counts[1], total: counts[2] })
           : serverMessage;
-        return confirmMassDelete(this.app, detail, t);
+        if (serverMessage.includes('the list of vault notes is empty')) {
+          detail = `${detail} ${translate(t, 'massDelete.emptyVault')}`;
+        }
+        const confirmed = await confirmMassDelete(this.app, detail, t);
+        // Refused: nothing was published, the session is released like any cancelled one.
+        if (!confirmed) finalizationRequested = false;
+        return confirmed;
       });
 
       // Capture promotion stats from finalization
