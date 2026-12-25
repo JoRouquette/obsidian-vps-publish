@@ -23,7 +23,9 @@ import {
 
 import { ManifestFileSystem } from '../filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../filesystem/notes-file-system.storage';
+import { type RevisionStore } from '../filesystem/revision-store';
 import { type StagingManager } from '../filesystem/staging-manager';
+import { BacklinksIndexer } from '../search/backlinks-indexer';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { type SessionFinalizerService } from './session-finalizer.service';
@@ -86,6 +88,9 @@ export class SessionFinalizationJobService {
   private historyWrites: Promise<void> = Promise.resolve();
 
   private readonly maxDeleteRatio: number;
+  private readonly backlinksMaxPerPage: number;
+  /** Set when the publication is built in revisions. */
+  private readonly revisions?: RevisionStore;
 
   constructor(
     private readonly sessionFinalizer: SessionFinalizerService,
@@ -93,11 +98,18 @@ export class SessionFinalizationJobService {
     private readonly sessionRepository: SessionRepository,
     private readonly logger?: LoggerPort,
     maxConcurrentJobs?: number,
-    options?: { historyMaxBytes?: number; maxDeleteRatio?: number }
+    options?: {
+      historyMaxBytes?: number;
+      maxDeleteRatio?: number;
+      backlinksMaxPerPage?: number;
+      revisions?: RevisionStore;
+    }
   ) {
+    this.revisions = options?.revisions?.enabled ? options.revisions : undefined;
     this.maxConcurrentJobs = maxConcurrentJobs ?? 5;
     this.historyMaxBytes = options?.historyMaxBytes ?? 0;
     this.maxDeleteRatio = options?.maxDeleteRatio ?? 0;
+    this.backlinksMaxPerPage = options?.backlinksMaxPerPage ?? 100;
     this.historyFilePath = path.join(
       this.stagingManager.contentRootPath,
       '.admin',
@@ -458,7 +470,11 @@ export class SessionFinalizationJobService {
   private async executeJob(job: FinalizationJob): Promise<void> {
     const startTime = Date.now();
     // A replay of an interrupted promotion keeps the revision it was writing.
+    const revisionIntent = this.revisions?.readIntent(job.sessionId) ?? null;
+    // Already served, or rolled back since: the replay must not publish it again.
+    const settled = revisionIntent !== null && revisionIntent.status !== 'pending';
     const contentRevision =
+      revisionIntent?.targetRevision ??
       (await this.stagingManager.readPromotionIntent(job.sessionId))?.targetRevision ??
       randomUUID();
     let activePhase: FinalizationPhase = 'queued';
@@ -505,8 +521,17 @@ export class SessionFinalizationJobService {
 
     // Problems that do not undo the publication: reported in `result.warnings`.
     const warnings: string[] = [];
+    let releaseRevisions: (() => void) | undefined;
 
     try {
+      if (settled) {
+        if (revisionIntent?.status === 'cancelled') {
+          throw new Error('Publication cancelled by a rollback: publish again');
+        }
+        await this.completeSettledReplay(job, contentRevision);
+        return;
+      }
+
       // STEP 0: Load session metadata and current staging routes.
       const session = await this.sessionRepository.findById(job.sessionId);
       const pipelineSignature = session?.pipelineSignature;
@@ -543,6 +568,9 @@ export class SessionFinalizationJobService {
         }
       );
 
+      // From the read of the current revision to the switch, one publication at a time.
+      releaseRevisions = await this.revisions?.acquire();
+
       // The vault paths sent with the finish decide which production pages stay. The staging
       // manifest only holds the notes of this session: it is a fallback for older plugins,
       // and a partial publication would drop the other pages.
@@ -559,6 +587,11 @@ export class SessionFinalizationJobService {
 
       // STEP 2: Promote staging to production (with deleted page detection and pipelineSignature injection)
       transitionToPhase('promoting_content');
+      this.revisions?.writeIntent(job.sessionId, {
+        targetRevision: contentRevision,
+        status: 'pending',
+      });
+      const target = await this.revisions?.prepare(contentRevision);
       const promotionStats = await this.stagingManager.promoteSession(
         job.sessionId,
         allCollectedRoutes,
@@ -569,6 +602,7 @@ export class SessionFinalizationJobService {
         // A stale base fails the job with a "publish again" message, nothing promoted.
         {
           keepStaging: true,
+          target,
           baseRevision: session?.baseRevision,
           unchangedAssetHashes: session?.unchangedAssetHashes,
           deletionGuard: {
@@ -584,16 +618,35 @@ export class SessionFinalizationJobService {
       // current session's pages. After promoteSession merges staging + production
       // manifests, we must regenerate indexes so they reflect ALL pages.
       transitionToPhase('rebuilding_indexes');
-      await this.rebuildProductionHtmlIndexes(customIndexesHtml);
+      const builtRoot = target?.contentRoot ?? this.stagingManager.publishedContentRoot;
+      await this.rebuildProductionHtmlIndexes(builtRoot, customIndexesHtml);
 
       // STEP 3: Rebuild search index from PRODUCTION manifest (after merge)
       // CRITICAL: This must happen AFTER promoteSession to include all pages
       // (staging pages + unchanged production pages from deduplication)
-      await this.rebuildProductionSearchIndex(contentRevision, job.sessionId);
+      await this.rebuildProductionSearchIndex(builtRoot, contentRevision, job.sessionId);
+      await this.rebuildProductionBacklinks(builtRoot, contentRevision, warnings);
 
       // STEP 4: Validate production (a page missing on disk fails the job, other gaps warn)
       transitionToPhase('validating_links');
-      await this.validatePostPromotion(contentRevision, warnings);
+      await this.validatePostPromotion(builtRoot, contentRevision, warnings);
+      if (this.revisions) {
+        await this.revisions.publish(contentRevision);
+        try {
+          this.revisions.writeIntent(job.sessionId, {
+            targetRevision: contentRevision,
+            status: 'switched',
+          });
+        } catch (error) {
+          // Already served: the next startup settles the intent from the pointer.
+          this.logger?.warn('[JOB] Could not record the switch', {
+            jobId: job.jobId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        releaseRevisions?.();
+        releaseRevisions = undefined;
+      }
       // Trigger completion callbacks before exposing the job as completed so
       // queue stats only count fully finalized publications.
       transitionToPhase('completing_publication');
@@ -660,6 +713,14 @@ export class SessionFinalizationJobService {
         });
         return;
       }
+      if (this.revisions && this.revisions.currentRevision() !== contentRevision && !settled) {
+        await this.revisions.discard(contentRevision).catch((discardError: unknown) => {
+          this.logger?.warn('[JOB] Could not discard the unpublished revision', {
+            contentRevision,
+            error: discardError,
+          });
+        });
+      }
       flushActivePhaseTiming();
       const failureMessage = error instanceof Error ? error.message : 'Unknown error';
       const failedAt = new Date();
@@ -684,7 +745,31 @@ export class SessionFinalizationJobService {
         durationMs: totalDuration,
         phaseTimings: job.phaseTimings,
       });
+    } finally {
+      releaseRevisions?.();
     }
+  }
+
+  /** The revision of this session is already served: only the job state is left to record. */
+  private async completeSettledReplay(job: FinalizationJob, contentRevision: string) {
+    const session = await this.sessionRepository.findById(job.sessionId);
+    await this.triggerCompletionCallbacks([]);
+    const result: FinalizationJob['result'] = {
+      notesProcessed: session?.notesProcessed ?? 0,
+      assetsProcessed: session?.assetsProcessed ?? 0,
+      contentRevision,
+    };
+    const recorded = await this.persistFinalization(job.sessionId, job.jobId, 'completed', {
+      result,
+    });
+    job.progress = FINALIZATION_PHASE_PROGRESS.completed;
+    job.phase = 'completed';
+    job.result = result;
+    job.completedAt = new Date();
+    job.status = 'completed';
+    this.notifyListeners(job);
+    if (recorded) await this.releaseSessionResources(job.sessionId);
+    await this.appendHistory(job);
   }
 
   /**
@@ -789,7 +874,7 @@ export class SessionFinalizationJobService {
     let stored: string | undefined;
     try {
       const raw = await fs.readFile(
-        path.join(this.stagingManager.contentRootPath, '_content-version.json'),
+        path.join(this.stagingManager.publishedContentRoot, '_content-version.json'),
         'utf8'
       );
       stored = (JSON.parse(raw) as { contentRevision?: string }).contentRevision;
@@ -820,6 +905,7 @@ export class SessionFinalizationJobService {
     }
     try {
       await this.stagingManager.releaseStaging(sessionId);
+      this.revisions?.removeIntent(sessionId);
     } catch (error) {
       this.logger?.warn('[JOB] Could not release the staging', {
         sessionId,
@@ -949,10 +1035,10 @@ export class SessionFinalizationJobService {
    * Called after promoteSession() to ensure all pages (including dedup'd ones) are indexed.
    */
   private async rebuildProductionSearchIndex(
+    contentRoot: string,
     contentRevision?: string,
     sessionId?: string
   ): Promise<void> {
-    const contentRoot = this.stagingManager.contentRootPath;
     const manifestStorage = new ManifestFileSystem(contentRoot, this.logger);
     const manifest = await manifestStorage.load();
 
@@ -971,14 +1057,35 @@ export class SessionFinalizationJobService {
     });
   }
 
+  /** Backlinks are a reading aid: a failure is reported, the publication stays. */
+  private async rebuildProductionBacklinks(
+    contentRoot: string,
+    contentRevision: string,
+    warnings: string[]
+  ): Promise<void> {
+    try {
+      const manifest = await new ManifestFileSystem(contentRoot, this.logger).load();
+      if (!manifest) return;
+      await new BacklinksIndexer(contentRoot, this.logger).build(
+        manifest,
+        this.backlinksMaxPerPage,
+        contentRevision
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      warnings.push(`Backlinks were not updated: ${message}`);
+      this.logger?.warn('[JOB] Failed to build backlinks', { error: message });
+    }
+  }
+
   /**
    * Rebuild HTML index files (root + folder indexes) from the PRODUCTION manifest.
    * Called after promoteSession() so indexes reflect all pages (staging + production merged).
    */
   private async rebuildProductionHtmlIndexes(
+    contentRoot: string,
     customIndexesHtml?: Map<string, string>
   ): Promise<void> {
-    const contentRoot = this.stagingManager.contentRootPath;
     const manifestStorage = new ManifestFileSystem(contentRoot, this.logger);
     const manifest = await manifestStorage.load();
 
@@ -1032,7 +1139,7 @@ export class SessionFinalizationJobService {
     const stagingPages = await this.loadStagingPages(sessionId);
     const sent = new Set(stagingPages.map((page) => page.vaultPath).filter(Boolean));
     const production = await new ManifestFileSystem(
-      this.stagingManager.contentRootPath,
+      this.stagingManager.publishedContentRoot,
       this.logger
     ).load();
     const productionRoutes = (production?.pages ?? [])
@@ -1049,8 +1156,11 @@ export class SessionFinalizationJobService {
    * the job fails. A manifest or search index on another revision, or an index that does not
    * hold the manifest routes, only degrades the site: each gap becomes a warning.
    */
-  private async validatePostPromotion(contentRevision: string, warnings: string[]): Promise<void> {
-    const contentRoot = this.stagingManager.contentRootPath;
+  private async validatePostPromotion(
+    contentRoot: string,
+    contentRevision: string,
+    warnings: string[]
+  ): Promise<void> {
     const warn = (message: string) => {
       this.logger?.warn(`[JOB] Post-promotion validation: ${message}`);
       warnings.push(message);

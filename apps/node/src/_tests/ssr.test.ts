@@ -84,6 +84,8 @@ jest.mock('../infra/config/env-config', () => ({
     apiKeys: jest.fn(() => []),
     assetsRoot: jest.fn(() => assetsDir),
     contentRoot: jest.fn(() => contentDir),
+    revisionsEnabled: jest.fn(() => false),
+    revisionsKeep: jest.fn(() => 3),
     sessionsRoot: jest.fn(() => `${contentDir}-sessions`),
     uiRoot: jest.fn(() => uiDir),
     uiServerRoot: jest.fn(() => uiServerDir),
@@ -130,6 +132,7 @@ jest.mock('../infra/config/env-config', () => ({
     uploadMaxDecompressedBytes: jest.fn(() => 512 * 1024 * 1024),
     finalizationHistoryMaxBytes: jest.fn(() => 0), // History rotation disabled
     publishMaxDeleteRatio: jest.fn(() => 0.5),
+    backlinksMaxPerPage: jest.fn(() => 100),
   },
 }));
 

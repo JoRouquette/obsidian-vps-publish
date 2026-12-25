@@ -2,6 +2,7 @@ import { SessionInvalidError, SessionNotesStorageError, SessionNotFoundError } f
 import express from 'express';
 import request from 'supertest';
 
+import * as clientProtocol from '../infra/http/express/client-protocol';
 import {
   createSessionController,
   SessionControllerBuilder,
@@ -138,6 +139,36 @@ describe('sessionController', () => {
     expect(res.status).toBe(201);
     expect(res.body.maxBytesPerRequest).toBe(1000);
     expect(createSessionHandler.handle).toHaveBeenCalled();
+  });
+
+  it('announces its protocol version and accepts a plugin that sends one', async () => {
+    const res = await request(buildApp())
+      .post('/session/start')
+      .send({
+        notesPlanned: 1,
+        assetsPlanned: 1,
+        batchConfig: { maxBytesPerRequest: 1000 },
+        protocolVersion: 1,
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.protocolVersion).toBe(1);
+  });
+
+  it('answers 426 to an outdated plugin before validating the body or creating a session', async () => {
+    const supported = jest
+      .spyOn(clientProtocol, 'isClientProtocolSupported')
+      .mockReturnValueOnce(false);
+    createSessionHandler.handle.mockClear();
+
+    const res = await request(buildApp())
+      .post('/session/start')
+      .send({ protocolVersion: 1, shape: 'of an older contract' });
+
+    expect(res.status).toBe(426);
+    expect(res.body.status).toBe('incompatible_client');
+    expect(createSessionHandler.handle).not.toHaveBeenCalled();
+    supported.mockRestore();
   });
 
   it('returns authoritative source hashes keyed by vaultPath when provided', async () => {

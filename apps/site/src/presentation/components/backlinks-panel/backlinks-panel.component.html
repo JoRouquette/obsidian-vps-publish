@@ -1,0 +1,60 @@
+<section class="backlinks" data-testid="backlinks-panel">
+  <button type="button" class="toggle" [attr.aria-expanded]="open()" (click)="toggle()">
+    Rétroliens
+  </button>
+
+  @if (open()) {
+    @if (missing()) {
+      <p>Aucun index de rétroliens n'est publié pour ce site.</p>
+    } @else if (failed()) {
+      <p role="alert">Rétroliens indisponibles pour le moment.</p>
+    } @else if (data()) {
+      @if (backlinks().pages.length) {
+        <ul>
+          @for (page of backlinks().pages; track page.route) {
+            <li>
+              <a [routerLink]="page.route">{{ page.title }}</a>
+            </li>
+          }
+        </ul>
+        @if (backlinks().truncated) {
+          <p>Liste tronquée.</p>
+        }
+      } @else {
+        <p>Aucune page ne renvoie vers celle-ci.</p>
+      }
+
+      @if (graph(); as view) {
+        <div class="depth" role="group" aria-label="Profondeur du graphe">
+          @for (level of [1, 2]; track level) {
+            <button
+              type="button"
+              [attr.aria-pressed]="depth() === level"
+              (click)="depth.set(level)"
+            >
+              Profondeur {{ level }}
+            </button>
+          }
+        </div>
+        <svg viewBox="-220 -185 440 370" role="group" aria-label="Graphe local">
+          @for (edge of view.edges; track edge.key) {
+            <line
+              [attr.x1]="edge.from.x"
+              [attr.y1]="edge.from.y"
+              [attr.x2]="edge.to.x"
+              [attr.y2]="edge.to.y"
+            />
+          }
+          @for (node of view.nodes; track node.route) {
+            <a [routerLink]="node.route" [class.current]="node.depth === 0">
+              <circle [attr.cx]="node.x" [attr.cy]="node.y" r="6" />
+              <text [attr.x]="node.x" [attr.y]="node.y + 18">{{ node.title }}</text>
+            </a>
+          }
+        </svg>
+      }
+    } @else {
+      <p>Chargement...</p>
+    }
+  }
+</section>

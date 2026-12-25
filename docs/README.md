@@ -149,6 +149,8 @@ Ce script est exécuté en CI pour garantir le respect des règles.
 - **[Configuration Plugin → Localhost (Quickstart)](./PLUGIN_LOCALHOST_QUICKSTART.md)** - Configuration rapide du plugin pour le dev local
 - **[Docker](./docker.md)** - Image container, volumes, healthcheck, déploiement
 - **[Déploiement VPS](./vps-setup.md)** - Guide de référence : nginx TLS, pare-feu, Watchtower, troubleshooting, compatibilité
+- **[Sauvegarde et restauration](./backup.md)** - Sauvegarder, vérifier et restaurer les données d'un déploiement
+- **[Révisions de publication](./revisions.md)** - Conception de la bascule atomique et du retour arrière (pas encore implémentée)
 - **[Release](./release.md)** - Processus de release, semantic-release, versioning
 
 ### Frontend Angular (`site/`)

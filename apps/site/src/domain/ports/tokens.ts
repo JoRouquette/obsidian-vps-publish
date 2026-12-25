@@ -1,6 +1,7 @@
 import { InjectionToken } from '@angular/core';
 import type { ManifestRepository } from '@core-domain';
 
+import type { BacklinksRepository } from './backlinks-repository.port';
 import type { ConfigRepository } from './config-repository.port';
 import type { ContentRepository } from './content-repository.port';
 import type { SearchIndexRepository } from './search-index-repository.port';
@@ -11,3 +12,4 @@ export const CONTENT_REPOSITORY = new InjectionToken<ContentRepository>('CONTENT
 export const SEARCH_INDEX_REPOSITORY = new InjectionToken<SearchIndexRepository>(
   'SEARCH_INDEX_REPOSITORY'
 );
+export const BACKLINKS_REPOSITORY = new InjectionToken<BacklinksRepository>('BACKLINKS_REPOSITORY');

@@ -245,6 +245,23 @@ export class EnvConfig {
     return val === 'true' || val === '1';
   }
 
+  /** Publication en révisions, avec retour arrière (docs/revisions.md). Défaut : false. */
+  static revisionsEnabled(): boolean {
+    const val = this.norm(process.env.REVISIONS_ENABLED).toLowerCase();
+    return val === 'true' || val === '1';
+  }
+
+  /** Nombre de révisions gardées, la courante comprise. Entier >= 1, défaut 3. */
+  static revisionsKeep(): number {
+    const raw = this.norm(process.env.REVISIONS_KEEP);
+    if (!raw) return 3;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error('REVISIONS_KEEP must be an integer greater than or equal to 1');
+    }
+    return value;
+  }
+
   /** Cookie de session admin toujours `Secure` en production ; ailleurs, seulement en https. */
   static adminSecureCookie(): boolean {
     return this.nodeEnv() === 'production';
@@ -343,6 +360,11 @@ export class EnvConfig {
     const raw = this.norm(value);
     const val = Number(raw);
     return raw !== '' && Number.isSafeInteger(val) && val >= 0 ? val : fallback;
+  }
+
+  /** Pages listed as linking to a page, at most. 0 disables backlinks. Default: 100 */
+  static backlinksMaxPerPage(): number {
+    return this.nonNegativeInteger(process.env.BACKLINKS_MAX_PER_PAGE, 100);
   }
 
   /** Chunks an upload may announce; a larger upload is refused. 0 disables. Default: 200 */

@@ -1,13 +1,15 @@
 import { type LoggerPort } from '@core-domain';
 import { type Request, type Response, Router } from 'express';
 
+import { type RevisionStore } from '../../../filesystem/revision-store';
 import { type StagingManager } from '../../../filesystem/staging-manager';
 import { VpsCleanupBodyDto } from '../dto/vps-cleanup-body.dto';
 import { asyncRoute } from './async-route.util';
 
 export function createMaintenanceController(
   stagingManager: StagingManager,
-  logger?: LoggerPort
+  logger?: LoggerPort,
+  revisions?: RevisionStore
 ): Router {
   const router = Router();
   const log = logger?.child({ module: 'maintenanceController' });
@@ -25,7 +27,11 @@ export function createMaintenanceController(
 
       try {
         routeLogger?.warn('Executing VPS cleanup', { targetName: parsed.data.targetName });
-        await stagingManager.purgeAll();
+        const purge = async () => {
+          await revisions?.purge();
+          await stagingManager.purgeAll();
+        };
+        await (revisions ? revisions.runExclusive(purge) : purge());
         return res.status(200).json({ status: 'ok', cleared: ['content', 'assets', 'sessions'] });
       } catch (err) {
         routeLogger?.error('Error while cleaning VPS', { err });

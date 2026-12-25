@@ -3,6 +3,7 @@ export * from './asset-alignment';
 export * from './asset-display-options';
 export * from './asset-kind';
 export * from './asset-ref';
+export * from './backlinks';
 export * from './chunked-data';
 export * from './collected-note';
 export * from './custom-index-config';

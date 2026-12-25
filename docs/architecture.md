@@ -26,7 +26,7 @@ folder or by its `obsidianVpsPublishReport` property.
 - Stack: Express, TypeScript; CI builds on Node.js 22 and the container runtime is Node 20-alpine.
 - Authentication: all `/api/**` routes require the `x-api-key` header.
 - Session workflow:
-  - `POST /api/session/start` creates a publish session with planned counts, ignore rules, folder display names, and the current pipeline signature.
+  - `POST /api/session/start` creates a publish session with planned counts, ignore rules, folder display names, and the current pipeline signature. Plugin and server also exchange `protocolVersion` (absent = 1); the server answers `426` to a plugin older than the oldest version it accepts.
   - `POST /api/session/:sessionId/notes/upload` uploads note source packages: raw Markdown, normalized frontmatter, and Obsidian-only enrichments.
   - `POST /api/session/:sessionId/assets/upload` uploads binary assets.
   - `POST /api/session/:sessionId/finish` marks the session complete and enqueues finalization.
@@ -51,6 +51,7 @@ folder or by its `obsidianVpsPublishReport` property.
   - `API_KEY`, `ALLOWED_ORIGINS`, `LOGGER_LEVEL`, `PORT`, `NODE_ENV`
   - `API_KEYS` (optional): per-client publication keys, see below
   - `CONTENT_ROOT`, `ASSETS_ROOT`, `SESSIONS_ROOT` (outside `CONTENT_ROOT`, never served), `UI_ROOT`
+  - `REVISIONS_ENABLED`, `REVISIONS_KEEP`: immutable revisions and rollback, off by default ([revisions](revisions.md))
   - `SSR_ENABLED`, `UI_SERVER_ROOT`
   - `SITE_NAME`, `AUTHOR`, `REPO_URL`, `REPORT_ISSUES_URL`
   - `MAX_ASSET_SIZE_BYTES`, `VIRUS_SCANNER_ENABLED`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT`
@@ -66,6 +67,8 @@ folder or by its `obsidianVpsPublishReport` property.
   - Rotation: add an entry with a new id and the new hash, switch the client, then remove the old entry. Revocation: remove the entry. Restart the API after each change; the other keys are not affected. A legacy finalization stream token (`ADMIN_LEGACY_STREAM_TOKEN`) already issued stays valid until it expires (15 minutes by default).
   - An invalid `API_KEYS` (bad JSON, missing id, duplicated id or key, hash that is not SHA-256 hex) stops the startup.
   - With `API_KEYS` alone, the finalization stream tokens are signed with a per-process secret: a token issued before a restart is refused.
+- Backlinks:
+  - After each publication, `_backlinks.json` lists for every page the pages that link to it, at most `BACKLINKS_MAX_PER_PAGE` (default `100`, `0` disables). The site loads it only when the reader opens the backlinks panel.
 - Mass deletion guard:
   - A publication that would remove more than `PUBLISH_MAX_DELETE_RATIO` (default `0.5`, `0` disables) of the published pages, or that sends an empty list of vault notes, fails with `MASS_DELETE_BLOCKED` before anything is written. A page whose route changes while its note keeps the same vault path (a renamed routing folder) is not counted; a note renamed or moved in the vault counts as removed when its route changes. A publication that sends no note at all (only removals) is not supported yet: it fails and publishes nothing. An older plugin cannot confirm: update it, or raise the ratio for one publication.
   - The plugin then asks for a confirmation and sends the finish again with `allowMassDelete: true`. A plugin older than the server cannot confirm: set the variable to `0` for that publication.

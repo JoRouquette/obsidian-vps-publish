@@ -1,0 +1,50 @@
+:host {
+  display: block;
+  margin-top: 2rem;
+}
+
+.backlinks {
+  button {
+    cursor: pointer;
+    background: none;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    padding: 0.25rem 0.75rem;
+    color: inherit;
+    font: inherit;
+  }
+
+  .depth {
+    display: flex;
+    gap: 0.5rem;
+
+    button[aria-pressed='true'] {
+      font-weight: 700;
+    }
+  }
+
+  svg {
+    width: 100%;
+    max-width: 32rem;
+
+    line {
+      stroke: currentColor;
+      opacity: 0.3;
+    }
+
+    circle {
+      fill: currentColor;
+      opacity: 0.6;
+    }
+
+    .current circle {
+      opacity: 1;
+    }
+
+    text {
+      fill: currentColor;
+      font-size: 10px;
+      text-anchor: middle;
+    }
+  }
+}
