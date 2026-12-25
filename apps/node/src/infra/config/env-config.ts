@@ -245,6 +245,23 @@ export class EnvConfig {
     return val === 'true' || val === '1';
   }
 
+  /** Publication en révisions, avec retour arrière (docs/revisions.md). Défaut : false. */
+  static revisionsEnabled(): boolean {
+    const val = this.norm(process.env.REVISIONS_ENABLED).toLowerCase();
+    return val === 'true' || val === '1';
+  }
+
+  /** Nombre de révisions gardées, la courante comprise. Entier >= 1, défaut 3. */
+  static revisionsKeep(): number {
+    const raw = this.norm(process.env.REVISIONS_KEEP);
+    if (!raw) return 3;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error('REVISIONS_KEEP must be an integer greater than or equal to 1');
+    }
+    return value;
+  }
+
   /** Cookie de session admin toujours `Secure` en production ; ailleurs, seulement en https. */
   static adminSecureCookie(): boolean {
     return this.nodeEnv() === 'production';

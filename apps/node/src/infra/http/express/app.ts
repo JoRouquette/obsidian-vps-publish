@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -26,6 +26,7 @@ import { removeLegacySessionFiles } from '../../filesystem/legacy-session-cleanu
 import { ManifestFileSystem } from '../../filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../../filesystem/notes-file-system.storage';
 import { publishedRoots } from '../../filesystem/published-roots';
+import { RevisionStore } from '../../filesystem/revision-store';
 import { SessionNotesFileStorage } from '../../filesystem/session-notes-file.storage';
 import { StagingManager } from '../../filesystem/staging-manager';
 import { UuidIdGenerator } from '../../id/uuid-id.generator';
@@ -44,6 +45,7 @@ import { MANIFEST_MIGRATIONS, readVersioned } from '../../utils/schema-version.u
 import { FileTypeAssetValidator } from '../../validation/file-type-asset-validator';
 import { createAdminAuthController } from './controllers/admin-auth.controller';
 import { createAdminDashboardController } from './controllers/admin-dashboard.controller';
+import { createAdminRevisionsController } from './controllers/admin-revisions.controller';
 import { createContentVersionController } from './controllers/content-version.controller';
 import {
   createFinalizationEventsController,
@@ -75,6 +77,7 @@ import {
   CONTENT_SANDBOX_CSP,
   isInertAssetPath,
 } from './security-headers';
+import { serveCurrentRoot } from './serve-current-root';
 import { sanitizeLogUrl } from './utils/sanitize-log-url.util';
 
 export const BYTES_LIMIT = process.env.MAX_REQUEST_SIZE || '50mb';
@@ -136,10 +139,21 @@ export function createApp(rootLogger?: LoggerPort) {
 
   // Note: Removed disableCache middleware (no longer needed after conditional caching implementation)
 
+  // Serves the publication from the base roots, or from its current revision. Initialized before
+  // any route: a migration is finished before the first request.
+  const revisions = new RevisionStore(publishedRoots, {
+    enabled: EnvConfig.revisionsEnabled(),
+    keep: EnvConfig.revisionsKeep(),
+    logger: rootLogger,
+    privateRoots: [EnvConfig.sessionsRoot()],
+  });
+  revisions.initialize(randomUUID);
+
   // Static assets with moderate caching (revalidated via ?cv= query param)
   app.use(
     '/assets',
-    express.static(publishedRoots.assetsRoot(), {
+    serveCurrentRoot(() => revisions.assetsRoot(), {
+      dotfiles: 'ignore', // Never serve .staging, .revisions or any other dot entry
       etag: true,
       lastModified: true,
       maxAge: '7d', // Cache assets for 7 days; frontend appends ?cv= for cache-busting
@@ -158,7 +172,7 @@ export function createApp(rootLogger?: LoggerPort) {
   // Enable ETags for content files but keep short max-age for freshness
   app.use(
     '/content',
-    express.static(publishedRoots.contentRoot(), {
+    serveCurrentRoot(() => revisions.contentRoot(), {
       dotfiles: 'ignore', // Never serve .staging (raw notes, cleanup rules) or any other dot entry
       etag: true, // Enable ETag for conditional requests (If-None-Match)
       lastModified: true, // Enable Last-Modified for conditional requests (If-Modified-Since)
@@ -219,7 +233,8 @@ export function createApp(rootLogger?: LoggerPort) {
     EnvConfig.contentRoot(),
     EnvConfig.assetsRoot(),
     rootLogger,
-    EnvConfig.sessionsRoot()
+    EnvConfig.sessionsRoot(),
+    revisions
   );
   // Older versions kept session files in the served content folder: drop them (never throws)
   // Skipped when the sessions root overlaps the content root: live sessions would be deleted.
@@ -241,7 +256,7 @@ export function createApp(rootLogger?: LoggerPort) {
   const manifestFileSystem = (sessionId: string) =>
     new ManifestFileSystem(stagingManager.contentStagingPath(sessionId), rootLogger);
   // Production manifest (for reading existing asset hashes in CreateSessionHandler)
-  const productionManifest = new ManifestFileSystem(publishedRoots.contentRoot(), rootLogger);
+  const productionManifest = new ManifestFileSystem(() => revisions.contentRoot(), rootLogger);
   const assetStorage = (sessionId: string) =>
     new AssetsFileSystemStorage(stagingManager.assetsStagingPath(sessionId), rootLogger);
   const sessionRepository = new FileSystemSessionRepository(EnvConfig.sessionsRoot(), rootLogger);
@@ -326,6 +341,7 @@ export function createApp(rootLogger?: LoggerPort) {
     {
       historyMaxBytes: EnvConfig.finalizationHistoryMaxBytes(),
       maxDeleteRatio: EnvConfig.publishMaxDeleteRatio(),
+      revisions,
       backlinksMaxPerPage: EnvConfig.backlinksMaxPerPage(),
     }
   );
@@ -346,7 +362,10 @@ export function createApp(rootLogger?: LoggerPort) {
   );
 
   // Content version service for PWA cache invalidation
-  const contentVersionService = new ContentVersionService(publishedRoots.contentRoot(), rootLogger);
+  const contentVersionService = new ContentVersionService(
+    () => revisions.contentRoot(),
+    rootLogger
+  );
   const runtimeControl = new AdminRuntimeControlService();
   const adminDashboardService = new AdminDashboardService(
     productionManifest,
@@ -358,7 +377,7 @@ export function createApp(rootLogger?: LoggerPort) {
     perfMonitor,
     rootLogger,
     EnvConfig,
-    publishedRoots
+    revisions
   );
 
   // Hook finalization completion to update content version
@@ -408,7 +427,7 @@ export function createApp(rootLogger?: LoggerPort) {
   apiRouter.use(createPingController(rootLogger));
   apiRouter.use(createMaintenanceModeMiddleware(runtimeControl, rootLogger));
 
-  apiRouter.use(createMaintenanceController(stagingManager, rootLogger));
+  apiRouter.use(createMaintenanceController(stagingManager, rootLogger, revisions));
 
   apiRouter.use(
     createSessionController({
@@ -485,7 +504,22 @@ export function createApp(rootLogger?: LoggerPort) {
     adminRouter.use(
       createAdminTokenAuthMiddleware(adminSessionTokenService, rootLogger, adminTransport)
     );
-    adminRouter.use(createAdminDashboardController(adminDashboardService, rootLogger));
+    adminRouter.use(
+      createAdminRevisionsController(
+        revisions,
+        async () => {
+          await contentVersionService.updateVersion();
+          ssrService.clearCache();
+        },
+        () => {
+          // `pending` covers a job taken from the queue and not yet marked as processing.
+          const { pending, processing } = finalizationJobService.getQueueStats();
+          return pending + processing > 0;
+        },
+        rootLogger
+      )
+    );
+    adminRouter.use(createAdminDashboardController(adminDashboardService, rootLogger, revisions));
     app.use(EnvConfig.adminApiPath(), adminRouter);
   }
 
@@ -500,7 +534,7 @@ export function createApp(rootLogger?: LoggerPort) {
   // SEO routes (sitemap.xml, robots.txt)
   const manifestLoader = async (): Promise<Manifest> => {
     const fs = await import('node:fs/promises');
-    const manifestPath = path.join(publishedRoots.contentRoot(), '_manifest.json');
+    const manifestPath = path.join(revisions.contentRoot(), '_manifest.json');
     const raw = await fs.readFile(manifestPath, 'utf-8');
     return readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as Manifest;
   };
@@ -677,7 +711,7 @@ export function createApp(rootLogger?: LoggerPort) {
     ANGULAR_DIST,
     ssrEnabled,
     rootLogger,
-    publishedRoots.contentRoot(), // For cache invalidation based on manifest changes
+    () => revisions.contentRoot(), // For cache invalidation based on manifest changes
     true, // Enable SSR caching
     trustedOrigin // Avoids Host-header cache poisoning
   );

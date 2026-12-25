@@ -16,10 +16,10 @@ import {
 import { Mutex } from 'async-mutex';
 
 import { SlugChangeDetectorService } from '../sessions/slug-change-detector.service';
-import { writeFileAtomic } from '../utils/atomic-write.util';
+import { copyFileAtomic, writeFileAtomic } from '../utils/atomic-write.util';
 import { assertSafeId } from '../utils/safe-id.util';
 import { MANIFEST_MIGRATIONS, readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
-import { REVISIONS_DIR } from './published-roots';
+import { type PublishedRoots, REVISIONS_DIR } from './published-roots';
 import { sessionNotesRoot } from './session-notes-file.storage';
 
 /**
@@ -50,12 +50,19 @@ export class StagingManager {
     private readonly contentRoot: string,
     private readonly assetsRoot: string,
     private readonly logger?: LoggerPort,
-    private readonly sessionsRoot?: string
+    private readonly sessionsRoot?: string,
+    /** Where the current publication is read, when it differs from the base roots. */
+    private readonly published?: PublishedRoots
   ) {}
 
   /** Getter pour accéder au contentRoot (utile pour slug change detection) */
   get contentRootPath(): string {
     return this.contentRoot;
+  }
+
+  /** Content root of the publication served now. */
+  get publishedContentRoot(): string {
+    return this.published?.contentRoot() ?? this.contentRoot;
   }
 
   private normalizeRoute(route: string | undefined): string | undefined {
@@ -155,6 +162,11 @@ export class StagingManager {
       keepStaging?: boolean;
       baseRevision?: string;
       unchangedAssetHashes?: readonly string[];
+      /**
+       * Revision being built: the promotion writes there instead of the base roots, and keeps no
+       * intent, the revision store owning the replay.
+       */
+      target?: { contentRoot: string; assetsRoot: string };
       /** Refuses a promotion that removes more than `maxRatio` of the pages. 0: no check. */
       deletionGuard?: { maxRatio: number; emptyVault: boolean; allowed: boolean };
     }
@@ -176,10 +188,14 @@ export class StagingManager {
     const promotionStats = await this.promotionMutex.runExclusive(async () => {
       this.logger?.debug('Acquired promotion mutex, starting atomic promotion', { sessionId });
 
+      const target = options?.target;
+      const contentRoot = target?.contentRoot ?? this.contentRoot;
+      const assetsRoot = target?.assetsRoot ?? this.assetsRoot;
+
       // Step 1: Load manifests BEFORE any filesystem operations
-      const productionManifest = await this.loadManifestFromProduction();
+      const productionManifest = await this.loadManifestFromProduction(contentRoot);
       const stagingManifest = await this.loadManifestFromStaging(sessionId);
-      const previousIntent = await this.readPromotionIntent(sessionId);
+      const previousIntent = target ? null : await this.readPromotionIntent(sessionId);
 
       // Step 1.5: Refuse a session built on an older production. The replay of this session's
       // interrupted promotion is exempt: production then holds its base or its target revision.
@@ -315,26 +331,27 @@ export class StagingManager {
         ]),
       ].filter((route) => !finalRoutes.has(route));
       const intentPath = path.join(this.contentRoot, PROMOTION_INTENT_FILE);
-      await fs.mkdir(this.contentRoot, { recursive: true });
-      await writeFileAtomic(
-        intentPath,
-        JSON.stringify(
-          {
-            sessionId,
-            baseRevision,
-            targetRevision: contentRevision,
-            deletedRoutes,
-          } satisfies PromotionIntent,
-          null,
-          2
-        )
-      );
+      await fs.mkdir(contentRoot, { recursive: true });
+      if (!target)
+        await writeFileAtomic(
+          intentPath,
+          JSON.stringify(
+            {
+              sessionId,
+              baseRevision,
+              targetRevision: contentRevision,
+              deletedRoutes,
+            } satisfies PromotionIntent,
+            null,
+            2
+          )
+        );
 
       // Step 5: Copy staged content to production (new/updated files, not the staging manifest)
-      await this.copyDirContents(stagingContent, this.contentRoot);
+      await this.copyDirContents(stagingContent, contentRoot, true);
 
       // Step 6: Save final manifest to production (atomic: never a truncated manifest)
-      const finalManifestPath = path.join(this.contentRoot, '_manifest.json');
+      const finalManifestPath = path.join(contentRoot, '_manifest.json');
       await writeFileAtomic(
         finalManifestPath,
         JSON.stringify(
@@ -378,7 +395,7 @@ export class StagingManager {
           // NotesFileSystemStorage creates slug.html, not slug/index.html
           const routeSegments = route.split('/').filter(Boolean);
           const htmlPath = path.join(
-            this.contentRoot,
+            contentRoot,
             ...routeSegments.slice(0, -1),
             `${routeSegments[routeSegments.length - 1]}.html`
           );
@@ -403,7 +420,7 @@ export class StagingManager {
       const referencedAssetPaths = new Set<string>(
         finalManifest.assets?.map((asset) => asset.path) ?? []
       );
-      await this.synchronizeAssets(stagingAssets, referencedAssetPaths);
+      await this.synchronizeAssets(stagingAssets, referencedAssetPaths, assetsRoot);
 
       // Step 9: Without keepStaging the caller has no later step: nothing left for a replay.
       // With it, the intent stays until `releaseStaging`, so a stop before `completed` replays.
@@ -513,7 +530,7 @@ export class StagingManager {
     }
   }
 
-  private async copyDirContents(src: string, dest: string) {
+  private async copyDirContents(src: string, dest: string, skipRootManifest = false) {
     await fs.mkdir(dest, { recursive: true });
     const entries = await fs.readdir(src, { withFileTypes: true });
     for (const entry of entries) {
@@ -523,7 +540,7 @@ export class StagingManager {
       }
       // The production manifest is written after the copy, from the merge: copying the staging
       // one would replace the old manifest by a partial one before the new one is ready.
-      if (entry.name === '_manifest.json' && dest === this.contentRoot) {
+      if (entry.name === '_manifest.json' && skipRootManifest) {
         continue;
       }
       const from = path.join(src, entry.name);
@@ -531,7 +548,7 @@ export class StagingManager {
       if (entry.isDirectory()) {
         await this.copyDirContents(from, to);
       } else if (entry.isFile()) {
-        await fs.copyFile(from, to);
+        await copyFileAtomic(from, to);
       }
     }
   }
@@ -563,8 +580,10 @@ export class StagingManager {
    * Loads manifest from production content root
    * Used for inter-publication note deduplication and manifest merge
    */
-  private async loadManifestFromProduction(): Promise<Manifest | null> {
-    const manifestPath = path.join(this.contentRoot, '_manifest.json');
+  private async loadManifestFromProduction(
+    contentRoot: string = this.publishedContentRoot
+  ): Promise<Manifest | null> {
+    const manifestPath = path.join(contentRoot, '_manifest.json');
     try {
       const raw = await fs.readFile(manifestPath, 'utf8');
       const parsed = readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as {
@@ -683,7 +702,8 @@ export class StagingManager {
    */
   private async synchronizeAssets(
     stagingAssets: string,
-    referencedAssetPaths: Set<string>
+    referencedAssetPaths: Set<string>,
+    assetsRoot: string = this.assetsRoot
   ): Promise<void> {
     const stats = {
       copied: 0,
@@ -692,11 +712,7 @@ export class StagingManager {
     };
 
     // Get list of assets currently in production
-    const productionAssetsList = await this.listAllFiles(
-      this.assetsRoot,
-      ['.staging'],
-      [REVISIONS_DIR]
-    );
+    const productionAssetsList = await this.listAllFiles(assetsRoot, ['.staging'], [REVISIONS_DIR]);
     const productionAssets = new Set(productionAssetsList);
 
     // Get list of assets in staging
@@ -705,9 +721,9 @@ export class StagingManager {
     // Copy new assets from staging to production
     for (const relativePath of stagingAssetsList) {
       const from = path.join(stagingAssets, relativePath);
-      const to = path.join(this.assetsRoot, relativePath);
+      const to = path.join(assetsRoot, relativePath);
       await fs.mkdir(path.dirname(to), { recursive: true });
-      await fs.copyFile(from, to);
+      await copyFileAtomic(from, to);
       stats.copied++;
     }
 
@@ -723,7 +739,7 @@ export class StagingManager {
       }
 
       // Delete obsolete asset
-      const assetPath = path.join(this.assetsRoot, relativePath);
+      const assetPath = path.join(assetsRoot, relativePath);
       await fs.rm(assetPath, { force: true });
       stats.deleted++;
 

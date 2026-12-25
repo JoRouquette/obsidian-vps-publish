@@ -686,7 +686,7 @@ export class SessionFinalizerService {
       return;
     }
     try {
-      const productionRoot = this.stagingManager.contentRootPath;
+      const productionRoot = this.stagingManager.publishedContentRoot;
       const segmentsOf = (page: ManifestPage): string[] => {
         const route = page.route.replace(/^\/+|\/+$/g, '');
         const segments = route ? route.split('/') : [page.slug.value];

@@ -103,6 +103,9 @@ describe('SessionFinalizationJobService - finalization outcome', () => {
       releaseStaging: jest.fn().mockResolvedValue(undefined),
       readPromotionIntent: jest.fn().mockResolvedValue({ targetRevision: REVISION }),
       contentRootPath: contentRoot,
+      get publishedContentRoot() {
+        return (this as unknown as { contentRootPath: string }).contentRootPath;
+      },
       contentStagingPath: jest.fn((id: string) => path.join(contentRoot, '.staging', id)),
     } as unknown as StagingManager;
     const logger = {
