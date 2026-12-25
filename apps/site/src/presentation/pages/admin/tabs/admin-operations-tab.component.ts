@@ -166,11 +166,15 @@ import {
         <mat-card class="panel">
           <div class="panel-head">
             <div>
-              <p class="panel-kicker">Retour arriere</p>
-              <h2>Revisions publiees</h2>
+              <p class="panel-kicker">Retour arrière</p>
+              <h2>Révisions publiées</h2>
             </div>
             <span class="badge">{{ snapshot().revisions?.length }}</span>
           </div>
+
+          @if (snapshot().revisions?.length === 1) {
+            <p>Aucune version antérieure conservée : le retour arrière est impossible.</p>
+          }
 
           <div class="history-list">
             @for (item of snapshot().revisions; track item.revision) {
@@ -187,8 +191,9 @@ import {
                     type="button"
                     (click)="onRollback()(item.revision)"
                     [disabled]="actionLoading()"
+                    [attr.aria-label]="'Revenir à la version du ' + formatDate(item.createdAt)"
                   >
-                    Revenir a cette version
+                    Revenir à cette version
                   </button>
                 }
               </article>

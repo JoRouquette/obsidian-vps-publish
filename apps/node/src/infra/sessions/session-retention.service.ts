@@ -14,6 +14,8 @@ export type SessionRetentionDependencies = {
     delete(sessionId: string): Promise<void>;
   };
   abortSessionHandler: Pick<AbortSessionHandler, 'handle'>;
+  /** Publication intent of a session, dropped with it. */
+  removeIntent?: (sessionId: string) => void;
   stagingManager: Pick<StagingManager, 'discardSession'>;
   locks: KeyedMutex;
   logger?: LoggerPort;
@@ -129,6 +131,7 @@ export class SessionRetentionService {
     // Staging first: if it fails, the session stays active and is retried on a later sweep.
     await this.deps.stagingManager.discardSession(sessionId);
     await this.deps.abortSessionHandler.handle({ sessionId });
+    this.deps.removeIntent?.(sessionId);
 
     this.logger?.info('Abandoned session purged and aborted', {
       sessionId,
@@ -145,6 +148,7 @@ export class SessionRetentionService {
     // Session file last: if the folders cannot be discarded, a later sweep finds it again.
     await this.deps.stagingManager.discardSession(sessionId);
     await this.deps.sessionRepository.delete(sessionId);
+    this.deps.removeIntent?.(sessionId);
 
     this.logger?.info('Closed session deleted', {
       sessionId,

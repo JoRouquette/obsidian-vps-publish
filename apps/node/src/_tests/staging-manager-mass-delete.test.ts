@@ -63,17 +63,29 @@ describe('StagingManager - mass deletion guard', () => {
     );
   });
 
-  // Known limit: a publication that sends no note stages no manifest. It must keep failing
-  // without touching production until the asset, index and link steps can handle that case.
-  it('leaves production untouched when a publication sends no note', async () => {
-    const before = await fs.readFile(path.join(contentRoot, '_manifest.json'), 'utf8');
+  // A publication that only removes notes sends none, so it stages no manifest.
+  const promoteWithoutNote = async (keptRoutes: string[]) => {
+    await fs.rm(stagingManager.contentStagingPath(sessionId), { recursive: true, force: true });
+    return stagingManager.promoteSession(sessionId, keptRoutes, undefined, undefined, undefined, {
+      allowEmptyStaging: true,
+      deletionGuard: { maxRatio: 0.5, emptyVault: false, allowed: false },
+    });
+  };
+
+  it('removes the pages of a publication that sends no note', async () => {
+    await promoteWithoutNote(['/notes/a', '/notes/b', '/notes/c']);
+
+    expect(await promotedRoutes()).toEqual(['/notes/a', '/notes/b', '/notes/c']);
+  });
+
+  it('keeps the guard on a publication that sends no note', async () => {
+    await expect(promoteWithoutNote(['/notes/a'])).rejects.toThrow(/^MASS_DELETE_BLOCKED: 3 of 4/);
+  });
+
+  it('still refuses a missing staging manifest without a list of vault notes', async () => {
     await fs.rm(stagingManager.contentStagingPath(sessionId), { recursive: true, force: true });
 
-    await expect(promote(['/notes/a'])).rejects.toThrow(/Staging manifest not found/);
-
-    await expect(fs.readFile(path.join(contentRoot, '_manifest.json'), 'utf8')).resolves.toBe(
-      before
-    );
+    await expect(promote(['/notes/a', '/notes/b'])).rejects.toThrow(/Staging manifest not found/);
   });
 
   it('promotes the same publication once confirmed', async () => {

@@ -65,18 +65,18 @@ export class ValidateLinksService {
       try {
         const originalHtml = await fs.readFile(htmlPath, 'utf-8');
         const currentRoutePath = this.deriveCurrentRoutePath(contentRoot, htmlPath);
+        const unresolved = new Set<string>();
         const fixedHtml = this.validateLinksInHtml(
           originalHtml,
           manifest.pages,
           currentRoutePath,
           log,
-          (manifest as { folderDisplayNames?: Record<string, string> }).folderDisplayNames
+          (manifest as { folderDisplayNames?: Record<string, string> }).folderDisplayNames,
+          unresolved
         );
 
-        if (onUnresolved) {
-          for (const target of this.findUnresolvedTargets(fixedHtml)) {
-            onUnresolved({ page: currentRoutePath, target });
-          }
+        for (const target of unresolved) {
+          onUnresolved?.({ page: currentRoutePath, target });
         }
 
         // Only write if content changed
@@ -128,17 +128,6 @@ export class ValidateLinksService {
     return { filesProcessed, linksFixed, filesModified };
   }
 
-  /** Targets of the links of one page that lead nowhere, each listed once. */
-  private findUnresolvedTargets(html: string): string[] {
-    if (!html.includes('wikilink-unresolved')) return [];
-    const $ = cheerio.load(html);
-    const targets = $('.wikilink-unresolved, .fm-wikilink-unresolved')
-      .toArray()
-      .map((el) => ($(el).attr('data-wikilink') ?? $(el).text()).trim())
-      .filter(Boolean);
-    return [...new Set(targets)];
-  }
-
   /**
    * Validate links within a single HTML document.
    *
@@ -151,7 +140,9 @@ export class ValidateLinksService {
     pages: ManifestPage[],
     currentRoutePath: string,
     log?: LoggerPort,
-    folderDisplayNames?: Record<string, string>
+    folderDisplayNames?: Record<string, string>,
+    /** Filled with the targets of the links that lead nowhere, each listed once. */
+    unresolved?: Set<string>
   ): string {
     const $ = cheerio.load(html);
     let linksProcessed = 0;
@@ -342,6 +333,11 @@ export class ValidateLinksService {
 
       $el.replaceWith($anchor);
       linksTransformed++;
+    });
+
+    $('.wikilink-unresolved, .fm-wikilink-unresolved').each((_, el) => {
+      const target = ($(el).attr('data-wikilink') ?? $(el).text()).trim();
+      if (target) unresolved?.add(target);
     });
 
     if (linksTransformed > 0) {

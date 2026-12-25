@@ -103,7 +103,10 @@ describe('Publication in revisions', () => {
       undefined,
       undefined
     );
-    const finishSession = new FinishSessionHandler(sessionRepository);
+    // As in app.ts: without an id generator a refused publication cannot be confirmed.
+    const finishSession = new FinishSessionHandler(sessionRepository, undefined, {
+      generateId: randomUUID,
+    });
     const finalizer = new SessionFinalizerService(
       notesStorage,
       stagingManager,
@@ -119,10 +122,13 @@ describe('Publication in revisions', () => {
       sessionRepository,
       silentLogger,
       1,
-      { revisions }
+      { revisions, maxDeleteRatio: 0.5 }
     );
 
-    const start = async (text: string) => {
+    const start = async (
+      text: string,
+      finish: { vaultPaths?: string[]; allowMassDelete?: boolean } = {}
+    ) => {
       const notes = [note(text.replace(/\W+/g, '-'), 'Alpha', text)];
       const started = await createSession.handle({
         notesPlanned: 1,
@@ -140,6 +146,7 @@ describe('Publication in revisions', () => {
         notesProcessed: 1,
         assetsProcessed: 0,
         vaultPaths: ['Vault/Blog/Alpha.md'],
+        ...finish,
       });
       return jobs.queueFinalization(started.sessionId);
     };
@@ -148,7 +155,7 @@ describe('Publication in revisions', () => {
       expect(job?.error).toBeUndefined();
       expect(job?.status).toBe('completed');
     };
-    return { revisions, jobs, start, publish };
+    return { revisions, jobs, start, publish, finishSession };
   };
 
   const served = async (revisions: RevisionStore): Promise<string> => {
@@ -194,6 +201,80 @@ describe('Publication in revisions', () => {
     expect(await served(revisions)).toContain('First text');
     expect(await served(revisions)).not.toContain('Second text');
     expect(boot().revisions.currentRevision()).toBe(first);
+  }, 120_000);
+
+  const snapshot = async (dir: string): Promise<Record<string, string>> => {
+    const files: Record<string, string> = {};
+    for (const entry of await fs.readdir(dir, { withFileTypes: true, recursive: true })) {
+      if (!entry.isFile()) continue;
+      const full = path.join(entry.parentPath, entry.name);
+      files[path.relative(dir, full)] = await fs.readFile(full, 'utf8');
+    }
+    return files;
+  };
+
+  it('leaves an older revision untouched and writes the backlinks in the new one', async () => {
+    const { revisions, publish } = boot();
+    await publish('First text');
+    const first = revisions.revisionRoots(revisions.currentRevision()!);
+    await fs.writeFile(path.join(first.assetsRoot, 'image.png'), 'png');
+    const before = await snapshot(first.contentRoot);
+
+    await publish('Second text');
+
+    expect(await snapshot(first.contentRoot)).toEqual(before);
+    expect(await snapshot(first.assetsRoot)).toEqual({ 'image.png': 'png' });
+    expect(await fs.readdir(revisions.contentRoot())).toContain('_backlinks.json');
+  }, 120_000);
+
+  it('asks for a confirmation before emptying the site, then publishes the same session', async () => {
+    const { publish, start, jobs, revisions, finishSession } = boot();
+    await publish('Kept text');
+    const current = revisions.currentRevision();
+    const jobId = await start('Ignored', { vaultPaths: [] });
+
+    await expect(jobs.waitForJob(jobId, 60_000)).rejects.toThrow(
+      'the list of vault notes is empty'
+    );
+    expect(revisions.currentRevision()).toBe(current);
+
+    const { sessionId } = jobs.getJobStatus(jobId)!;
+    const confirmed = await finishSession.handle({
+      sessionId,
+      notesProcessed: 1,
+      assetsProcessed: 0,
+      vaultPaths: [],
+      allowMassDelete: true,
+    });
+    const retried = await jobs.queueFinalization(sessionId, confirmed.finalizationJobId);
+
+    expect((await jobs.waitForJob(retried, 60_000))?.status).toBe('completed');
+    expect(revisions.currentRevision()).not.toBe(current);
+  }, 120_000);
+
+  it('does not publish again what a rollback cancelled', async () => {
+    const before = boot();
+    await before.publish('Old text');
+    let reached!: () => void;
+    const stopped = new Promise<void>((resolve) => (reached = resolve));
+    jest
+      .spyOn(before.revisions as unknown as { switchPointer: () => void }, 'switchPointer')
+      .mockImplementation(() => (reached(), new Promise(() => undefined)));
+    jest.spyOn(before.revisions, 'publish').mockImplementation(async () => {
+      reached();
+      return new Promise<never>(() => undefined);
+    });
+    const jobId = await before.start('New text');
+    await stopped;
+    jest.restoreAllMocks();
+
+    const after = boot();
+    after.revisions.rollback(after.revisions.currentRevision()!);
+    expect(await after.jobs.resumeInterruptedFinalizations()).toBe(1);
+    await expect(after.jobs.waitForJob(jobId, 60_000)).rejects.toThrow();
+
+    expect(await served(after.revisions)).toContain('Old text');
+    expect(after.revisions.list()).toHaveLength(1);
   }, 120_000);
 
   it('lists, shows and serves again a revision through the admin routes', async () => {

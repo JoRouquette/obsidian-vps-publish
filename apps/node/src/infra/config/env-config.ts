@@ -5,6 +5,8 @@ import path from 'node:path';
 import type { LoggerPort } from '@core-domain';
 
 /** Client id recorded for the single `API_KEY`. */
+/** Admin tokens revoked at logout, kept in the sessions folder. A purge spares it. */
+export const ADMIN_REVOKED_TOKENS_FILE = '_admin-revoked-tokens.json';
 export const DEFAULT_API_CLIENT_ID = 'default';
 
 /** One entry of `API_KEYS`: `hash` is the sha256 hex (lowercase) of the client key. */
@@ -68,6 +70,10 @@ export class EnvConfig {
   /** Single publication key, client id `default`. Empty when only `API_KEYS` is configured. */
   static apiKey(): string {
     const key = this.norm(process.env.API_KEY);
+    // The key shipped in the examples is public: it would let anyone publish and purge.
+    if (/^(CHANGE_ME|REMPLACER)/i.test(key)) {
+      throw new Error('API_KEY still holds the example value: set your own key');
+    }
     if (key) return key;
     if (this.apiKeys().length > 0) return '';
 
@@ -114,6 +120,10 @@ export class EnvConfig {
       if (ids.has(id)) throw new Error(`API_KEYS: duplicated id "${id}"`);
       if (!/^[0-9a-f]{64}$/.test(hash)) {
         throw new Error(`API_KEYS: the hash of "${id}" must be the sha256 hex of the key`);
+      }
+      // What `sha256sum` gives for an unset variable: no request could ever match it.
+      if (hash === createHash('sha256').update('').digest('hex')) {
+        throw new Error(`API_KEYS: the hash of "${id}" is the one of an empty key`);
       }
       if (hashes.has(hash)) {
         throw new Error(`API_KEYS: the key of "${id}" is already used by API_KEY or another entry`);
@@ -213,7 +223,7 @@ export class EnvConfig {
   static adminRevokedTokensFile(): string {
     return this.resolvePath(
       process.env.ADMIN_REVOKED_TOKENS_FILE,
-      path.join(this.sessionsRoot(), '_admin-revoked-tokens.json')
+      path.join(this.sessionsRoot(), ADMIN_REVOKED_TOKENS_FILE)
     );
   }
 
@@ -342,7 +352,10 @@ export class EnvConfig {
   static publishMaxDeleteRatio(): number {
     const raw = this.norm(process.env.PUBLISH_MAX_DELETE_RATIO);
     const val = Number(raw);
-    return raw !== '' && Number.isFinite(val) && val >= 0 && val <= 1 ? val : 0.5;
+    if (raw === '') return 0.5;
+    if (Number.isFinite(val) && val >= 0 && val <= 1) return val;
+    process.emitWarning(`PUBLISH_MAX_DELETE_RATIO "${raw}" is not between 0 and 1: 0.5 is used`);
+    return 0.5;
   }
 
   /**

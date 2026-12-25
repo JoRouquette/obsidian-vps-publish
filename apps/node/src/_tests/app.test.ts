@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import express from 'express';
@@ -143,6 +144,16 @@ describe('createApp', () => {
         await fs.mkdir(target, { recursive: true });
         await fs.writeFile(path.join(target, 'hidden.txt'), 'hidden');
       }
+      await fs.writeFile(path.join(EnvConfig.assetsRoot(), 'witness.txt'), 'witness');
+    });
+
+    // Without it, a static handler that serves nothing would pass the cases below.
+    it('serves a regular file', async () => {
+      const { app } = createApp();
+
+      const res = await request(app).get('/assets/witness.txt');
+
+      expect(res.text).toBe('witness');
     });
 
     it.each([
@@ -423,6 +434,65 @@ describe('createApp', () => {
 
       expect(token.length).toBeGreaterThan(0);
       expect(res.status).not.toBe(401);
+    });
+
+    describe('with revisions enabled', () => {
+      let root: string;
+      const previousRoots = {
+        content: (EnvConfig.contentRoot as jest.Mock).getMockImplementation(),
+        assets: (EnvConfig.assetsRoot as jest.Mock).getMockImplementation(),
+      };
+
+      beforeEach(async () => {
+        root = await fs.mkdtemp(path.join(os.tmpdir(), 'app-revisions-'));
+        const content = path.join(root, 'content');
+        await fs.mkdir(path.join(content, '.hidden'), { recursive: true });
+        await fs.writeFile(path.join(content, 'page.html'), '<p>page</p>');
+        await fs.writeFile(path.join(content, '_manifest.json'), '{"pages":[]}');
+        await fs.writeFile(path.join(content, '.hidden', 'note.json'), '{"hidden":true}');
+        (EnvConfig.revisionsEnabled as jest.Mock).mockReturnValue(true);
+        (EnvConfig.contentRoot as jest.Mock).mockReturnValue(content);
+        (EnvConfig.assetsRoot as jest.Mock).mockReturnValue(path.join(root, 'assets'));
+      });
+
+      afterEach(async () => {
+        (EnvConfig.revisionsEnabled as jest.Mock).mockReturnValue(false);
+        (EnvConfig.contentRoot as jest.Mock).mockImplementation(previousRoots.content!);
+        (EnvConfig.assetsRoot as jest.Mock).mockImplementation(previousRoots.assets!);
+        await fs.rm(root, { recursive: true, force: true });
+      });
+
+      it('serves the current revision on the public route', async () => {
+        const { app } = createApp();
+
+        const res = await request(app).get('/content/page.html');
+
+        expect(res.status).toBe(200);
+        expect(res.text).toBe('<p>page</p>');
+      });
+
+      it('shows a revision only to the administrator, sandboxed and never cached', async () => {
+        const { app } = createApp();
+        expect((await request(app).get('/admin-api/revisions')).status).toBe(401);
+        const cookie = await login(app);
+
+        const list = await request(app).get('/admin-api/revisions').set('Cookie', cookie);
+        expect(list.body.revisions).toHaveLength(1);
+        const revision = `/admin-api/revisions/${list.body.revisions[0].revision}`;
+        const anonymous = await request(app).get(`${revision}/content/page.html`);
+        const page = await request(app).get(`${revision}/content/page.html`).set('Cookie', cookie);
+        const hidden = await request(app)
+          .get(`${revision}/content/.hidden/note.json`)
+          .set('Cookie', cookie);
+        const rollback = await request(app).post(`${revision}/rollback`).set('Cookie', cookie);
+
+        expect(anonymous.status).toBe(401);
+        expect(page.status).toBe(200);
+        expect(page.headers['content-security-policy']).toContain('sandbox');
+        expect(page.headers['cache-control']).toBe('no-store');
+        expect(hidden.text).not.toContain('"hidden":true');
+        expect(rollback.status).toBe(403);
+      });
     });
 
     describe('with a configured session secret', () => {

@@ -1,7 +1,10 @@
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+import { RevisionStore } from '../infra/filesystem/revision-store';
 
 const SCRIPT = path.resolve(__dirname, '../../../../scripts/backup.mjs');
 
@@ -96,6 +99,71 @@ describe('scripts/backup.mjs', () => {
     expect(await read('new/sessions/abc.json')).toBe('{"id":"abc"}');
     expect(await read('new/config/compose.yml')).toBe('services: {}');
     expect(await exists('new/assets/empty')).toBe(true);
+  });
+
+  it('verifies a backup without restoring it, and reports an altered file', async () => {
+    backup();
+    const from = await latestBackup();
+
+    expect(run('verify', '--from', from).status).toBe(0);
+    await fs.writeFile(path.join(from, 'assets/image.png'), 'altered', 'utf8');
+    const result = run('verify', '--from', from);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Corrupted file in the backup: assets/image.png');
+    expect(await exists('new')).toBe(false);
+  });
+
+  // The script cannot import the server code: this is what keeps their two layouts together.
+  it('restores a store the server wrote into one the server serves', async () => {
+    const storeAt = (base: string, enabled = true): RevisionStore => {
+      const revisions = new RevisionStore(
+        { contentRoot: () => at(base, 'content'), assetsRoot: () => at(base, 'assets') },
+        { enabled, keep: 3 }
+      );
+      revisions.initialize(randomUUID);
+      return revisions;
+    };
+    const served = storeAt('live').currentRevision();
+
+    expect(backup().status).toBe(0);
+    expect(restore(await latestBackup()).stderr).toBe('');
+    const restored = storeAt('new');
+
+    expect(restored.currentRevision()).toBe(served);
+    expect(await fs.readFile(path.join(restored.contentRoot(), 'folder/page.html'), 'utf8')).toBe(
+      '<p>Page</p>'
+    );
+    expect(await fs.readFile(path.join(restored.assetsRoot(), 'image.png'), 'utf8')).toBe('png');
+  });
+
+  it('refuses to back up a served revision that is missing from a volume', async () => {
+    const served = '11111111-1111-4111-8111-111111111111';
+    await write(
+      'live/content/.revisions/current.json',
+      JSON.stringify({ state: 'active', revision: served })
+    );
+    await write(`live/content/.revisions/${served}.meta.json`, '{}');
+    await write(`live/content/.revisions/${served}/page.html`, 'page');
+
+    const result = backup();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('The served revision is missing from --assets');
+  });
+
+  it('backs up an emptied site only when told to', async () => {
+    await fs.rm(at('live/content'), { recursive: true, force: true });
+    await fs.mkdir(at('live/content'), { recursive: true });
+
+    expect(backup().stderr).toContain('Nothing to back up in --content');
+    const allowed = run(
+      'backup',
+      ...['--content', at('live/content'), '--assets', at('live/assets')],
+      ...['--sessions', at('live/sessions'), '--out', at('backups'), '--allow-empty', 'yes']
+    );
+
+    expect(allowed.status).toBe(0);
   });
 
   it('restores nothing from a corrupted backup', async () => {

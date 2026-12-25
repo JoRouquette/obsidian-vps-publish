@@ -95,6 +95,8 @@ export class SessionFinalizerService {
 
     if (rawNotes.length === 0) {
       log.warn('No raw notes found for session; skipping rebuild');
+      // A publication may only remove pages: those it keeps must lose their links to them.
+      await this.revalidateKeptPages(sessionId, reportPhase, reportBrokenLink, log);
       return undefined;
     }
 
@@ -387,6 +389,35 @@ export class SessionFinalizerService {
     log.debug('Session rebuild complete');
 
     return customIndexesHtml;
+  }
+
+  private async revalidateKeptPages(
+    sessionId: string,
+    reportPhase: FinalizationPhaseReporter | undefined,
+    reportBrokenLink: ((link: BrokenLink) => void) | undefined,
+    log: LoggerPort
+  ): Promise<void> {
+    const session = await this.sessionRepository.findById(sessionId);
+    if (!session?.vaultPaths) return;
+
+    reportPhase?.('validating_links');
+    const contentRoot = this.stagingManager.contentStagingPath(sessionId);
+    await fs.mkdir(contentRoot, { recursive: true });
+    const keptProductionPages = await this.stagingManager.loadProductionPages(session.vaultPaths);
+    await this.stageSkippedPagesWithStaleLinks({
+      contentRoot,
+      baseRevision: session.baseRevision,
+      stagedPages: [],
+      keptProductionPages,
+      linkTargetPages: keptProductionPages,
+      folderDisplayNames: session.folderDisplayNames,
+      log,
+    });
+    await new ValidateLinksService(this.logger).validateAllLinks(
+      contentRoot,
+      { pages: keptProductionPages },
+      reportBrokenLink
+    );
   }
 
   /**

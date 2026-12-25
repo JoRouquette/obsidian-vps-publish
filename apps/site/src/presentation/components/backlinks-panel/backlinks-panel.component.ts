@@ -18,6 +18,11 @@ import { BACKLINKS_REPOSITORY } from '../../../domain/ports/tokens';
 
 const MAX_GRAPH_NODES = 40;
 const RING_RADIUS = [0, 90, 160];
+const MAX_LABEL = 22;
+
+function shorten(title: string): string {
+  return title.length > MAX_LABEL ? `${title.slice(0, MAX_LABEL - 1)}…` : title;
+}
 
 /** Pages linking to the current one, and a small graph around it. Nothing is loaded until opened. */
 @Component({
@@ -58,7 +63,11 @@ export class BacklinksPanelComponent {
   readonly graph = computed(() => {
     const data = this.data();
     if (!data) return null;
-    const { nodes, edges } = buildLocalGraph(data, this.route(), this.depth(), MAX_GRAPH_NODES);
+    // One node more than shown tells whether anything was left out.
+    let graph = buildLocalGraph(data, this.route(), this.depth(), MAX_GRAPH_NODES + 1);
+    const truncated = graph.nodes.length > MAX_GRAPH_NODES;
+    if (truncated) graph = buildLocalGraph(data, this.route(), this.depth(), MAX_GRAPH_NODES);
+    const { nodes, edges } = graph;
     if (nodes.length < 2) return null;
 
     const placed = new Map(
@@ -71,6 +80,7 @@ export class BacklinksPanelComponent {
           {
             ...node,
             title: this.title(node.route),
+            label: shorten(this.title(node.route)),
             x: Math.round(radius * Math.cos(angle)),
             y: Math.round(radius * Math.sin(angle)),
           },
@@ -78,6 +88,7 @@ export class BacklinksPanelComponent {
       })
     );
     return {
+      truncated,
       nodes: [...placed.values()],
       edges: edges.map(({ from, to }) => ({
         key: `${from} ${to}`,
@@ -88,9 +99,10 @@ export class BacklinksPanelComponent {
   });
 
   constructor() {
-    // Another page: load again if the panel stays open, the publication may have changed.
+    // Another page or a new publication: load again if the panel stays open.
     effect(() => {
       this.route();
+      this.catalog.manifest();
       if (untracked(this.open)) void this.load();
     });
   }
@@ -100,7 +112,7 @@ export class BacklinksPanelComponent {
     if (this.open()) void this.load();
   }
 
-  private async load(): Promise<void> {
+  async load(): Promise<void> {
     const request = ++this.request;
     this.failed.set(false);
     this.missing.set(false);

@@ -9,10 +9,14 @@ import { isIndexPage, resolvePageHtmlPath } from './page-html.util';
 export const BACKLINKS_FILE = '_backlinks.json';
 
 /** Internal links of the rendered HTML: the validation pass has already made them canonical. */
-const INTERNAL_HREF = /<a\b[^>]*?\shref="(\/[^"#?]*)/gi;
+// Quoted values are skipped whole: a heading such as `A -> B` puts a raw `>` in an attribute.
+const INTERNAL_HREF = /<a\b(?:[^>"']|"[^"]*"|'[^']*')*?\shref="(\/[^"#?]*)/gi;
 
 /** The page lists generated around a custom index are navigation, not references. */
-const GENERATED_LINK = /<a class="index-link"[^>]*>/g;
+const GENERATED_LINK = /<a class="index-link"(?:[^>"']|"[^"]*"|'[^']*')*>/g;
+
+// Pages read at once.
+const READ_BATCH = 16;
 
 /**
  * Writes, for every published page, the pages that link to it. It reads every page on each build:
@@ -24,34 +28,42 @@ export class BacklinksIndexer {
     private readonly logger?: LoggerPort
   ) {}
 
-  /** A limit of 0 disables the feature and removes the file of a previous publication. */
-  async build(manifest: Manifest, maxPerPage: number, contentRevision?: string): Promise<void> {
+  /**
+   * Returns the number of pages that could not be read, so their links are missing. A limit of 0
+   * disables the feature and removes the file of a previous publication.
+   */
+  async build(manifest: Manifest, maxPerPage: number, contentRevision?: string): Promise<number> {
     const target = path.join(this.contentRoot, BACKLINKS_FILE);
     if (maxPerPage <= 0) {
       await fs.rm(target, { force: true });
-      return;
+      return 0;
     }
 
     const routes = new Set(manifest.pages.map((page) => page.route));
     const sources = new Map<string, Set<string>>();
 
-    for (const page of manifest.pages) {
-      // Index pages list every page of their folder: that is navigation, not a reference.
-      if (isIndexPage(page) && !page.isCustomIndex) continue;
-
-      let html: string;
+    // Index pages list every page of their folder: that is navigation, not a reference.
+    const linkingPages = manifest.pages.filter((page) => !isIndexPage(page) || page.isCustomIndex);
+    let unread = 0;
+    const read = async (route: string): Promise<[string, string]> => {
       try {
-        html = await fs.readFile(resolvePageHtmlPath(this.contentRoot, page.route), 'utf8');
+        return [route, await fs.readFile(resolvePageHtmlPath(this.contentRoot, route), 'utf8')];
       } catch (error) {
-        this.logger?.warn?.('Failed to read page links', { route: page.route, error });
-        continue;
+        unread += 1;
+        this.logger?.warn?.('Failed to read page links', { route, error });
+        return [route, ''];
       }
+    };
 
-      for (const [, href] of html.replace(GENERATED_LINK, '').matchAll(INTERNAL_HREF)) {
-        const route = this.toRoute(href);
-        if (route === page.route || !routes.has(route)) continue;
-        const linking = sources.get(route) ?? new Set<string>();
-        sources.set(route, linking.add(page.route));
+    for (let start = 0; start < linkingPages.length; start += READ_BATCH) {
+      const batch = linkingPages.slice(start, start + READ_BATCH);
+      for (const [source, html] of await Promise.all(batch.map((page) => read(page.route)))) {
+        for (const [, href] of html.replace(GENERATED_LINK, '').matchAll(INTERNAL_HREF)) {
+          const route = this.toRoute(href);
+          if (route === source || !routes.has(route)) continue;
+          const linking = sources.get(route) ?? new Set<string>();
+          sources.set(route, linking.add(source));
+        }
       }
     }
 
@@ -66,6 +78,7 @@ export class BacklinksIndexer {
 
     const index: ContentBacklinks = { contentRevision, pages };
     await writeFileAtomic(target, JSON.stringify(index));
+    return unread;
   }
 
   private toRoute(href: string): string {

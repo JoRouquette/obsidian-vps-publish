@@ -23,8 +23,7 @@ export interface AdminSessionKeyInput {
  * password still invalidates every token issued before.
  *
  * Without a usable secret (unset, shorter than 32 characters or a CHANGE_ME
- * placeholder) a random one is generated at startup, so tokens do not survive a restart. That matches the in-memory revocation list, which
- * does not either.
+ * placeholder) a random one is generated at startup, so tokens do not survive a restart.
  */
 export function deriveAdminSessionKey(input: AdminSessionKeyInput, logger?: LoggerPort): Buffer {
   const { usernameHash, passwordHash } = input;

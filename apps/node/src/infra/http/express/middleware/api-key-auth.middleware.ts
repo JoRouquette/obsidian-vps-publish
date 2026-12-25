@@ -52,7 +52,6 @@ export function createApiKeyAuthMiddleware(
     const logMeta = {
       method: req.method,
       path: req.path,
-      gotLen: got.length,
       requestId: req.headers['x-request-id'],
     };
 

@@ -84,6 +84,7 @@ class LRUCache<K, V> {
 
 export class SSRCacheMiddleware {
   private readonly cache: LRUCache<string, CacheEntry>;
+  private generation = 0;
   private currentBuildId: string = '';
   private buildIdCheckedAt: number = 0;
   private readonly BUILD_ID_CHECK_INTERVAL_MS = 30000; // Check every 30s
@@ -247,6 +248,7 @@ export class SSRCacheMiddleware {
 
       // Cache miss - perform SSR
       const renderStart = process.hrtime.bigint();
+      const generation = this.generation;
       try {
         const html = await renderFn(req);
         const renderDuration = Number(process.hrtime.bigint() - renderStart) / 1e6;
@@ -255,13 +257,7 @@ export class SSRCacheMiddleware {
 
         const etag = this.generateEtag(html);
 
-        // Store in cache
-        this.cache.set(cacheKey, {
-          html,
-          etag,
-          createdAt: Date.now(),
-          buildId: this.currentBuildId,
-        });
+        this.store(cacheKey, html, etag, generation);
 
         const totalDuration = Number(process.hrtime.bigint() - startTime) / 1e6;
         serverTimings.push(`total;dur=${totalDuration.toFixed(1)}`);
@@ -301,17 +297,13 @@ export class SSRCacheMiddleware {
     renderFn: (req: Request) => Promise<string>
   ): void {
     // Fire and forget
+    const generation = this.generation;
     void (async () => {
       try {
         const html = await renderFn(req);
         const etag = this.generateEtag(html);
 
-        this.cache.set(cacheKey, {
-          html,
-          etag,
-          createdAt: Date.now(),
-          buildId: this.currentBuildId,
-        });
+        this.store(cacheKey, html, etag, generation);
 
         this.logger?.debug('SSR cache revalidated in background', { url: cacheKey });
       } catch (error) {
@@ -321,6 +313,12 @@ export class SSRCacheMiddleware {
         });
       }
     })();
+  }
+
+  /** Drops a render started before the last `clear()`: it shows the content cleared away. */
+  private store(cacheKey: string, html: string, etag: string, generation: number): void {
+    if (generation !== this.generation) return;
+    this.cache.set(cacheKey, { html, etag, createdAt: Date.now(), buildId: this.currentBuildId });
   }
 
   /**
@@ -338,6 +336,7 @@ export class SSRCacheMiddleware {
    * Manually clear the cache.
    */
   clear(): void {
+    this.generation += 1;
     this.cache.clear();
     this.logger?.info('SSR cache manually cleared');
   }

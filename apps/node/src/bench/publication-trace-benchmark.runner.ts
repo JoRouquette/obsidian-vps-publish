@@ -835,7 +835,8 @@ async function createBenchmarkEnvironment(logger: LoggerPort): Promise<Benchmark
     ),
     manifestStorage,
     cleanup: async () => {
-      await fs.rm(tempDir, { recursive: true, force: true });
+      // The finalization job may still be writing: retry instead of failing on ENOTEMPTY.
+      await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },
   };
 }

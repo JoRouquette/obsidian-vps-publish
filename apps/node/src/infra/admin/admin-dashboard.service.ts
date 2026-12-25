@@ -14,9 +14,10 @@ import { EnvConfig } from '../config/env-config';
 import { type ContentVersionService } from '../content-version/content-version.service';
 import { FileSystemSessionRepository } from '../filesystem/file-system-session.repository';
 import { type ManifestFileSystem } from '../filesystem/manifest-file-system';
-import type { PublishedRoots } from '../filesystem/published-roots';
+import { type PublishedRoots, REVISIONS_DIR } from '../filesystem/published-roots';
 import type { BackpressureMiddleware } from '../http/express/middleware/backpressure.middleware';
 import type { PerformanceMonitoringMiddleware } from '../http/express/middleware/performance-monitoring.middleware';
+import { resolvePageHtmlPath } from '../search/page-html.util';
 import {
   type FinalizationJob,
   type FinalizationJobHistoryEntry,
@@ -680,6 +681,7 @@ export class AdminDashboardService {
     }
   }
 
+  /** Size of what is served and staged: the kept revisions are not counted. */
   private async getDirectorySize(rootPath: string): Promise<number> {
     try {
       const entries = await fs.readdir(rootPath, { withFileTypes: true });
@@ -687,7 +689,7 @@ export class AdminDashboardService {
         entries.map(async (entry) => {
           const fullPath = path.join(rootPath, entry.name);
           if (entry.isDirectory()) {
-            return this.getDirectorySize(fullPath);
+            return entry.name === REVISIONS_DIR ? 0 : this.getDirectorySize(fullPath);
           }
           if (entry.isFile()) {
             const stat = await fs.stat(fullPath);
@@ -706,7 +708,7 @@ export class AdminDashboardService {
   private async countMissingPageFiles(manifest: Manifest): Promise<number> {
     const checks = await Promise.all(
       manifest.pages.map(async (page) => {
-        const pagePath = this.resolveHtmlPath(page.route);
+        const pagePath = resolvePageHtmlPath(this.roots.contentRoot(), page.route);
         return (await this.pathExists(pagePath)) ? 0 : 1;
       })
     );
@@ -751,17 +753,6 @@ export class AdminDashboardService {
 
   private readEnv(name: string): string {
     return (process.env[name] ?? '').replace(/^\uFEFF/, '').trim();
-  }
-
-  private resolveHtmlPath(route: string): string {
-    const normalized = route.replace(/^\/+/, '').replace(/\/+$/, '');
-    if (!normalized) {
-      return path.join(this.roots.contentRoot(), 'index.html');
-    }
-
-    const segments = normalized.split('/');
-    const file = segments.pop() ?? 'index';
-    return path.join(this.roots.contentRoot(), ...segments, `${file}.html`);
   }
 
   private async pathExists(targetPath: string): Promise<boolean> {

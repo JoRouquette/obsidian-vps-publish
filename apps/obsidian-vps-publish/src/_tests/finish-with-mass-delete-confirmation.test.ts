@@ -1,6 +1,6 @@
 import { CancellationError } from '@core-domain';
 
-import { MassDeleteBlockedError } from '../lib/services/session-api.client';
+import { MassDeleteRefusedError } from '../lib/services/session-api.client';
 import { finishWithMassDeleteConfirmation } from '../lib/utils/finish-with-mass-delete-confirmation';
 
 jest.mock('obsidian', () => ({ getLanguage: () => 'en', moment: { locale: () => 'en' } }), {
@@ -11,7 +11,7 @@ describe('finish with mass deletion confirmation', () => {
   const blocked = () =>
     jest
       .fn<Promise<string>, [boolean?]>()
-      .mockRejectedValueOnce(new MassDeleteBlockedError('3 of 4'))
+      .mockRejectedValueOnce(new MassDeleteRefusedError('3 of 4'))
       .mockResolvedValueOnce('done');
 
   it('finishes again with the confirmation', async () => {

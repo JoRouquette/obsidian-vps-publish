@@ -513,6 +513,7 @@ export type Translations = {
     title: string;
     description: string;
     detail: string;
+    emptyVault: string;
     confirmButton: string;
     cancelButton: string;
   };
@@ -1087,7 +1088,7 @@ export const en: Translations = {
   publicationPreview: {
     title: 'Publish these changes?',
     summary:
-      '{added} pages added, {modified} modified, {removed} removed, out of {total} published.',
+      'Pages added: {added}, sent again: {modified}, removed: {removed}. Published before: {total}.',
     added: 'Added notes',
     removed: 'Removed pages',
     properties: 'Properties shown on the site, among the notes sent',
@@ -1109,7 +1110,8 @@ export const en: Translations = {
   massDelete: {
     title: 'Remove a large part of the site?',
     description: 'This publication would remove many published pages. Nothing has been published.',
-    detail: '{removed} of {total} published pages would be removed.',
+    detail: 'Pages removed: {removed} of {total} published.',
+    emptyVault: 'The list of publishable notes of the vault is empty: check your folders.',
     confirmButton: 'Publish and remove',
     cancelButton: 'Cancel',
   },
@@ -1733,7 +1735,7 @@ export const fr: Translations = {
   publicationPreview: {
     title: 'Publier ces changements ?',
     summary:
-      '{added} pages ajoutées, {modified} modifiées, {removed} retirées, sur {total} publiées.',
+      'Pages ajoutées : {added}, renvoyées : {modified}, retirées : {removed}. Publiées avant : {total}.',
     added: 'Notes ajoutées',
     removed: 'Pages retirées',
     properties: 'Propriétés visibles sur le site, parmi les notes envoyées',
@@ -1756,7 +1758,8 @@ export const fr: Translations = {
     title: 'Retirer une grande partie du site ?',
     description:
       'Cette publication retirerait de nombreuses pages publiées. Rien n’a encore été publié.',
-    detail: '{removed} pages publiées sur {total} seraient retirées.',
+    detail: 'Pages retirées : {removed} sur {total} publiées.',
+    emptyVault: 'La liste des notes publiables du coffre est vide : vérifiez vos dossiers.',
     confirmButton: 'Publier et retirer',
     cancelButton: 'Annuler',
   },

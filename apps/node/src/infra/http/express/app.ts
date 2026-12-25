@@ -133,7 +133,7 @@ export function createApp(rootLogger?: LoggerPort) {
   app.use(createCorsMiddleware(EnvConfig.allowedOrigins()));
   const apiKeyMiddleware = createApiKeyAuthMiddleware(
     EnvConfig.apiKey(),
-    undefined,
+    rootLogger?.child({ module: 'apiKeyAuth' }),
     EnvConfig.apiKeys()
   );
 
@@ -197,6 +197,12 @@ export function createApp(rootLogger?: LoggerPort) {
       },
     })
   );
+
+  // A missing data file answers 404 here: further down, the SSR page would answer for it.
+  app.use('/content', (req, res, next) => {
+    if (req.path.endsWith('.json')) return res.status(404).end();
+    next();
+  });
 
   // UI files with moderate caching (versioned via deployment)
   // Do NOT serve index.html from static - SSR middleware handles all HTML routes
@@ -409,6 +415,7 @@ export function createApp(rootLogger?: LoggerPort) {
     sessionRepository,
     abortSessionHandler,
     stagingManager,
+    removeIntent: (sessionId) => revisions.removeIntent(sessionId),
     locks: sessionLocks,
     logger: rootLogger,
     abandonAfterHours: EnvConfig.sessionAbandonAfterHours(),
@@ -427,7 +434,12 @@ export function createApp(rootLogger?: LoggerPort) {
   apiRouter.use(createPingController(rootLogger));
   apiRouter.use(createMaintenanceModeMiddleware(runtimeControl, rootLogger));
 
-  apiRouter.use(createMaintenanceController(stagingManager, rootLogger, revisions));
+  apiRouter.use(
+    createMaintenanceController(stagingManager, rootLogger, revisions, async () => {
+      await contentVersionService.updateVersion();
+      ssrService.clearCache();
+    })
+  );
 
   apiRouter.use(
     createSessionController({
@@ -481,7 +493,8 @@ export function createApp(rootLogger?: LoggerPort) {
       ),
       undefined,
       undefined,
-      EnvConfig.adminRevokedTokensFile()
+      EnvConfig.adminRevokedTokensFile(),
+      rootLogger?.child({ module: 'adminSession' })
     );
 
     // Session en cookie HttpOnly ; le bearer n'est accepté que si les scripts sont autorisés.

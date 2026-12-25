@@ -79,4 +79,38 @@ describe('AbortSessionHandler', () => {
     expect(errorLogs).toHaveLength(1);
     expect(errorLogs[0].message).toBe('Abort failed: session already finished');
   });
+
+  it.each([
+    ['MASS_DELETE_BLOCKED: 3 of 4 published pages would be removed', true],
+    ['disk full', false],
+  ])('allows giving up a finished session that failed with "%s": %s', async (error, allowed) => {
+    const session: Session = {
+      id: sessionId,
+      status: 'finished',
+      notesPlanned: 1,
+      assetsPlanned: 1,
+      notesProcessed: 1,
+      assetsProcessed: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      finalization: {
+        jobId: 'job-1',
+        state: 'failed',
+        error,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    sessionRepository.findById.mockResolvedValue(session);
+    sessionRepository.save.mockResolvedValue(undefined);
+
+    const outcome = handler.handle({ sessionId });
+
+    if (allowed) {
+      await expect(outcome).resolves.toEqual({ sessionId, success: true });
+      expect(session.status).toBe('aborted');
+    } else {
+      await expect(outcome).rejects.toThrow('Cannot abort a finished session');
+      expect(session.status).toBe('finished');
+    }
+  });
 });

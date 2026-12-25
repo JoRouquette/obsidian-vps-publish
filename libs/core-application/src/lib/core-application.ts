@@ -26,6 +26,7 @@ export * from './sessions/commands/finish-session.result';
 export * from './sessions/handlers/abort-session.handler';
 export * from './sessions/handlers/create-session.handler';
 export * from './sessions/handlers/finish-session.handler';
+export * from './sessions/handlers/preview-session.handler';
 export * from './sessions/ports/session.repository';
 
 // Publishing

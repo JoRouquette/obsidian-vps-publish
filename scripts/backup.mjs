@@ -14,7 +14,7 @@ import { pipeline } from 'node:stream/promises';
 const DATA_PARTS = ['content', 'assets', 'sessions'];
 const MANIFEST = 'backup-manifest.json';
 const OPTIONS = {
-  backup: ['content', 'assets', 'sessions', 'config', 'out'],
+  backup: ['content', 'assets', 'sessions', 'config', 'out', 'allow-empty'],
   verify: ['from'],
   restore: ['content', 'assets', 'sessions', 'config-out', 'from'],
 };
@@ -99,7 +99,8 @@ async function servedRevision(content) {
 function inRevisionBackup(relative, served) {
   const [top, name] = relative.split('/');
   if (top !== '.revisions' || name === undefined) return true;
-  if (name.startsWith('intent-')) return true;
+  // A temporary file of an intent being written is not an intent, and will be gone soon.
+  if (name.startsWith('intent-')) return !name.endsWith('.tmp');
   return served?.revision === name || name === `${served?.revision}.meta.json`;
 }
 
@@ -112,8 +113,9 @@ async function walk(root, keep = () => true, relative = '') {
     if (!keep(child)) continue;
     if (entry.isDirectory()) {
       const below = await walk(root, keep, child);
-      found.folders.push(child, ...below.folders);
-      found.files.push(...below.files);
+      // Not spread into push(): a large folder would overflow the stack.
+      found.folders = found.folders.concat(child, below.folders);
+      found.files = found.files.concat(below.files);
     } else if (entry.isFile()) {
       found.files.push(child);
     } else {
@@ -150,7 +152,19 @@ async function backup(options) {
   const partial = `${target}.partial`;
   // The backup holds sessions and, with --config, secrets: only its owner may read it.
   await fs.mkdir(partial, { recursive: true, mode: 0o700 });
+  try {
+    const count = await copyInto(partial, createdAt, sources, options);
+    await fs.rename(partial, target);
+    console.log(`Backup written to ${target} (${count} files)`);
+  } catch (error) {
+    // Left behind, it would keep a partial copy of the sessions and of the secrets.
+    await fs.rm(partial, { recursive: true, force: true });
+    throw error;
+  }
+}
 
+/** Fills the backup and writes its manifest. Returns the number of files held. */
+async function copyInto(partial, createdAt, sources, options) {
   const manifest = { createdAt, folders: [], files: [] };
   const add = async (source, relative) => {
     const copy = path.join(partial, relative);
@@ -175,7 +189,24 @@ async function backup(options) {
       await fs.mkdir(path.join(partial, part, folder), { recursive: true });
       manifest.folders.push(`${part}/${folder}`);
     }
-    for (const file of files) await add(path.join(sources[part], file), `${part}/${file}`);
+    // An empty content folder is a wrong path far more often than a site with nothing on it.
+    const emptied = served !== null && served.revision === null;
+    if (part === 'content' && files.length === 0 && !emptied && options['allow-empty'] !== 'yes') {
+      throw new Error(
+        'Nothing to back up in --content: check the folder (--allow-empty yes for an empty site)'
+      );
+    }
+    for (const file of files) {
+      await add(path.join(sources[part], file), `${part}/${file}`).catch((error) => {
+        // The server drops the intent of a publication once it is settled.
+        const settled = error.code === 'ENOENT' && file.startsWith('.revisions/intent-');
+        if (!settled) throw error;
+      });
+    }
+  }
+  // The publication of a site without revisions can move it into them during the copy.
+  if (!served && (await servedRevision(sources.content))) {
+    throw new Error('Revisions appeared during the backup: run it again');
   }
   if (served) {
     const relative = 'content/.revisions/current.json';
@@ -196,8 +227,7 @@ async function backup(options) {
   }
 
   await fs.writeFile(path.join(partial, MANIFEST), JSON.stringify(manifest, null, 2), 'utf8');
-  await fs.rename(partial, target);
-  console.log(`Backup written to ${target} (${manifest.files.length} files)`);
+  return manifest.files.length;
 }
 
 /** Reads the manifest and checks every file of the backup against it. */
@@ -245,7 +275,10 @@ async function restore(options) {
   for (const target of Object.values(targets)) await assertEmpty(target);
 
   const manifest = await verify(from);
-  for (const target of Object.values(targets)) await fs.mkdir(target, { recursive: true });
+  for (const [part, target] of Object.entries(targets)) {
+    // The restored configuration holds secrets.
+    await fs.mkdir(target, { recursive: true, ...(part === 'config' && { mode: 0o700 }) });
+  }
 
   const destination = (relative) => {
     const [part, ...rest] = relative.split('/');
@@ -260,6 +293,7 @@ async function restore(options) {
     const target = destination(file.path);
     if (!target) continue;
     await copyFile(path.join(from, file.path), target);
+    if (file.path.startsWith('config/')) await fs.chmod(target, 0o600);
     restored++;
   }
   console.log(`Restored ${restored} files from ${from}`);

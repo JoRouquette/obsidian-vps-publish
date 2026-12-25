@@ -29,6 +29,8 @@ node backup.mjs backup --content content --assets assets --sessions sessions \
 docker compose start
 ```
 
+La sauvegarde refuse un `--content` sans aucun fichier, le plus souvent un mauvais chemin ; pour un site réellement vide, ajoutez `--allow-empty yes`.
+
 Chaque exécution crée un dossier daté avec un `backup-manifest.json` qui liste chaque fichier et son empreinte SHA-256. Un dossier qui finit par `.partial` vient d'une sauvegarde interrompue et ne sert à rien.
 
 ## Vérifier
@@ -49,11 +51,11 @@ mv content "content.old-$old" && mv assets "assets.old-$old" && mv sessions "ses
 node backup.mjs restore --from /srv/backups/<app>/<date> \
   --content content --assets assets --sessions sessions --config-out restored-config &&
 docker compose start &&
-curl -fsS http://127.0.0.1:3000/health
+curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:3000/health
 ```
 
 La suite s'arrête à la première erreur et ne redémarre pas le service sur des données incomplètes. Pour revenir en arrière, supprimez les dossiers restaurés et renommez les dossiers `.old-*`.
 
 Les fichiers restaurés appartiennent à l'utilisateur qui lance le script. L'image Docker corrige les droits des volumes au démarrage quand le conteneur démarre en root ; sinon, appliquez `chown` à l'utilisateur du conteneur avant de redémarrer.
 
-Comparez `restored-config/` avec la configuration en place avant de la remplacer. Supprimez les dossiers `.old-*` une fois le site vérifié.
+Comparez `restored-config/` avec la configuration en place avant de la remplacer, puis supprimez ce dossier : il contient des secrets. Supprimez les dossiers `.old-*` une fois le site vérifié.

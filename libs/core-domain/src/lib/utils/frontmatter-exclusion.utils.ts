@@ -137,3 +137,14 @@ export function omitExcludedFrontmatterKeys(
   }
   return copy;
 }
+
+/** Whether a property has something to show: the card of the site and the preview agree on it. */
+export function hasRenderableFrontmatterValue(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.some(hasRenderableFrontmatterValue);
+  if (typeof value === 'object') {
+    return Object.values(value as PlainRecord).some(hasRenderableFrontmatterValue);
+  }
+  return true;
+}

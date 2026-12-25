@@ -1,6 +1,8 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 
+import { type LoggerPort } from '@core-domain';
+
 export interface AdminSessionTokenPayload {
   sub: 'admin';
   jti: string;
@@ -42,7 +44,8 @@ export class AdminSessionTokenService {
     private readonly secret: string | Buffer,
     private readonly ttlMs: number = DEFAULT_TTL_MS,
     private readonly maxRevokedTokens: number = DEFAULT_MAX_REVOKED_TOKENS,
-    private readonly revocationsFile?: string
+    private readonly revocationsFile?: string,
+    private readonly logger?: Pick<LoggerPort, 'warn'>
   ) {
     this.loadRevocations();
   }
@@ -114,8 +117,13 @@ export class AdminSessionTokenService {
           this.revokedTokens.set(jti, exp);
         }
       }
-    } catch {
+    } catch (error) {
       // Missing or corrupted file: start with an empty deny list.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.logger?.warn('Revoked admin tokens cannot be read: logouts before now are lost', {
+          error,
+        });
+      }
     }
   }
 
@@ -128,8 +136,11 @@ export class AdminSessionTokenService {
     try {
       writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.revokedTokens)), { mode: 0o600 });
       renameSync(tmp, this.revocationsFile);
-    } catch {
+    } catch (error) {
       // A logout must not fail because the disk does: the revocation stays in memory.
+      this.logger?.warn('Revoked admin tokens cannot be saved: lost at the next restart', {
+        error,
+      });
       rmSync(tmp, { force: true });
     }
   }

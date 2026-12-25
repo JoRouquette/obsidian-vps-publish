@@ -1,4 +1,9 @@
-import { type LoggerPort, SessionInvalidError, SessionNotFoundError } from '@core-domain';
+import {
+  type LoggerPort,
+  MassDeleteBlockedError,
+  SessionInvalidError,
+  SessionNotFoundError,
+} from '@core-domain';
 
 import { type CommandHandler } from '../../common/command-handler';
 import { type AbortSessionCommand } from '../commands/abort-session.command';
@@ -31,7 +36,11 @@ export class AbortSessionHandler implements CommandHandler<
       throw new SessionNotFoundError(command.sessionId);
     }
 
-    if (session.status === 'finished') {
+    // A publication refused as a mass delete wrote nothing: the publisher may give it up.
+    const refused =
+      session.finalization?.state === 'failed' &&
+      session.finalization.error?.startsWith(`${MassDeleteBlockedError.code}:`) === true;
+    if (session.status === 'finished' && !refused) {
       logger?.error('Abort failed: session already finished', {
         sessionId: session.id,
         status: session.status,
