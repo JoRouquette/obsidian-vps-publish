@@ -45,6 +45,9 @@ describe.skip('SessionFinalizationJobService - Performance Tests', () => {
       promoteSession: jest.fn().mockResolvedValue(undefined),
       readPromotionIntent: jest.fn().mockResolvedValue(null),
       contentRootPath: '/tmp/test-content',
+      get publishedContentRoot() {
+        return (this as unknown as { contentRootPath: string }).contentRootPath;
+      },
     };
 
     mockSessionRepository = {

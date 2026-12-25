@@ -8,6 +8,7 @@ import {
   type Manifest,
 } from '@core-domain';
 
+import { writeFileAtomic } from '../utils/atomic-write.util';
 import { isIndexPage, resolvePageHtmlPath } from './page-html.util';
 
 /** A full build is forced when the last one is at least this old. */
@@ -78,7 +79,7 @@ export class ContentSearchIndexer {
 
     const target = path.join(this.contentRoot, '_search-index.json');
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, JSON.stringify(index), 'utf8');
+    await writeFileAtomic(target, JSON.stringify(index));
     this.logger?.debug?.('Content search index built', {
       target,
       entries: entries.length,

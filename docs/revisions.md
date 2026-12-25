@@ -1,6 +1,6 @@
 # Révisions de publication : bascule atomique et retour arrière
 
-Statut : conception validée, **pas encore implémentée**. Elle a été relue sur le code de la pile qui précède ces travaux (décembre 2026). Rien de ce qui suit n'a été exécuté.
+Statut : implémentée, désactivée par défaut (`REVISIONS_ENABLED`). Le texte qui suit est la conception ; là où le code s'en écarte, la section [Écarts de l'implémentation](#écarts-de-limplémentation) fait foi. Rien n'a été exécuté en production.
 
 ## Objectif et contraintes
 
@@ -114,3 +114,15 @@ Un retour arrière donne une nouvelle version de cache (identifiant et `switched
 - Les caches des navigateurs et des intermédiaires (assets, service worker, redirections permanentes) peuvent encore montrer l'ancien état quelque temps.
 
 Un montage réseau peut ne pas garantir l'atomicité de `rename` : un volume local est recommandé.
+
+## Écarts de l'implémentation
+
+- Le marqueur est `$CONTENT_ROOT/.revisions/<id>.meta.json`, à côté de la révision et non dedans, pour ne pas être servi par `/content`. Il porte l'identifiant et la date de création, sans nombre de fichiers par volume.
+- Le fichier d'intention `intent-<session>.json` porte `targetRevision` et `status`. La `baseRevision` reste lue sur la session.
+- Il n'y a pas d'essai des liens physiques au démarrage : un lien refusé est remplacé par une copie, sans avertissement.
+- Le journal de migration porte le sens et l'identifiant. La liste des entrées est relue sur le disque à la reprise. La migration s'exécute avant que le serveur écoute.
+- La version de cache après un retour arrière est celle du manifeste de la révision servie, comme après une publication.
+- **Activez ou désactivez les révisions sans publication en attente.** La migration ne solde pas les finalisations interrompues. L'activation est refusée si une promotion a été coupée ; la désactivation ne l'est pas, et une finalisation coupée après la bascule peut être annoncée en échec alors qu'elle est servie.
+- Le tableau de bord ne fige pas la révision pendant son calcul : une bascule simultanée peut fausser un diagnostic jusqu'au rafraîchissement.
+- **Image antérieure.** Désactivez les révisions avant de revenir à une version qui les ignore. Sinon elle publie dans les racines de base, et le serveur refuse ensuite de démarrer : gardez la publication voulue, puis déplacez l'autre.
+- Les dossiers d'une révision ne sont pas synchronisés (`fsync`) avant la bascule, seuls les fichiers le sont. Une migration qui échoue de façon répétée (droits, disque plein, point de montage) se répare à la main.

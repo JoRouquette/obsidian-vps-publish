@@ -2,11 +2,13 @@ import type { LoggerPort } from '@core-domain';
 import { type Request, type Response, Router } from 'express';
 
 import type { AdminDashboardService } from '../../../admin/admin-dashboard.service';
+import type { RevisionStore } from '../../../filesystem/revision-store';
 import { asyncRoute } from './async-route.util';
 
 export function createAdminDashboardController(
   adminService: AdminDashboardService,
-  logger?: LoggerPort
+  logger?: LoggerPort,
+  revisions?: RevisionStore
 ): Router {
   const router = Router();
   const log = logger?.child({ module: 'adminDashboardController' });
@@ -15,7 +17,9 @@ export function createAdminDashboardController(
     '/summary',
     asyncRoute(async (_req: Request, res: Response) => {
       const snapshot = await adminService.getSnapshot();
-      return res.status(200).json(snapshot);
+      return res
+        .status(200)
+        .json({ ...snapshot, revisions: revisions?.enabled ? revisions.list() : [] });
     })
   );
 

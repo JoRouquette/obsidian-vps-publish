@@ -44,6 +44,9 @@ describe('SessionFinalizationJobService - Parallel Execution', () => {
       promoteSession: jest.fn().mockResolvedValue(undefined),
       readPromotionIntent: jest.fn().mockResolvedValue(null),
       contentRootPath: '/tmp/test-content',
+      get publishedContentRoot() {
+        return (this as unknown as { contentRootPath: string }).contentRootPath;
+      },
       contentStagingPath: jest
         .fn()
         .mockImplementation((sessionId: string) =>

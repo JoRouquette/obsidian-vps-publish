@@ -84,6 +84,9 @@ describe('SessionFinalizationJobService - durable state', () => {
       releaseStaging: jest.fn().mockResolvedValue(undefined),
       readPromotionIntent: jest.fn().mockResolvedValue(null),
       contentRootPath: '/tmp/test-content-durability',
+      get publishedContentRoot() {
+        return (this as unknown as { contentRootPath: string }).contentRootPath;
+      },
       contentStagingPath: jest.fn().mockReturnValue('/tmp/test-content-durability/.staging/s1'),
     } as unknown as jest.Mocked<StagingManager>;
     logger = {
@@ -1054,7 +1057,11 @@ describe('SessionFinalizationJobService - durable state', () => {
     };
 
     const validate = () =>
-      (buildService() as any).validatePostPromotion('rev-1', [] as string[]) as Promise<void>;
+      (buildService() as any).validatePostPromotion(
+        contentRoot,
+        'rev-1',
+        [] as string[]
+      ) as Promise<void>;
 
     it('does not read the pages that are on disk', async () => {
       await givenProduction(['/a', '/docs/b'], ['/a', '/docs/b']);

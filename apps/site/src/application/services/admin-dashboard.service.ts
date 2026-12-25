@@ -51,7 +51,16 @@ export interface AdminPublicationHistoryEntry {
   };
 }
 
+export interface AdminRevision {
+  revision: string;
+  createdAt: string;
+  current: boolean;
+  previous: boolean;
+}
+
 export interface AdminDashboardSnapshot {
+  /** Kept publications; empty or absent when revisions are disabled. */
+  revisions?: AdminRevision[];
   publication: {
     lastPublishedAt: string | null;
     manifestUpdatedAt: string | null;
@@ -338,6 +347,19 @@ export class AdminDashboardService {
     });
   }
 
+  async rollback(revision: string): Promise<void> {
+    await this.runAction(async (apiPath) => {
+      await firstValueFrom(
+        this.http.post(
+          `${apiPath}/revisions/${encodeURIComponent(revision)}/rollback`,
+          {},
+          ADMIN_REQUEST_OPTIONS
+        )
+      );
+      this.actionFeedback.set('Publication revenue à la révision choisie.');
+    });
+  }
+
   private async runAction(action: (apiPath: string) => Promise<void>): Promise<void> {
     const apiPath = this.config.cfg()?.adminApiPath;
     if (!this.authenticated() || !apiPath) {
@@ -373,6 +395,16 @@ export class AdminDashboardService {
       this.authError.set(
         hadSession ? 'Session expirée, reconnecte-toi.' : 'Identifiants admin invalides.'
       );
+      return;
+    }
+
+    if (error instanceof HttpErrorResponse && error.error?.error === 'publication_in_progress') {
+      this.actionFeedback.set('Une publication est en cours, réessaie ensuite.');
+      return;
+    }
+
+    if (error instanceof HttpErrorResponse && error.error?.error === 'revision_unavailable') {
+      this.actionFeedback.set("Cette révision n'est plus disponible.");
       return;
     }
 
