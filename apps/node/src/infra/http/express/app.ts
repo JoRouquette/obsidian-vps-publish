@@ -140,6 +140,7 @@ export function createApp(rootLogger?: LoggerPort) {
   app.use(
     '/assets',
     express.static(publishedRoots.assetsRoot(), {
+      dotfiles: 'ignore', // Never serve .staging, .revisions or any other dot entry
       etag: true,
       lastModified: true,
       maxAge: '7d', // Cache assets for 7 days; frontend appends ?cv= for cache-busting

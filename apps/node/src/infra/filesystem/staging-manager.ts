@@ -16,7 +16,7 @@ import {
 import { Mutex } from 'async-mutex';
 
 import { SlugChangeDetectorService } from '../sessions/slug-change-detector.service';
-import { writeFileAtomic } from '../utils/atomic-write.util';
+import { copyFileAtomic, writeFileAtomic } from '../utils/atomic-write.util';
 import { assertSafeId } from '../utils/safe-id.util';
 import { MANIFEST_MIGRATIONS, readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
 import { REVISIONS_DIR } from './published-roots';
@@ -531,7 +531,7 @@ export class StagingManager {
       if (entry.isDirectory()) {
         await this.copyDirContents(from, to);
       } else if (entry.isFile()) {
-        await fs.copyFile(from, to);
+        await copyFileAtomic(from, to);
       }
     }
   }
@@ -707,7 +707,7 @@ export class StagingManager {
       const from = path.join(stagingAssets, relativePath);
       const to = path.join(this.assetsRoot, relativePath);
       await fs.mkdir(path.dirname(to), { recursive: true });
-      await fs.copyFile(from, to);
+      await copyFileAtomic(from, to);
       stats.copied++;
     }
 

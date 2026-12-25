@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import { type LoggerPort } from '@core-domain';
 
+import { writeFileAtomic } from '../utils/atomic-write.util';
+
 /**
  * Content version information.
  */
@@ -133,7 +135,7 @@ export class ContentVersionService {
         generatedAt: new Date().toISOString(),
       };
 
-      await fs.writeFile(this.versionFilePath, JSON.stringify(version, null, 2), 'utf-8');
+      await writeFileAtomic(this.versionFilePath, JSON.stringify(version, null, 2));
 
       this.currentVersion = version;
 

@@ -25,6 +25,7 @@ import {
   resolveManifestLinkCandidate,
 } from '../links/manifest-link-resolver.util';
 import { HeadingSlugger } from '../markdown/heading-slugger';
+import { writeFileAtomic } from '../utils/atomic-write.util';
 
 export class ValidateLinksService {
   private readonly headingSlugger = new HeadingSlugger();
@@ -80,7 +81,7 @@ export class ValidateLinksService {
 
         // Only write if content changed
         if (fixedHtml !== originalHtml) {
-          await fs.writeFile(htmlPath, fixedHtml, 'utf-8');
+          await writeFileAtomic(htmlPath, fixedHtml);
           filesModified++;
 
           // Count transformed elements (unresolved spans) in fixed HTML
