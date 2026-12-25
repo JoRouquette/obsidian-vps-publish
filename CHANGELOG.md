@@ -1,3 +1,12 @@
+## [7.1.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/7.1.0...7.1.1) (2026-12-25)
+
+### Bug Fixes
+
+* **backup:** verifier les revisions et accepter un site vide sur demande ([8cc2cd7](https://github.com/JoRouquette/obsidian-vps-publish/commit/8cc2cd724c6e2b8054a7715f3b80b25bc98c6245))
+* **plugin:** reessayer le ticket de flux et fiabiliser la fin de publication ([a362c62](https://github.com/JoRouquette/obsidian-vps-publish/commit/a362c62d1c56ee69d8d81ec79913df2548405a6a))
+* **server:** corriger les constats de revue de la pile cote serveur ([f7b2835](https://github.com/JoRouquette/obsidian-vps-publish/commit/f7b2835b35ff5ea3badcd12b312ea80887ead2c6))
+* **site:** corriger les constats de revue du panneau de liens et de l administration ([40e940e](https://github.com/JoRouquette/obsidian-vps-publish/commit/40e940e996dea65f85fffeac061e4af217152512))
+
 ## [7.1.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/7.0.0...7.1.0) (2026-12-25)
 
 ### Features
