@@ -216,14 +216,14 @@ export function createApp(rootLogger?: LoggerPort) {
   const calloutRenderer = new CalloutRendererService();
   const markdownRenderer = new MarkdownItRenderer(calloutRenderer, rootLogger);
   const stagingManager = new StagingManager(
-    publishedRoots.contentRoot(),
-    publishedRoots.assetsRoot(),
+    EnvConfig.contentRoot(),
+    EnvConfig.assetsRoot(),
     rootLogger,
     EnvConfig.sessionsRoot()
   );
   // Older versions kept session files in the served content folder: drop them (never throws)
   // Skipped when the sessions root overlaps the content root: live sessions would be deleted.
-  const contentRootAbs = path.resolve(publishedRoots.contentRoot());
+  const contentRootAbs = path.resolve(EnvConfig.contentRoot());
   const sessionsRootAbs = path.resolve(EnvConfig.sessionsRoot());
   const sessionsOverlapContent =
     sessionsRootAbs === contentRootAbs || sessionsRootAbs.startsWith(contentRootAbs + path.sep);
@@ -233,9 +233,9 @@ export function createApp(rootLogger?: LoggerPort) {
       sessionsRoot: sessionsRootAbs,
     });
   } else {
-    void removeLegacySessionFiles(publishedRoots.contentRoot(), rootLogger);
+    void removeLegacySessionFiles(EnvConfig.contentRoot(), rootLogger);
   }
-  const sessionNotesStorage = new SessionNotesFileStorage(publishedRoots.contentRoot(), rootLogger);
+  const sessionNotesStorage = new SessionNotesFileStorage(EnvConfig.contentRoot(), rootLogger);
   const noteStorage = (sessionId: string) =>
     new NotesFileSystemStorage(stagingManager.contentStagingPath(sessionId), rootLogger);
   const manifestFileSystem = (sessionId: string) =>

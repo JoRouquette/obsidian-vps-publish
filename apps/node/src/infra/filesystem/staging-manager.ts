@@ -692,10 +692,11 @@ export class StagingManager {
     };
 
     // Get list of assets currently in production
-    const productionAssetsList = await this.listAllFiles(this.assetsRoot, [
-      '.staging',
-      REVISIONS_DIR,
-    ]);
+    const productionAssetsList = await this.listAllFiles(
+      this.assetsRoot,
+      ['.staging'],
+      [REVISIONS_DIR]
+    );
     const productionAssets = new Set(productionAssetsList);
 
     // Get list of assets in staging
@@ -738,13 +739,17 @@ export class StagingManager {
   /**
    * Lists all files recursively in a directory, returning relative paths
    */
-  private async listAllFiles(dir: string, excludeDirs: string[]): Promise<string[]> {
+  private async listAllFiles(
+    dir: string,
+    excludeDirs: string[],
+    excludeAtTop: string[] = []
+  ): Promise<string[]> {
     const files: string[] = [];
 
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
       for (const entry of entries) {
-        if (excludeDirs.includes(entry.name)) {
+        if (excludeDirs.includes(entry.name) || excludeAtTop.includes(entry.name)) {
           continue;
         }
 

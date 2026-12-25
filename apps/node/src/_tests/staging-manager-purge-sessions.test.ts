@@ -54,6 +54,9 @@ describe('StagingManager.purgeAll with a sessions root', () => {
     fs.mkdirSync(path.dirname(revisionAsset), { recursive: true });
     fs.writeFileSync(revisionAsset, 'kept');
     fs.mkdirSync(stagingAssets);
+    const nested = path.join(assets, 'folder', '.revisions', 'obsolete.txt');
+    fs.mkdirSync(path.dirname(nested), { recursive: true });
+    fs.writeFileSync(nested, 'obsolete');
     const manager = new StagingManager(path.join(base, 'content'), assets);
 
     await (
@@ -64,6 +67,8 @@ describe('StagingManager.purgeAll with a sessions root', () => {
 
     expect(fs.existsSync(revisionAsset)).toBe(true);
     expect(fs.existsSync(path.join(assets, 'file.json'))).toBe(false);
+    // Only the folder at the top of the root is reserved.
+    expect(fs.existsSync(nested)).toBe(false);
   });
 
   it('leaves sessions alone when no sessions root is given', async () => {
