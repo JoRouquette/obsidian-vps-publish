@@ -118,6 +118,19 @@ describe('EnvConfig', () => {
       expect(() => EnvConfig.apiKeys()).toThrow(/API_KEYS/);
     });
 
+    it.each([
+      [undefined, 0.5],
+      ['0', 0],
+      ['0.8', 0.8],
+      ['2', 0.5],
+      ['abc', 0.5],
+    ])('reads PUBLISH_MAX_DELETE_RATIO=%s as %s', (value, expected) => {
+      if (value === undefined) delete process.env.PUBLISH_MAX_DELETE_RATIO;
+      else process.env.PUBLISH_MAX_DELETE_RATIO = value;
+      expect(EnvConfig.publishMaxDeleteRatio()).toBe(expected);
+      delete process.env.PUBLISH_MAX_DELETE_RATIO;
+    });
+
     it('lets API_KEY be absent in production when API_KEYS is set', () => {
       delete process.env.API_KEY;
       process.env.NODE_ENV = 'production';

@@ -1661,4 +1661,49 @@ describe('sessionController', () => {
       expect(stagingManager.discardSession).toHaveBeenCalledWith('abc');
     });
   });
+
+  describe('preview', () => {
+    const notes = [{ vaultPath: 'a.md', frontmatter: { flat: {}, nested: {}, tags: [] } }];
+
+    const previewApp = () => {
+      const app = express();
+      app.use(express.json());
+      app.use(
+        createSessionController({
+          stagingManager: {
+            loadAllProductionPages: jest
+              .fn()
+              .mockResolvedValue([{ route: '/b', vaultPath: 'b.md' }]),
+          },
+          sessionRepository,
+          sessionNotesStorage: { loadAll: jest.fn().mockResolvedValue(notes) },
+          finalizationStreamAuth: {},
+        } as any)
+      );
+      return app;
+    };
+
+    it('says what the finish would change, without promoting anything', async () => {
+      const res = await request(previewApp())
+        .post('/session/s1/preview')
+        .send({ vaultPaths: ['a.md'] });
+
+      expect(res.status).toBe(200);
+      expect(res.body.added).toEqual({ count: 1, items: ['a.md'] });
+      expect(res.body.removed).toEqual({ count: 1, items: ['/b'] });
+      expect(stagingManager.promoteSession).not.toHaveBeenCalled();
+    });
+
+    it('refuses a finished session and a payload without vault paths', async () => {
+      sessionRepository.findById.mockResolvedValueOnce({ id: 's1', status: 'finished' });
+
+      const finished = await request(previewApp())
+        .post('/session/s1/preview')
+        .send({ vaultPaths: [] });
+      const invalid = await request(previewApp()).post('/session/s1/preview').send({});
+
+      expect(finished.status).toBe(409);
+      expect(invalid.status).toBe(400);
+    });
+  });
 });

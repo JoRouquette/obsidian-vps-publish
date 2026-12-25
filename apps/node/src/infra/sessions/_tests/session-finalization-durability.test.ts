@@ -175,8 +175,16 @@ describe('SessionFinalizationJobService - durable state', () => {
       expect(service.getJobStatus('job-r')?.sessionId).toBe('s-running');
 
       await eventually(() => {
-        expect(finalizer.rebuildFromStored).toHaveBeenCalledWith('s-queued', expect.any(Function));
-        expect(finalizer.rebuildFromStored).toHaveBeenCalledWith('s-running', expect.any(Function));
+        expect(finalizer.rebuildFromStored).toHaveBeenCalledWith(
+          's-queued',
+          expect.any(Function),
+          expect.any(Function)
+        );
+        expect(finalizer.rebuildFromStored).toHaveBeenCalledWith(
+          's-running',
+          expect.any(Function),
+          expect.any(Function)
+        );
       });
     });
 
@@ -326,10 +334,15 @@ describe('SessionFinalizationJobService - durable state', () => {
         await eventually(() => {
           expect(finalizer.rebuildFromStored).toHaveBeenCalledWith(
             's-queued',
+            expect.any(Function),
             expect.any(Function)
           );
         });
-        expect(finalizer.rebuildFromStored).not.toHaveBeenCalledWith('s-legacy', expect.anything());
+        expect(finalizer.rebuildFromStored).not.toHaveBeenCalledWith(
+          's-legacy',
+          expect.anything(),
+          expect.any(Function)
+        );
         expect(stateOf('s-legacy')).toBe('failed');
         const savedIds = repository.save.mock.calls.map(([session]) => (session as Session).id);
         expect(savedIds).not.toContain('s-done');
@@ -639,7 +652,7 @@ describe('SessionFinalizationJobService - durable state', () => {
         undefined,
         undefined,
         expect.any(String),
-        { keepStaging: true }
+        { keepStaging: true, deletionGuard: { maxRatio: 0, emptyVault: false, allowed: false } }
       );
       expect(staging.releaseStaging).toHaveBeenCalledWith('s1');
       expect(stateWhenReleased).toBe('completed');

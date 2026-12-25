@@ -109,6 +109,16 @@ export function buildSettingDefinitions(ctx: SettingsViewContext): SettingDefini
           desc: t.settings.vault.enableAssetsVaultFallbackDescription,
           control: { type: 'toggle', key: 'enableAssetsVaultFallback' },
         },
+        {
+          name: t.settings.vault.previewBeforePublishingLabel,
+          desc: t.settings.vault.previewBeforePublishingDescription,
+          control: { type: 'toggle', key: 'previewBeforePublishing' },
+        },
+        {
+          name: t.settings.vault.publicationReportFolderLabel,
+          desc: t.settings.vault.publicationReportFolderDescription,
+          control: { type: 'folder', key: 'publicationReportFolder', defaultValue: '' },
+        },
       ],
     },
     {

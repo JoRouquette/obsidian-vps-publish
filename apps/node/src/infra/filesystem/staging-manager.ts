@@ -1,11 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { summarizePublicationChanges } from '@core-application';
 import {
   type LoggerPort,
   type Manifest,
   type ManifestAsset,
   type ManifestPage,
+  MassDeleteBlockedError,
   type PipelineSignature,
   type PromotionStats,
   type SiteLocale,
@@ -152,6 +154,8 @@ export class StagingManager {
       keepStaging?: boolean;
       baseRevision?: string;
       unchangedAssetHashes?: readonly string[];
+      /** Refuses a promotion that removes more than `maxRatio` of the pages. 0: no check. */
+      deletionGuard?: { maxRatio: number; emptyVault: boolean; allowed: boolean };
     }
   ): Promise<PromotionStats> {
     const stagingContent = this.contentStagingPath(sessionId);
@@ -281,6 +285,23 @@ export class StagingManager {
           finalPages: finalManifest.pages.length,
           deletedPages: deletedPages.length,
         });
+      }
+
+      // Step 3.5: Stop before any write when the publication would remove too much of the site.
+      // An interrupted promotion already passed this check.
+      const guard = options?.deletionGuard;
+      if (guard && guard.maxRatio > 0 && !guard.allowed && !isReplay) {
+        const { removed, previousTotal } = summarizePublicationChanges(
+          productionManifest?.pages ?? [],
+          finalManifest.pages,
+          stagingRoutes
+        );
+        if (
+          previousTotal > 0 &&
+          (guard.emptyVault || removed.length / previousTotal > guard.maxRatio)
+        ) {
+          throw new MassDeleteBlockedError(removed.length, previousTotal, guard.emptyVault);
+        }
       }
 
       // Step 4: Record the intent before any write to production. Order from here on: copy,

@@ -33,6 +33,7 @@ import type { PerformanceTrackerPort } from '@core-domain/ports/performance-trac
 import { type DataAdapter, Notice, Plugin, type RequestUrlResponse } from 'obsidian';
 
 import { getTranslations, translate } from './i18n';
+import type { Translations } from './i18n/locales';
 import { decryptApiKey, encryptApiKey } from './lib/api-key-crypto';
 import { DEFAULT_LOGGER_LEVEL } from './lib/constants/default-logger-level.constant';
 import { type DataviewApi, DataviewExecutor } from './lib/dataview/dataview-executor';
@@ -55,6 +56,8 @@ import { PublishingTraceService } from './lib/infra/publishing-trace.service';
 import { createStepMessages, getStepLabel } from './lib/infra/step-messages.factory';
 import { StepProgressManagerAdapter } from './lib/infra/step-progress-manager.adapter';
 import { UiPressureMonitorAdapter } from './lib/infra/ui-pressure-monitor.adapter';
+import { confirmMassDelete } from './lib/modals/mass-delete-confirm-modal';
+import { confirmPublicationPreview } from './lib/modals/publication-preview-modal';
 import { PublicationResultModal } from './lib/modals/publication-result-modal';
 import {
   PublishConfirmModal,
@@ -69,6 +72,7 @@ import type { PluginSettings } from './lib/settings/plugin-settings.type';
 import { enrichCleanupRules } from './lib/utils/create-default-folder-config.util';
 import { resolveDebugTraces } from './lib/utils/debug-traces';
 import { filterUnchangedNotes, type ResentNoteInfo } from './lib/utils/filter-unchanged-notes.util';
+import { finishWithMassDeleteConfirmation } from './lib/utils/finish-with-mass-delete-confirmation';
 import { RequestUrlResponseMapper } from './lib/utils/http-response-status.mapper';
 import { insertNoPublishingMarker } from './lib/utils/insert-no-publishing-marker.util';
 import { buildPerformanceDebugReport } from './lib/utils/performance-debug-report.util';
@@ -77,6 +81,13 @@ import {
   type MissingAsset,
   type RejectedAsset,
 } from './lib/utils/publication-report';
+import {
+  buildReportNote,
+  isPublicationReportNote,
+  normalizeReportFolder,
+  type ReportNoteData,
+  reportNoteName,
+} from './lib/utils/publication-report-note';
 import {
   buildResentNotesDump,
   type DataviewNoteTiming,
@@ -99,6 +110,8 @@ const defaultSettings: PluginSettings = {
   locale: 'system',
   assetsFolder: 'assets',
   enableAssetsVaultFallback: true,
+  previewBeforePublishing: false,
+  publicationReportFolder: '',
   frontmatterKeysToExclude: [],
   frontmatterTagsToExclude: [],
   logLevel: DEFAULT_LOGGER_LEVEL,
@@ -769,6 +782,15 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       calloutStyleLoadingDurationMs: number;
     }> | null = null;
 
+    // Filled as the publication goes, for the report note.
+    const reportData: ReportNoteData = {
+      date: new Date(),
+      vpsName: vps.name ?? '',
+      rejected: [],
+      missing: [],
+      ignored: [],
+    };
+
     try {
       sessionClient = new SessionApiClient(
         vps.baseUrl,
@@ -901,7 +923,15 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
 
       trace.startStep('5-parse-content');
 
-      const publishables = await parseContentHandler.handle(notes);
+      // Reports of earlier publications name private notes: they are never published.
+      const publishables = (await parseContentHandler.handle(notes)).filter(
+        (note) => !isPublicationReportNote(note, settings.publicationReportFolder ?? '')
+      );
+      const publishablePaths = new Set(publishables.map((note) => note.vaultPath));
+      reportData.ignored = notes
+        .filter((note) => !isPublicationReportNote(note, settings.publicationReportFolder ?? ''))
+        .map((note) => note.vaultPath)
+        .filter((vaultPath) => !publishablePaths.has(vaultPath));
 
       trace.endStep('5-parse-content', { publishablesCount: publishables.length });
       trace.recordMetric(
@@ -1252,6 +1282,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         const missingAssetsCount = totalExpectedAssets - resolvedAssets.length;
         if (missingAssetsCount > 0) {
           missingAssets = this.findMissingAssets(notesWithAssets, resolvedAssets);
+          reportData.missing = missingAssets;
           scopedLogger.warn('Some assets could not be found in vault', {
             totalExpectedAssets,
             resolvedAssets: resolvedAssets.length,
@@ -1300,6 +1331,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         await assetsUploader.upload(resolvedAssets);
         unchangedAssetHashes = await assetsUploader.getUnchangedAssetHashes(resolvedAssets);
         rejectedAssets = assetsUploader.getRejectedAssets();
+        reportData.rejected = rejectedAssets;
 
         stats.assetsUploaded = resolvedAssets.length;
         // A file that several notes reference is published once.
@@ -1343,21 +1375,38 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       // routes with its manifests: it keeps the production pages of these notes and deletes the
       // pages of notes that left the vault.
       const vaultPaths = publishables.map((note) => note.vaultPath);
-      finalizationRequested = true;
-      const finishResult = await sessionClient.finishSession(
-        sessionId,
-        {
-          notesProcessed: stats.notesUploaded,
-          assetsProcessed: stats.assetsUploaded,
-          vaultPaths,
-          unchangedAssetHashes,
-        },
-        {
-          onFinalizationUpdate: (update) => {
-            applyFinalizationProgressUpdate(stepProgressManager, t, update);
-          },
+      if (settings.previewBeforePublishing) {
+        const preview = await sessionClient.previewSession(sessionId, vaultPaths);
+        if (!(await confirmPublicationPreview(this.app, preview, t))) {
+          // Before the finish: the session is aborted like any cancelled publication.
+          throw new CancellationError();
         }
-      );
+      }
+      finalizationRequested = true;
+      const finishedSessionId = sessionId;
+      const finish = (allowMassDelete?: boolean) =>
+        sessionClient!.finishSession(
+          finishedSessionId,
+          {
+            notesProcessed: stats.notesUploaded,
+            assetsProcessed: stats.assetsUploaded,
+            vaultPaths,
+            unchangedAssetHashes,
+            ...(allowMassDelete ? { allowMassDelete } : {}),
+          },
+          {
+            onFinalizationUpdate: (update) => {
+              applyFinalizationProgressUpdate(stepProgressManager, t, update);
+            },
+          }
+        );
+      const finishResult = await finishWithMassDeleteConfirmation(finish, (serverMessage) => {
+        const counts = /(\d+) of (\d+) published pages/.exec(serverMessage);
+        const detail = counts
+          ? translate(t, 'massDelete.detail', { removed: counts[1], total: counts[2] })
+          : serverMessage;
+        return confirmMassDelete(this.app, detail, t);
+      });
 
       // Capture promotion stats from finalization
       if (finishResult.promotionStats) {
@@ -1467,6 +1516,18 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         perfHint = t.notice.debugModeHint;
       }
 
+      await this.writeReportNote(
+        {
+          ...reportData,
+          rejected: rejectedAssets,
+          missing: missingAssets,
+          warnings: finishResult.warnings,
+          brokenLinks: finishResult.brokenLinks,
+          finalizationTimings: finishResult.finalizationTimings,
+        },
+        t
+      );
+
       new PublicationResultModal(
         this.app,
         {
@@ -1554,8 +1615,27 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         new Notice(translate(t, 'notice.publishingCancelled'), 5000);
       } else {
         const errorMsg = err instanceof Error ? err.message : 'Unknown error';
+        await this.writeReportNote({ ...reportData, error: errorMsg }, t);
         new PublicationResultModal(this.app, { status: 'failed', error: errorMsg }, t).open();
       }
+    }
+  }
+
+  /** Writes the report in the vault when a folder is set. Never fails the publication. */
+  private async writeReportNote(data: ReportNoteData, t: Translations): Promise<void> {
+    const folder = normalizeReportFolder(this.settings.publicationReportFolder);
+    if (!folder) return;
+    try {
+      if (!(await this.app.vault.adapter.exists(folder))) {
+        await this.app.vault.createFolder(folder);
+      }
+      await this.app.vault.create(
+        `${folder}/${reportNoteName(data.date)}`,
+        buildReportNote(data, t)
+      );
+    } catch (error) {
+      this.logger.error('Failed to write the publication report note', { error });
+      new Notice(translate(t, 'notice.reportNoteFailed'), 8000);
     }
   }
 

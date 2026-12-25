@@ -55,6 +55,25 @@ export class StaleBaseRevisionError extends SessionError {
   }
 }
 
+/**
+ * The promotion would remove too large a share of the published pages. Nothing is promoted; the
+ * finish can be sent again with `allowMassDelete`. The message starts with a stable code the
+ * plugin matches on.
+ */
+export class MassDeleteBlockedError extends SessionError {
+  static readonly code = 'MASS_DELETE_BLOCKED';
+
+  constructor(removed: number, total: number, emptyVault: boolean) {
+    super(
+      `${MassDeleteBlockedError.code}: ${removed} of ${total} published pages would be removed` +
+        `${emptyVault ? ' (the list of vault notes is empty)' : ''}; nothing was published. ` +
+        'Confirm from an up to date plugin, or raise PUBLISH_MAX_DELETE_RATIO on the server ' +
+        '(0 disables this guard).'
+    );
+    this.name = 'MassDeleteBlockedError';
+  }
+}
+
 export class SessionInvalidError extends SessionError {
   constructor(reason: string, sessionId?: string) {
     super(`Session is invalid: ${reason}`, { sessionId: sessionId });

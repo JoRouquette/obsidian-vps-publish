@@ -7,6 +7,20 @@
 - `apps/obsidian-vps-publish`: Obsidian plugin bundled with esbuild.
 - Shared libs: `libs/core-domain`, `libs/core-application`.
 
+## Publication preview and report
+
+`POST /api/session/:sessionId/preview` takes the vault paths of every publishable note and answers
+what the finish would change: pages added, modified and removed, and the properties of the sent notes
+that the site shows. It reads the raw notes of the session and the production manifest; nothing is
+rendered or promoted. A renamed note counts as one page removed and one added. The plugin calls it
+only when "Preview before publishing" is on (off by default); refusing aborts the session.
+
+A completed finalization result carries `brokenLinks` (links without a target on the rendered pages,
+200 named at most), next to `warnings` and `finalizationTimings`. When a report folder is set in the
+plugin (none by default), a Markdown note is written there after each publication, successful or
+failed. Such a note names private notes, so the plugin never publishes it: it is recognised by its
+folder or by its `obsidianVpsPublishReport` property.
+
 ## Backend API (`apps/node`)
 
 - Stack: Express, TypeScript; CI builds on Node.js 22 and the container runtime is Node 20-alpine.
@@ -52,6 +66,9 @@
   - Rotation: add an entry with a new id and the new hash, switch the client, then remove the old entry. Revocation: remove the entry. Restart the API after each change; the other keys are not affected. A legacy finalization stream token (`ADMIN_LEGACY_STREAM_TOKEN`) already issued stays valid until it expires (15 minutes by default).
   - An invalid `API_KEYS` (bad JSON, missing id, duplicated id or key, hash that is not SHA-256 hex) stops the startup.
   - With `API_KEYS` alone, the finalization stream tokens are signed with a per-process secret: a token issued before a restart is refused.
+- Mass deletion guard:
+  - A publication that would remove more than `PUBLISH_MAX_DELETE_RATIO` (default `0.5`, `0` disables) of the published pages, or that sends an empty list of vault notes, fails with `MASS_DELETE_BLOCKED` before anything is written. A page whose route changes while its note keeps the same vault path (a renamed routing folder) is not counted; a note renamed or moved in the vault counts as removed when its route changes. A publication that sends no note at all (only removals) is not supported yet: it fails and publishes nothing. An older plugin cannot confirm: update it, or raise the ratio for one publication.
+  - The plugin then asks for a confirmation and sends the finish again with `allowMassDelete: true`. A plugin older than the server cannot confirm: set the variable to `0` for that publication.
 - Abandoned sessions purge:
   - At startup, then every `SESSION_PURGE_INTERVAL_MINUTES`, the API looks for `pending` or `active` sessions without activity for more than `SESSION_ABANDON_AFTER_HOURS`. Each accepted notes or assets batch counts as activity.
   - For each one, it deletes the raw notes, the staged content and the staged assets, then marks the session `aborted`. Each purge is logged with the session id and its age in hours.

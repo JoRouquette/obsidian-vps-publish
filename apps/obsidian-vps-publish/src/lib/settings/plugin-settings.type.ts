@@ -11,6 +11,10 @@ export type PluginSettings = PublishPluginSettings &
     locale?: PluginLocale;
     assetsFolder: string;
     enableAssetsVaultFallback: boolean;
+    /** Asks to confirm the changes before they are published. Off by default. */
+    previewBeforePublishing?: boolean;
+    /** Vault folder that receives a report note after each publication. Empty: no report. */
+    publicationReportFolder?: string;
     frontmatterKeysToExclude: string[];
     frontmatterTagsToExclude: string[];
     logLevel: LogLevel;

@@ -182,6 +182,22 @@ describe('FinishSessionHandler', () => {
       );
     });
 
+    it('records the confirmation of a mass deletion', async () => {
+      sessionRepository.findById.mockResolvedValue({ ...baseSession });
+      sessionRepository.save.mockResolvedValue(undefined);
+
+      await handler.handle({
+        sessionId: 'session-1',
+        notesProcessed: 0,
+        assetsProcessed: 0,
+        allowMassDelete: true,
+      });
+
+      expect(sessionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ allowMassDelete: true })
+      );
+    });
+
     it('records an empty vault path list as such, not as missing vault paths', async () => {
       sessionRepository.findById.mockResolvedValue({ ...baseSession });
       sessionRepository.save.mockResolvedValue(undefined);

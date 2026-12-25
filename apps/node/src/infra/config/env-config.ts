@@ -319,6 +319,16 @@ export class EnvConfig {
   }
 
   /**
+   * Share of the published pages above which a publication that removes them is refused until
+   * it is confirmed. 0 disables the check. Default: 0.5
+   */
+  static publishMaxDeleteRatio(): number {
+    const raw = this.norm(process.env.PUBLISH_MAX_DELETE_RATIO);
+    const val = Number(raw);
+    return raw !== '' && Number.isFinite(val) && val >= 0 && val <= 1 ? val : 0.5;
+  }
+
+  /**
    * Size in bytes above which the finalization history is rewritten with its most recent
    * entries. 0 disables the rotation. Default: 5 MiB
    */

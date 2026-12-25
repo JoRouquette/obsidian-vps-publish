@@ -23,6 +23,14 @@ export interface SessionFinalizationResult {
    * match (cache invalidation, search index, upload counts). Absent on a clean success.
    */
   warnings?: string[];
+  /** Links left without a target on the pages rendered by this publication. Capped list. */
+  brokenLinks?: { count: number; items: BrokenLink[] };
+}
+
+export interface BrokenLink {
+  /** Route of the page that holds the link. */
+  page: string;
+  target: string;
 }
 
 /**
@@ -92,6 +100,8 @@ export interface Session {
    * Undefined for an older plugin: the promotion then keeps every production asset.
    */
   unchangedAssetHashes?: string[];
+  /** The publisher confirmed a publication that removes a large share of the published pages. */
+  allowMassDelete?: boolean;
   /**
    * `contentRevision` of production when the session was created. The promotion refuses the
    * session if production changed since. Undefined (older session, no revision yet): no check.

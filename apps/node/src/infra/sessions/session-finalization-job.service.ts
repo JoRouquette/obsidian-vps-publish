@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import { type SessionRepository } from '@core-application';
 import {
+  type BrokenLink,
   type ContentSearchIndex,
   FINALIZATION_PHASE_PROGRESS,
   type FinalizationPhase,
@@ -65,6 +66,9 @@ export type FinalizationJobListener = (job: FinalizationJob) => void;
 /** Total runs of a finalization (the first one included) after which a restart stops resuming it. */
 const MAX_FINALIZATION_ATTEMPTS = 3;
 
+/** Broken links named in a result; their count is always complete. */
+const MAX_REPORTED_BROKEN_LINKS = 200;
+
 /** Recorded for a session finished by an older version, which left no finalization record. */
 const LEGACY_FINALIZATION_ERROR =
   'This session was finished by an earlier server version that left no finalization record; publish again.';
@@ -81,16 +85,19 @@ export class SessionFinalizationJobService {
   private readonly historyMaxBytes: number;
   private historyWrites: Promise<void> = Promise.resolve();
 
+  private readonly maxDeleteRatio: number;
+
   constructor(
     private readonly sessionFinalizer: SessionFinalizerService,
     private readonly stagingManager: StagingManager,
     private readonly sessionRepository: SessionRepository,
     private readonly logger?: LoggerPort,
     maxConcurrentJobs?: number,
-    options?: { historyMaxBytes?: number }
+    options?: { historyMaxBytes?: number; maxDeleteRatio?: number }
   ) {
     this.maxConcurrentJobs = maxConcurrentJobs ?? 5;
     this.historyMaxBytes = options?.historyMaxBytes ?? 0;
+    this.maxDeleteRatio = options?.maxDeleteRatio ?? 0;
     this.historyFilePath = path.join(
       this.stagingManager.contentRootPath,
       '.admin',
@@ -525,9 +532,15 @@ export class SessionFinalizationJobService {
       }
 
       // STEP 1: Rebuild from stored notes (heaviest operation)
+      const brokenLinks: BrokenLink[] = [];
+      let brokenLinkCount = 0;
       const customIndexesHtml = await this.sessionFinalizer.rebuildFromStored(
         job.sessionId,
-        transitionToPhase
+        transitionToPhase,
+        (link) => {
+          brokenLinkCount += 1;
+          if (brokenLinks.length < MAX_REPORTED_BROKEN_LINKS) brokenLinks.push(link);
+        }
       );
 
       // The vault paths sent with the finish decide which production pages stay. The staging
@@ -558,6 +571,11 @@ export class SessionFinalizationJobService {
           keepStaging: true,
           baseRevision: session?.baseRevision,
           unchangedAssetHashes: session?.unchangedAssetHashes,
+          deletionGuard: {
+            maxRatio: this.maxDeleteRatio,
+            emptyVault: session?.vaultPaths?.length === 0,
+            allowed: session?.allowMassDelete === true,
+          },
         }
       );
 
@@ -591,6 +609,9 @@ export class SessionFinalizationJobService {
         contentRevision,
         finalizationTimings: { ...(job.phaseTimings ?? {}) },
         ...(warnings.length > 0 ? { warnings } : {}),
+        ...(brokenLinkCount > 0
+          ? { brokenLinks: { count: brokenLinkCount, items: brokenLinks } }
+          : {}),
       };
 
       // Record the state before telling anyone: a client that reacts to the notification (a

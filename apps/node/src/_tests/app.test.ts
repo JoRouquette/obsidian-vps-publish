@@ -82,6 +82,7 @@ jest.mock('../infra/config/env-config', () => ({
     sessionAbandonAfterHours: jest.fn(() => 0), // Purge disabled: no timer, no disk scan
     sessionPurgeIntervalMinutes: jest.fn(() => 60),
     sessionRetentionDays: jest.fn(() => 0), // Deletion disabled: no timer, no disk scan
+    publishMaxDeleteRatio: jest.fn(() => 0.5),
     uploadMaxChunksPerUpload: jest.fn(() => 200),
     uploadMaxBytesPerUpload: jest.fn(() => 512 * 1024 * 1024),
     uploadMaxInflightBytesPerSession: jest.fn(() => 1024 * 1024 * 1024),
