@@ -129,6 +129,25 @@ export class ValidateLinksService {
   }
 
   /**
+   * Validate the links of a piece of HTML that is written into a page afterwards, such as the
+   * custom content of a folder index. Returns the piece itself, without a document around it.
+   */
+  validateFragment(
+    html: string,
+    manifest: { pages: ManifestPage[]; folderDisplayNames?: Record<string, string> },
+    routePath: string
+  ): string {
+    const fixed = this.validateLinksInHtml(
+      html,
+      manifest.pages,
+      routePath,
+      this.logger,
+      manifest.folderDisplayNames
+    );
+    return fixed === html ? html : (cheerio.load(fixed)('body').html() ?? html);
+  }
+
+  /**
    * Validate links within a single HTML document.
    *
    * This pass is intentionally more permissive than the renderer:

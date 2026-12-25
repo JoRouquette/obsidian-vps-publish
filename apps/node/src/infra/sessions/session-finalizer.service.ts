@@ -413,6 +413,7 @@ export class SessionFinalizerService {
       folderDisplayNames: session.folderDisplayNames,
       log,
     });
+    await this.applyAssetRenames(session, contentRoot, keptProductionPages, log);
     await new ValidateLinksService(this.logger).validateAllLinks(
       contentRoot,
       { pages: keptProductionPages },
@@ -718,15 +719,7 @@ export class SessionFinalizerService {
     }
     try {
       const productionRoot = this.stagingManager.publishedContentRoot;
-      const segmentsOf = (page: ManifestPage): string[] => {
-        const route = page.route.replace(/^\/+|\/+$/g, '');
-        const segments = route ? route.split('/') : [page.slug.value];
-        if (segments.some((segment) => segment === '..' || segment === '.' || segment === '')) {
-          throw new Error(`Unsafe route: ${page.route}`);
-        }
-        segments[segments.length - 1] = `${segments[segments.length - 1]}.html`;
-        return segments;
-      };
+      const segmentsOf = (page: ManifestPage): string[] => this.pageSegments(page);
       const stalePages = await selectSkippedPagesWithStaleLinks({
         stagedPages: args.stagedPages,
         productionPages: await this.stagingManager.loadAllProductionPages(),
@@ -770,6 +763,57 @@ export class SessionFinalizerService {
       });
     }
   }
+  /** Path of the HTML file of a page, relative to a content root. */
+  private pageSegments(page: ManifestPage): string[] {
+    const route = page.route.replace(/^\/+|\/+$/g, '');
+    const segments = route ? route.split('/') : [page.slug.value];
+    if (segments.some((segment) => segment === '..' || segment === '.' || segment === '')) {
+      throw new Error(`Unsafe route: ${page.route}`);
+    }
+    segments[segments.length - 1] = `${segments[segments.length - 1]}.html`;
+    return segments;
+  }
+
+  /**
+   * A session without note can publish a file under another name (.png to .webp): the published
+   * pages that name it are staged and rewritten, as the rendered pages of a session are.
+   */
+  private async applyAssetRenames(
+    session: { assetPathMappings?: Record<string, string>; baseRevision?: unknown },
+    contentRoot: string,
+    keptPages: readonly ManifestPage[],
+    log: LoggerPort
+  ): Promise<void> {
+    const mappings = session.assetPathMappings ?? {};
+    const names = Object.keys(mappings).flatMap((original) => {
+      const name = path.basename(original);
+      return [name, encodeURIComponent(name)];
+    });
+    // Without a base revision a published page must not be copied: see the stale links.
+    if (names.length === 0 || session.baseRevision === undefined) return;
+
+    for (const page of keptPages) {
+      try {
+        const segments = this.pageSegments(page);
+        const source = resolveWithinRoot(this.stagingManager.publishedContentRoot, ...segments);
+        const destination = resolveWithinRoot(contentRoot, ...segments);
+        // A page already staged carries its corrected links: it is rewritten where it is.
+        const staged = await fs.readFile(destination, 'utf-8').catch(() => undefined);
+        if (staged !== undefined) continue;
+        const html = await fs.readFile(source, 'utf-8');
+        if (!names.some((name) => html.includes(name))) continue;
+        await fs.mkdir(path.dirname(destination), { recursive: true });
+        await fs.copyFile(source, destination);
+      } catch (error) {
+        log.warn('A page could not be staged for an asset rename: it keeps the former name', {
+          route: page.route,
+          error,
+        });
+      }
+    }
+    await replaceAssetPathsInHtmlFiles(contentRoot, mappings, log);
+  }
+
   /**
    * Convert markdown links to .md files into wikilink syntax.
    * [text](file.md) → [[file|text]]

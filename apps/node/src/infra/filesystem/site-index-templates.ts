@@ -85,6 +85,16 @@ export function renderFolderIndex(
 </div>`;
 }
 
+const ROOT_CUSTOM_CONTENT = /^\s*<div class="markdown-body">([\s\S]*)<h1>Dossiers<\/h1>/;
+const FOLDER_CUSTOM_CONTENT =
+  /^\s*<div class="markdown-body">\s*<h1>[\s\S]*?<\/h1>([\s\S]*?)(?:<section>\s*<h2>(?:Sous-dossiers|Pages)<\/h2>[\s\S]*)?<\/div>\s*$/;
+
+/** Custom content of an index rendered by the two templates above, or `null` when it has none. */
+export function extractIndexCustomContent(html: string, folderPath: string): string | null {
+  const pattern = folderPath === '/' ? ROOT_CUSTOM_CONTENT : FOLDER_CUSTOM_CONTENT;
+  return pattern.exec(html)?.[1].trim() || null;
+}
+
 function withLeadingSlash(route: string): string {
   if (!route) return '/';
   return route.startsWith('/') ? route : `/${route}`;

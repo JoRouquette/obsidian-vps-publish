@@ -158,4 +158,22 @@ describe('StagingManager - incremental publication and unchanged assets', () => 
     expect(await finalAssetPaths()).toEqual(['_assets/copy.pdf', '_assets/doc.pdf']);
     expect(await exists('_assets/copy.pdf')).toBe(true);
   });
+
+  it('promotes a session without staging manifest and keeps the declared assets', async () => {
+    await fs.rm(stagingManager.contentStagingPath(sessionId), { recursive: true, force: true });
+    const promoteWithoutUpload = () =>
+      stagingManager.promoteSession(sessionId, [], undefined, undefined, 'revision-2', {
+        keepStaging: true,
+        unchangedAssetHashes: ['pdf-hash'],
+        allowEmptyStaging: true,
+      });
+
+    await promoteWithoutUpload();
+    // A second identical call gives the same result
+    await promoteWithoutUpload();
+
+    expect(await finalAssetPaths()).toEqual(['_assets/doc.pdf']);
+    expect(await exists('_assets/doc.pdf')).toBe(true);
+    expect(await exists('_assets/old.png')).toBe(false);
+  });
 });

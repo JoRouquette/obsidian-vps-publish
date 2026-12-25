@@ -98,6 +98,7 @@ import {
   prepareSessionBootstrapPlan,
   startSessionBootstrapEarly,
 } from './lib/utils/session-bootstrap-plan.util';
+import { skipUnstartedStep } from './lib/utils/skip-unstarted-step.util';
 import { selectVpsOrAuto } from './lib/utils/vps-selector';
 
 /** Settings as loaded from disk, before the legacy VPS migration. */
@@ -1351,8 +1352,10 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         this.logger.debug('Assets uploaded', { assetsUploaded: stats.assetsUploaded });
       } else {
         // Pas d'assets à uploader, on skip l'étape
-        stepProgressManager.skipStep(
+        skipUnstartedStep(
+          stepProgressManager,
           ProgressStepId.UPLOAD_ASSETS,
+          getStepLabel(t, ProgressStepId.UPLOAD_ASSETS),
           translate(t, 'plugin.progress.uploadAssets.skip')
         );
       }

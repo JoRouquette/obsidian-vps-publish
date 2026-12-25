@@ -12,6 +12,7 @@ import { type SessionRepository } from '@core-application';
 import {
   type BrokenLink,
   type ContentSearchIndex,
+  type CustomIndexConfig,
   FINALIZATION_PHASE_PROGRESS,
   type FinalizationPhase,
   type LoggerPort,
@@ -24,11 +25,21 @@ import {
 import { ManifestFileSystem } from '../filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../filesystem/notes-file-system.storage';
 import { type RevisionIntent, type RevisionStore } from '../filesystem/revision-store';
+import { extractIndexCustomContent } from '../filesystem/site-index-templates';
 import { type StagingManager } from '../filesystem/staging-manager';
 import { BacklinksIndexer } from '../search/backlinks-indexer';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { type SessionFinalizerService } from './session-finalizer.service';
+import { ValidateLinksService } from './validate-links.service';
+
+/** Custom content of a folder index, read from the published site. */
+interface PublishedIndexContent {
+  folder: string;
+  /** Note the content comes from: it stays while this note is published. */
+  vaultPath: string;
+  html: string;
+}
 
 export interface FinalizationJob {
   jobId: string;
@@ -114,7 +125,7 @@ export class SessionFinalizationJobService {
     this.maxDeleteRatio = options?.maxDeleteRatio ?? 0;
     this.backlinksMaxPerPage = options?.backlinksMaxPerPage ?? 100;
     this.historyFilePath = path.join(
-      this.stagingManager.contentRootPath,
+      this.stagingManager.publishedContentRoot,
       '.admin',
       'finalization-history.jsonl'
     );
@@ -599,6 +610,12 @@ export class SessionFinalizationJobService {
         allCollectedRoutes = await this.loadStagingRoutes(job.sessionId);
       }
 
+      // Read before the promotion: the staging copy overwrites the folder indexes.
+      const publishedIndexContents = await this.loadPublishedIndexContents(
+        session?.customIndexConfigs ?? [],
+        customIndexesHtml
+      );
+
       // STEP 2: Promote staging to production (with deleted page detection and pipelineSignature injection)
       transitionToPhase('promoting_content');
       this.revisions?.writeIntent(job.sessionId, {
@@ -618,6 +635,10 @@ export class SessionFinalizationJobService {
           keepStaging: true,
           target,
           allowEmptyStaging: session?.vaultPaths !== undefined && session.notesProcessed === 0,
+          refuseEmptyStaging:
+            session?.notesProcessed === 0 && !session.vaultPaths && session.assetsProcessed
+              ? true
+              : undefined,
           baseRevision: session?.baseRevision,
           unchangedAssetHashes: session?.unchangedAssetHashes,
           deletionGuard: {
@@ -634,7 +655,7 @@ export class SessionFinalizationJobService {
       // manifests, we must regenerate indexes so they reflect ALL pages.
       transitionToPhase('rebuilding_indexes');
       const builtRoot = target?.contentRoot ?? this.stagingManager.publishedContentRoot;
-      await this.rebuildProductionHtmlIndexes(builtRoot, customIndexesHtml);
+      await this.rebuildProductionHtmlIndexes(builtRoot, customIndexesHtml, publishedIndexContents);
 
       // STEP 3: Rebuild search index from PRODUCTION manifest (after merge)
       // CRITICAL: This must happen AFTER promoteSession to include all pages
@@ -1104,7 +1125,8 @@ export class SessionFinalizationJobService {
    */
   private async rebuildProductionHtmlIndexes(
     contentRoot: string,
-    customIndexesHtml?: Map<string, string>
+    customIndexesHtml: Map<string, string> | undefined,
+    publishedIndexContents: PublishedIndexContent[]
   ): Promise<void> {
     const manifestStorage = new ManifestFileSystem(contentRoot, this.logger);
     const manifest = await manifestStorage.load();
@@ -1114,10 +1136,62 @@ export class SessionFinalizationJobService {
       return;
     }
 
-    await manifestStorage.rebuildIndex(manifest, customIndexesHtml);
+    const contents = new Map(customIndexesHtml);
+    const publishedNotes = new Set(manifest.pages.map((page) => page.vaultPath));
+    for (const { folder, vaultPath, html } of publishedIndexContents) {
+      if (publishedNotes.has(vaultPath)) contents.set(folder, html);
+    }
+    // This text is written after the link validation of the session: a page that it links to may
+    // have left the site, or come back.
+    const linkValidator = new ValidateLinksService(this.logger);
+    for (const [folder, html] of contents) {
+      const route = folder === '/' ? '/index' : `${folder}/index`;
+      contents.set(folder, linkValidator.validateFragment(html, manifest, route));
+    }
+
+    await manifestStorage.rebuildIndex(manifest, contents);
     this.logger?.info('[JOB] Production HTML indexes rebuilt', {
       pageCount: manifest.pages.length,
     });
+  }
+
+  /**
+   * Custom content of the published indexes whose note this session did not send: the plugin skips
+   * an unchanged note, so the content only exists in the index that production holds.
+   */
+  private async loadPublishedIndexContents(
+    configs: CustomIndexConfig[],
+    sentContents: Map<string, string> | undefined
+  ): Promise<PublishedIndexContent[]> {
+    const contents: PublishedIndexContent[] = [];
+    if (configs.length === 0) return contents;
+    const production = await new ManifestFileSystem(
+      this.stagingManager.publishedContentRoot,
+      this.logger
+    ).load();
+    for (const config of configs) {
+      const folder = config.folderPath || '/';
+      if (sentContents?.has(folder)) continue;
+
+      // Only reuse the content that this very note produced: the setting may name another one now.
+      const fromSameNote = production?.pages.some(
+        (page) =>
+          page.isCustomIndex &&
+          page.vaultPath === config.indexFilePath &&
+          page.route === `${config.folderPath}/index`
+      );
+      if (!fromSameNote) continue;
+
+      const indexPath = path.join(
+        this.stagingManager.publishedContentRoot,
+        ...folder.split('/').filter(Boolean),
+        'index.html'
+      );
+      const published = await fs.readFile(indexPath, 'utf8').catch(() => null);
+      const html = published === null ? null : extractIndexCustomContent(published, folder);
+      if (html) contents.push({ folder, vaultPath: config.indexFilePath, html });
+    }
+    return contents;
   }
 
   private async loadStagingPages(sessionId: string): Promise<ManifestPage[]> {

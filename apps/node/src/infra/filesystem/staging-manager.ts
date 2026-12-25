@@ -151,6 +151,9 @@ export class StagingManager {
    *   are already published and still referenced. The production assets with one of these hashes stay
    *   in the manifest (unless the staging brings the same path). Undefined (older plugin): every
    *   production asset stays. An empty list: no production asset stays.
+   * @param options.allowEmptyStaging - The session uploaded no note (nothing changed, or pages only
+   *   left the vault): without staging manifest, the promotion starts from the production manifest
+   *   and only applies the removals. It needs `allCollectedRoutes` and a published site.
    * @returns PromotionStats with deduplication metrics
    */
   async promoteSession(
@@ -173,6 +176,8 @@ export class StagingManager {
        * removals) is then built from production, instead of failing for lack of staging manifest.
        */
       allowEmptyStaging?: boolean;
+      /** Assets sent with no note and no vault list: nothing says which pages to keep. */
+      refuseEmptyStaging?: boolean;
       /** Refuses a promotion that removes more than `maxRatio` of the pages. 0: no check. */
       deletionGuard?: { maxRatio: number; emptyVault: boolean; allowed: boolean };
     }
@@ -215,8 +220,20 @@ export class StagingManager {
         throw new StaleBaseRevisionError(baseRevision, productionRevision);
       }
 
-      if (!stagingManifest && options?.allowEmptyStaging && productionManifest) {
-        stagingManifest = { ...productionManifest, sessionId, pages: [], assets: undefined };
+      // A session without note stages at most its assets: the pages come from production.
+      if (options?.refuseEmptyStaging) {
+        stagingManifest = null;
+      } else if (
+        options?.allowEmptyStaging &&
+        productionManifest &&
+        !stagingManifest?.pages.length
+      ) {
+        stagingManifest = {
+          ...productionManifest,
+          sessionId,
+          pages: [],
+          assets: stagingManifest?.assets,
+        };
       }
       if (!stagingManifest) {
         throw new Error(`Staging manifest not found for session ${sessionId}`);

@@ -50,7 +50,12 @@ export class StepProgressManagerAdapter implements StepProgressManagerPort {
     private readonly messages: StepMessages
   ) {}
 
-  startStep(stepId: ProgressStepId, label: string, total: number): ProgressStep {
+  startStep(
+    stepId: ProgressStepId,
+    label: string,
+    total: number,
+    options?: { silent?: boolean }
+  ): ProgressStep {
     const metadata: ProgressStepMetadata = {
       id: stepId,
       label,
@@ -65,7 +70,7 @@ export class StepProgressManagerAdapter implements StepProgressManagerPort {
 
     // Notification de démarrage
     const startMsg = this.messages.getStartMessage(stepId);
-    if (startMsg) {
+    if (startMsg && !options?.silent) {
       this.notificationPort.info(startMsg);
     }
 
