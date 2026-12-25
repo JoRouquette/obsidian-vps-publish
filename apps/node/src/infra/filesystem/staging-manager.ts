@@ -19,6 +19,7 @@ import { SlugChangeDetectorService } from '../sessions/slug-change-detector.serv
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { assertSafeId } from '../utils/safe-id.util';
 import { MANIFEST_MIGRATIONS, readVersioned, SCHEMA_VERSION } from '../utils/schema-version.util';
+import { REVISIONS_DIR } from './published-roots';
 import { sessionNotesRoot } from './session-notes-file.storage';
 
 /**
@@ -486,8 +487,8 @@ export class StagingManager {
    */
   async purgeAll(): Promise<void> {
     this.logger?.warn('Purging all content and assets from VPS');
-    await this.clearRootExcept(this.contentRoot, []);
-    await this.clearRootExcept(this.assetsRoot, []);
+    await this.clearRootExcept(this.contentRoot, [REVISIONS_DIR]);
+    await this.clearRootExcept(this.assetsRoot, [REVISIONS_DIR]);
     if (this.sessionsRoot) {
       await this.clearRootExcept(this.sessionsRoot, []);
     }
@@ -691,7 +692,10 @@ export class StagingManager {
     };
 
     // Get list of assets currently in production
-    const productionAssetsList = await this.listAllFiles(this.assetsRoot, ['.staging']);
+    const productionAssetsList = await this.listAllFiles(this.assetsRoot, [
+      '.staging',
+      REVISIONS_DIR,
+    ]);
     const productionAssets = new Set(productionAssetsList);
 
     // Get list of assets in staging

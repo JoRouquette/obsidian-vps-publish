@@ -34,6 +34,38 @@ describe('StagingManager.purgeAll with a sessions root', () => {
     expect(fs.readdirSync(path.join(base, 'sessions'))).toEqual([]);
   });
 
+  it('keeps the reserved revisions folder of both published roots', async () => {
+    for (const dir of ['content', 'assets']) {
+      fs.mkdirSync(path.join(base, dir, '.revisions', 'r1'), { recursive: true });
+      fs.writeFileSync(path.join(base, dir, '.revisions', 'r1', 'kept.txt'), 'kept');
+    }
+    const manager = new StagingManager(path.join(base, 'content'), path.join(base, 'assets'));
+
+    await manager.purgeAll();
+
+    expect(fs.readdirSync(path.join(base, 'content'))).toEqual(['.revisions']);
+    expect(fs.readdirSync(path.join(base, 'assets'))).toEqual(['.revisions']);
+  });
+
+  it('keeps the revisions assets while synchronizing the published assets', async () => {
+    const assets = path.join(base, 'assets');
+    const revisionAsset = path.join(assets, '.revisions', 'r1', 'kept.txt');
+    const stagingAssets = path.join(base, 'staging-assets');
+    fs.mkdirSync(path.dirname(revisionAsset), { recursive: true });
+    fs.writeFileSync(revisionAsset, 'kept');
+    fs.mkdirSync(stagingAssets);
+    const manager = new StagingManager(path.join(base, 'content'), assets);
+
+    await (
+      manager as unknown as {
+        synchronizeAssets(staging: string, referenced: Set<string>): Promise<void>;
+      }
+    ).synchronizeAssets(stagingAssets, new Set());
+
+    expect(fs.existsSync(revisionAsset)).toBe(true);
+    expect(fs.existsSync(path.join(assets, 'file.json'))).toBe(false);
+  });
+
   it('leaves sessions alone when no sessions root is given', async () => {
     const manager = new StagingManager(path.join(base, 'content'), path.join(base, 'assets'));
 

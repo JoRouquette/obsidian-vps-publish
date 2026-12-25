@@ -25,6 +25,7 @@ import { FileSystemSessionRepository } from '../../filesystem/file-system-sessio
 import { removeLegacySessionFiles } from '../../filesystem/legacy-session-cleanup';
 import { ManifestFileSystem } from '../../filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../../filesystem/notes-file-system.storage';
+import { publishedRoots } from '../../filesystem/published-roots';
 import { SessionNotesFileStorage } from '../../filesystem/session-notes-file.storage';
 import { StagingManager } from '../../filesystem/staging-manager';
 import { UuidIdGenerator } from '../../id/uuid-id.generator';
@@ -138,7 +139,7 @@ export function createApp(rootLogger?: LoggerPort) {
   // Static assets with moderate caching (revalidated via ?cv= query param)
   app.use(
     '/assets',
-    express.static(EnvConfig.assetsRoot(), {
+    express.static(publishedRoots.assetsRoot(), {
       etag: true,
       lastModified: true,
       maxAge: '7d', // Cache assets for 7 days; frontend appends ?cv= for cache-busting
@@ -157,7 +158,7 @@ export function createApp(rootLogger?: LoggerPort) {
   // Enable ETags for content files but keep short max-age for freshness
   app.use(
     '/content',
-    express.static(EnvConfig.contentRoot(), {
+    express.static(publishedRoots.contentRoot(), {
       dotfiles: 'ignore', // Never serve .staging (raw notes, cleanup rules) or any other dot entry
       etag: true, // Enable ETag for conditional requests (If-None-Match)
       lastModified: true, // Enable Last-Modified for conditional requests (If-Modified-Since)
@@ -203,8 +204,8 @@ export function createApp(rootLogger?: LoggerPort) {
 
   // Log app startup and config
   rootLogger?.debug('Initializing Express app', {
-    assetsRoot: EnvConfig.assetsRoot(),
-    contentRoot: EnvConfig.contentRoot(),
+    assetsRoot: publishedRoots.assetsRoot(),
+    contentRoot: publishedRoots.contentRoot(),
     sessionsRoot: EnvConfig.sessionsRoot(),
     uiRoot: EnvConfig.uiRoot(),
     loggerLevel: EnvConfig.loggerLevel(),
@@ -215,14 +216,14 @@ export function createApp(rootLogger?: LoggerPort) {
   const calloutRenderer = new CalloutRendererService();
   const markdownRenderer = new MarkdownItRenderer(calloutRenderer, rootLogger);
   const stagingManager = new StagingManager(
-    EnvConfig.contentRoot(),
-    EnvConfig.assetsRoot(),
+    publishedRoots.contentRoot(),
+    publishedRoots.assetsRoot(),
     rootLogger,
     EnvConfig.sessionsRoot()
   );
   // Older versions kept session files in the served content folder: drop them (never throws)
   // Skipped when the sessions root overlaps the content root: live sessions would be deleted.
-  const contentRootAbs = path.resolve(EnvConfig.contentRoot());
+  const contentRootAbs = path.resolve(publishedRoots.contentRoot());
   const sessionsRootAbs = path.resolve(EnvConfig.sessionsRoot());
   const sessionsOverlapContent =
     sessionsRootAbs === contentRootAbs || sessionsRootAbs.startsWith(contentRootAbs + path.sep);
@@ -232,15 +233,15 @@ export function createApp(rootLogger?: LoggerPort) {
       sessionsRoot: sessionsRootAbs,
     });
   } else {
-    void removeLegacySessionFiles(EnvConfig.contentRoot(), rootLogger);
+    void removeLegacySessionFiles(publishedRoots.contentRoot(), rootLogger);
   }
-  const sessionNotesStorage = new SessionNotesFileStorage(EnvConfig.contentRoot(), rootLogger);
+  const sessionNotesStorage = new SessionNotesFileStorage(publishedRoots.contentRoot(), rootLogger);
   const noteStorage = (sessionId: string) =>
     new NotesFileSystemStorage(stagingManager.contentStagingPath(sessionId), rootLogger);
   const manifestFileSystem = (sessionId: string) =>
     new ManifestFileSystem(stagingManager.contentStagingPath(sessionId), rootLogger);
   // Production manifest (for reading existing asset hashes in CreateSessionHandler)
-  const productionManifest = new ManifestFileSystem(EnvConfig.contentRoot(), rootLogger);
+  const productionManifest = new ManifestFileSystem(publishedRoots.contentRoot(), rootLogger);
   const assetStorage = (sessionId: string) =>
     new AssetsFileSystemStorage(stagingManager.assetsStagingPath(sessionId), rootLogger);
   const sessionRepository = new FileSystemSessionRepository(EnvConfig.sessionsRoot(), rootLogger);
@@ -345,7 +346,7 @@ export function createApp(rootLogger?: LoggerPort) {
   );
 
   // Content version service for PWA cache invalidation
-  const contentVersionService = new ContentVersionService(EnvConfig.contentRoot(), rootLogger);
+  const contentVersionService = new ContentVersionService(publishedRoots.contentRoot(), rootLogger);
   const runtimeControl = new AdminRuntimeControlService();
   const adminDashboardService = new AdminDashboardService(
     productionManifest,
@@ -356,7 +357,8 @@ export function createApp(rootLogger?: LoggerPort) {
     backpressure,
     perfMonitor,
     rootLogger,
-    EnvConfig
+    EnvConfig,
+    publishedRoots
   );
 
   // Hook finalization completion to update content version
@@ -498,7 +500,7 @@ export function createApp(rootLogger?: LoggerPort) {
   // SEO routes (sitemap.xml, robots.txt)
   const manifestLoader = async (): Promise<Manifest> => {
     const fs = await import('node:fs/promises');
-    const manifestPath = path.join(EnvConfig.contentRoot(), '_manifest.json');
+    const manifestPath = path.join(publishedRoots.contentRoot(), '_manifest.json');
     const raw = await fs.readFile(manifestPath, 'utf-8');
     return readVersioned(JSON.parse(raw), MANIFEST_MIGRATIONS) as Manifest;
   };
@@ -675,7 +677,7 @@ export function createApp(rootLogger?: LoggerPort) {
     ANGULAR_DIST,
     ssrEnabled,
     rootLogger,
-    EnvConfig.contentRoot(), // For cache invalidation based on manifest changes
+    publishedRoots.contentRoot(), // For cache invalidation based on manifest changes
     true, // Enable SSR caching
     trustedOrigin // Avoids Host-header cache poisoning
   );

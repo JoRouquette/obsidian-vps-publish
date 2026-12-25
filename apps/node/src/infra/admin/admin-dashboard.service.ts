@@ -14,6 +14,7 @@ import { EnvConfig } from '../config/env-config';
 import { type ContentVersionService } from '../content-version/content-version.service';
 import { FileSystemSessionRepository } from '../filesystem/file-system-session.repository';
 import { type ManifestFileSystem } from '../filesystem/manifest-file-system';
+import type { PublishedRoots } from '../filesystem/published-roots';
 import type { BackpressureMiddleware } from '../http/express/middleware/backpressure.middleware';
 import type { PerformanceMonitoringMiddleware } from '../http/express/middleware/performance-monitoring.middleware';
 import {
@@ -175,7 +176,8 @@ export class AdminDashboardService {
     private readonly backpressure: BackpressureMiddleware | undefined,
     private readonly perfMonitor: PerformanceMonitoringMiddleware | undefined,
     private readonly logger: LoggerPort | undefined,
-    private readonly env: typeof EnvConfig
+    private readonly env: typeof EnvConfig,
+    private readonly roots: PublishedRoots = env
   ) {}
 
   async getSnapshot(): Promise<AdminDashboardSnapshot> {
@@ -347,9 +349,9 @@ export class AdminDashboardService {
   private async getStorageSummary(): Promise<AdminStorageSummary> {
     const manifest = await this.manifestStorage.load();
     const [contentBytes, assetsBytes, disk, rotatedLogs] = await Promise.all([
-      this.getDirectorySize(this.env.contentRoot()),
-      this.getDirectorySize(this.env.assetsRoot()),
-      this.getDiskSummary(this.env.contentRoot()),
+      this.getDirectorySize(this.roots.contentRoot()),
+      this.getDirectorySize(this.roots.assetsRoot()),
+      this.getDiskSummary(this.roots.contentRoot()),
       this.getRotatedLogsSummary(),
     ]);
 
@@ -376,8 +378,8 @@ export class AdminDashboardService {
     const manifest = await this.manifestStorage.load();
     const contentVersion = await this.contentVersionService.getVersion();
     const logPath = await this.resolveLogFilePath();
-    const contentVersionPath = path.join(this.env.contentRoot(), '_content-version.json');
-    const searchIndexPath = path.join(this.env.contentRoot(), '_search-index.json');
+    const contentVersionPath = path.join(this.roots.contentRoot(), '_content-version.json');
+    const searchIndexPath = path.join(this.roots.contentRoot(), '_search-index.json');
 
     const [contentVersionExists, searchIndex, missingPageFiles, missingAssetFiles] =
       await Promise.all([
@@ -718,7 +720,7 @@ export class AdminDashboardService {
           .replace(/^\/+assets\/+/i, '')
           .replace(/^\/+/, '')
           .replace(/^_assets\/+/, '_assets/');
-        const assetPath = path.join(this.env.assetsRoot(), relativeAssetPath);
+        const assetPath = path.join(this.roots.assetsRoot(), relativeAssetPath);
         return (await this.pathExists(assetPath)) ? 0 : 1;
       })
     );
@@ -754,12 +756,12 @@ export class AdminDashboardService {
   private resolveHtmlPath(route: string): string {
     const normalized = route.replace(/^\/+/, '').replace(/\/+$/, '');
     if (!normalized) {
-      return path.join(this.env.contentRoot(), 'index.html');
+      return path.join(this.roots.contentRoot(), 'index.html');
     }
 
     const segments = normalized.split('/');
     const file = segments.pop() ?? 'index';
-    return path.join(this.env.contentRoot(), ...segments, `${file}.html`);
+    return path.join(this.roots.contentRoot(), ...segments, `${file}.html`);
   }
 
   private async pathExists(targetPath: string): Promise<boolean> {
