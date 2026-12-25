@@ -1,3 +1,4 @@
+export * from './constants/api-protocol.constants';
 export * from './constants/internal-link.constants';
 export * from './dataview';
 export * from './entities';

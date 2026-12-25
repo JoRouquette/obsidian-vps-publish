@@ -163,6 +163,15 @@ export class AdminDashboardComponent implements OnInit {
     await this.admin.rotateLogs();
   }
 
+  async rollback(revision: string): Promise<void> {
+    const confirmed = window.confirm(
+      'Revenir à cette publication ? Les contenus retirés depuis redeviendront visibles.'
+    );
+    if (confirmed) {
+      await this.admin.rollback(revision);
+    }
+  }
+
   async onTabChange(index: number): Promise<void> {
     this.selectedTabIndex.set(index);
     const tab = this.tabs[index];
@@ -205,6 +214,7 @@ export class AdminDashboardComponent implements OnInit {
           onToggleMaintenance: () => this.toggleMaintenance(),
           onSaveBackpressure: () => this.saveBackpressure(),
           onRotateLogs: () => this.rotateLogs(),
+          onRollback: (revision: string) => this.rollback(revision),
         };
       case 'observability':
         return {
@@ -245,6 +255,7 @@ export type AdminOperationsTabInputs = {
   onToggleMaintenance: () => Promise<void>;
   onSaveBackpressure: () => Promise<void>;
   onRotateLogs: () => Promise<void>;
+  onRollback: (revision: string) => Promise<void>;
 };
 
 export type AdminOverviewTabInputs = {

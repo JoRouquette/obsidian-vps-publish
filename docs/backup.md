@@ -15,6 +15,8 @@
 
 Si `ADMIN_REVOKED_TOKENS_FILE` place les jetons révoqués hors de `SESSIONS_ROOT`, ajoutez ce fichier avec `--config`. Après une restauration, recopiez-le à son emplacement : sinon les jetons révoqués redeviennent valides jusqu'à leur expiration.
 
+Avec `REVISIONS_ENABLED`, seule la révision servie au début de la sauvegarde est copiée, avec son pointeur. Les autres révisions, qui sont de l'historique, ne sont pas sauvegardées. Si la révision servie est supprimée pendant la copie, la sauvegarde échoue : relancez-la.
+
 ## Sauvegarder
 
 Copiez `scripts/backup.mjs` sur l'hôte, dans le dossier du déploiement. Arrêtez le serveur pendant la copie : une publication en cours donnerait une sauvegarde incohérente.

@@ -7,6 +7,15 @@ type Persisted = Record<string, unknown>;
 export type SchemaMigration = (doc: Persisted) => Persisted;
 
 /**
+ * Migration chains of the persisted documents. Entry `n` upgrades version n (index 0 is
+ * unused). All are empty while no format has changed since version 1: raising
+ * `SCHEMA_VERSION` requires an entry for every older version in each chain.
+ */
+export const SESSION_MIGRATIONS: readonly SchemaMigration[] = [];
+export const MANIFEST_MIGRATIONS: readonly SchemaMigration[] = [];
+export const UPLOADS_MIGRATIONS: readonly SchemaMigration[] = [];
+
+/**
  * Brings a persisted document to the current schema and drops its `schemaVersion`.
  * An absent version counts as 1 (files written before versioning). A version without a
  * migration (unknown, newer, not a number) is read as is: reading must not fail on it.

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { type LeafletBlock, type LoggerPort, type Manifest } from '@core-domain';
 import { load } from 'cheerio';
 
+import { writeFileAtomic } from '../utils/atomic-write.util';
+
 interface ReplacementPattern {
   pattern: RegExp;
   replacement: string;
@@ -262,7 +264,7 @@ export async function replaceAssetPathsInHtmlFiles(
     }
 
     if (modified) {
-      await fs.writeFile(htmlFile, content, 'utf-8');
+      await writeFileAtomic(htmlFile, content);
       filesModified++;
       totalReplacements += fileReplacements;
       log.debug('Replaced asset paths in HTML file', {

@@ -32,7 +32,7 @@ interface SSRCacheConfig {
   /** stale-while-revalidate window in seconds (default: 300) */
   staleWhileRevalidateSeconds: number;
   /** Path to content root for manifest hash (build ID) */
-  contentRoot: string;
+  contentRoot: string | (() => string);
 }
 
 /**
@@ -108,7 +108,8 @@ export class SSRCacheMiddleware {
    */
   private computeBuildId(): string {
     try {
-      const manifestPath = path.join(this.config.contentRoot, '_manifest.json');
+      const root = this.config.contentRoot;
+      const manifestPath = path.join(typeof root === 'function' ? root() : root, '_manifest.json');
       if (fs.existsSync(manifestPath)) {
         const content = fs.readFileSync(manifestPath, 'utf-8');
         return crypto.createHash('md5').update(content).digest('hex').substring(0, 12);
@@ -346,7 +347,7 @@ export class SSRCacheMiddleware {
  * Create SSR cache middleware with default config.
  */
 export function createSSRCacheMiddleware(
-  contentRoot: string,
+  contentRoot: string | (() => string),
   logger?: LoggerPort,
   options?: Partial<SSRCacheConfig>
 ): SSRCacheMiddleware {
