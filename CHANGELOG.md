@@ -1,3 +1,11 @@
+## [7.1.2](https://github.com/JoRouquette/obsidian-vps-publish/compare/7.1.1...7.1.2) (2026-12-25)
+
+### Bug Fixes
+
+* apply each asset rename exactly once to kept pages ([22c2741](https://github.com/JoRouquette/obsidian-vps-publish/commit/22c2741156eeb632363c94f103776818149f49dc))
+* keep images, custom indexes and links when a publication sends no note ([29cd9a2](https://github.com/JoRouquette/obsidian-vps-publish/commit/29cd9a234c049dff70155f7c32abf1c93387631d))
+* keep links, renamed assets and index text across partial publications ([61e6f5a](https://github.com/JoRouquette/obsidian-vps-publish/commit/61e6f5afe5849470dfc2ff3c13e1d007a141f66d))
+
 ## [7.1.1](https://github.com/JoRouquette/obsidian-vps-publish/compare/7.1.0...7.1.1) (2026-12-25)
 
 ### Bug Fixes
