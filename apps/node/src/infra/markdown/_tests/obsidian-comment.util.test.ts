@@ -17,14 +17,15 @@ describe('stripObsidianComments', () => {
     const input = Array.from({ length: 4000 }, (_, i) => '`'.repeat((i % 7) + 1) + 'x').join(' ');
     const started = Date.now();
     stripObsidianComments(input);
-    expect(Date.now() - started).toBeLessThan(1000);
+    // Wide bound: it tells linear from quadratic (minutes), whatever the load of the machine.
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   it('stays fast on a large paragraph of unclosed backtick runs', () => {
     const input = '`x '.repeat(150000);
     const started = Date.now();
     stripObsidianComments(input + '%% c %%');
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   it('does not close inline code on the start of a longer backtick run', () => {

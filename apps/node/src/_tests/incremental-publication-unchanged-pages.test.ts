@@ -179,7 +179,7 @@ describe('Incremental publication - unchanged published notes', () => {
   }, 90_000);
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   // The plugin generates a new noteId on every publication: an unchanged page can only be
@@ -195,6 +195,20 @@ describe('Incremental publication - unchanged published notes', () => {
     const html = await publishedHtml();
     expect(html).toContain('Beta is a stable note');
     expect(html).toContain('Alpha was edited');
+  }, 90_000);
+
+  it('drops the links to a removed note when nothing is sent', async () => {
+    await publish(
+      [note('alpha-3', 'Alpha', 'Alpha points to [[Beta]].')],
+      ['Vault/Blog/Alpha.md', 'Vault/Blog/Beta.md']
+    );
+    const linked = await publishedHtml();
+
+    await publish([], ['Vault/Blog/Alpha.md']);
+
+    expect(linked).toMatch(/href="\/blog\/beta"/);
+    expect(await publishedVaultPaths()).toEqual(['Vault/Blog/Alpha.md']);
+    expect(await publishedHtml()).not.toMatch(/href="\/blog\/beta"/);
   }, 90_000);
 
   it('removes a note that is no longer in the vault inventory', async () => {

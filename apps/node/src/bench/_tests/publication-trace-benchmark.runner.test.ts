@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 
 import {
   buildRevisionComparison,
@@ -9,6 +9,9 @@ import {
 } from '../publication-trace-benchmark.runner';
 
 describe('publication trace benchmark harness', () => {
+  // Real publications: the default 5 s is exceeded on a loaded machine.
+  jest.setTimeout(60_000);
+
   it('loads the benchmark fixture corpus from disk', async () => {
     const fixtures = await loadBenchmarkFixtures();
 

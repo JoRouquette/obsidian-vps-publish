@@ -16,6 +16,7 @@ import {
 } from '@core-domain';
 import {
   buildExcludedKeySet,
+  hasRenderableFrontmatterValue,
   omitExcludedFrontmatterKeys,
 } from '@core-domain/utils/frontmatter-exclusion.utils';
 import {
@@ -511,7 +512,7 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
 
     const entries: Array<{ key: string; value: unknown; path: string }> = [];
     for (const [k, v] of Object.entries(fm)) {
-      if (!this.hasRenderableFrontmatterValue(v)) continue;
+      if (!hasRenderableFrontmatterValue(v)) continue;
       entries.push({ key: k, value: v, path: k });
     }
     if (tags.length > 0 && !tagsExcluded && !('tags' in fm)) {
@@ -521,7 +522,7 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
     if (entries.length === 0) return '';
 
     const renderValue = (value: unknown, depth: number, path: string): string => {
-      if (!this.hasRenderableFrontmatterValue(value)) return '';
+      if (!hasRenderableFrontmatterValue(value)) return '';
 
       if (value === null || value === undefined) return '<span class="fm-value is-empty">""</span>';
       if (typeof value === 'boolean') {
@@ -554,7 +555,7 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
     };
 
     const renderEntry = (key: string, value: unknown, depth: number, path: string): string => {
-      if (!this.hasRenderableFrontmatterValue(value)) return '';
+      if (!hasRenderableFrontmatterValue(value)) return '';
       const label = humanizePropertyKey(key) || key;
       return `
       <div class="fm-row depth-${depth}">
@@ -578,18 +579,6 @@ export class UploadNotesHandler implements CommandHandler<UploadNotesCommand, Up
         ${rows}
       </div>
     </details>`;
-  }
-
-  private hasRenderableFrontmatterValue(value: unknown): boolean {
-    if (value === null || value === undefined) return false;
-    if (typeof value === 'string') return value.trim().length > 0;
-    if (Array.isArray(value)) return value.some((item) => this.hasRenderableFrontmatterValue(item));
-    if (typeof value === 'object') {
-      return Object.values(value as Record<string, unknown>).some((v) =>
-        this.hasRenderableFrontmatterValue(v)
-      );
-    }
-    return true;
   }
 
   private resolveContentStorage(sessionId: string): ContentStoragePort {

@@ -135,6 +135,27 @@ describe('RevisionStore', () => {
       { enabled: true, keep: 3 }
     );
 
+  it('finishes a purge interrupted after its pointer was written', async () => {
+    const revisions = store();
+    const removed = revisions.currentRevision()!;
+    await write(
+      path.join(contentRoot, '.revisions', 'current.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        state: 'empty',
+        revision: null,
+        previousRevision: null,
+        switchedAt: new Date().toISOString(),
+      })
+    );
+
+    const restarted = store();
+
+    expect(restarted.currentRevision()).toBeNull();
+    expect(restarted.list()).toEqual([]);
+    await expect(fs.stat(path.join(contentRoot, '.revisions', removed))).rejects.toThrow();
+  });
+
   it('starts again after a stop inside the very first publication', async () => {
     const revisions = enabledStore();
     revisions.initialize(randomUUID);

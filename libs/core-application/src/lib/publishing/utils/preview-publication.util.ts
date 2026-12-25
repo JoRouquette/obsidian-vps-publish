@@ -1,6 +1,7 @@
 import type { DomainFrontmatter } from '@core-domain/entities/domain-frontmatter';
 import {
   buildExcludedKeySet,
+  hasRenderableFrontmatterValue,
   omitExcludedFrontmatterKeys,
 } from '@core-domain/utils/frontmatter-exclusion.utils';
 import { normalizePropertyKey } from '@core-domain/utils/string.utils';
@@ -32,11 +33,6 @@ export interface PublicationPreviewInput {
   ignoredFrontmatterKeys?: readonly string[];
 }
 
-function hasValue(value: unknown): boolean {
-  if (value === null || value === undefined || value === '') return false;
-  return !Array.isArray(value) || value.length > 0;
-}
-
 function countFrontmatterKeys({
   sent,
   ignoredFrontmatterKeys,
@@ -48,8 +44,10 @@ function countFrontmatterKeys({
 
   for (const { frontmatter } of sent) {
     const shown = omitExcludedFrontmatterKeys(frontmatter?.nested ?? {}, ignoredFrontmatterKeys);
-    const keys = new Set(Object.keys(shown).filter((key) => hasValue(shown[key])));
-    if (!tagsExcluded && hasValue(frontmatter?.tags)) keys.add('tags');
+    const keys = new Set(
+      Object.keys(shown).filter((key) => hasRenderableFrontmatterValue(shown[key]))
+    );
+    if (!tagsExcluded && hasRenderableFrontmatterValue(frontmatter?.tags)) keys.add('tags');
     for (const key of keys) {
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }

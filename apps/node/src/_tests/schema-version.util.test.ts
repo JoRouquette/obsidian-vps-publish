@@ -8,12 +8,14 @@ import {
 } from '../infra/utils/schema-version.util';
 
 describe('schema versions', () => {
-  // A guard for later: it asserts nothing while SCHEMA_VERSION is 1.
+  // A guard for later: with SCHEMA_VERSION 1, no chain may hold a step.
   it.each([
     ['session', SESSION_MIGRATIONS],
     ['manifest', MANIFEST_MIGRATIONS],
     ['uploads', UPLOADS_MIGRATIONS],
   ])('has a %s migration for every version older than the current one', (_name, chain) => {
+    // As many steps as versions behind the current one, none today.
+    expect(Object.keys(chain)).toHaveLength(SCHEMA_VERSION - 1);
     for (let version = 1; version < SCHEMA_VERSION; version++) {
       expect(chain[version]).toBeDefined();
     }

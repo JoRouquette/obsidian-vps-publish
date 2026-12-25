@@ -3,7 +3,7 @@ import {
   type CreateSessionCommand,
   type CreateSessionHandler,
   type FinishSessionHandler,
-  previewPublication,
+  PreviewSessionHandler,
   type SessionNotesStoragePort,
   type SessionRepository,
   type UploadAssetsCommand,
@@ -33,6 +33,7 @@ import { type SessionFinalizationJobService } from '../../../sessions/session-fi
 import { BYTES_LIMIT } from '../app';
 import { isClientProtocolSupported, readClientProtocolVersion } from '../client-protocol';
 import { CreateSessionBodyDto } from '../dto/create-session-body.dto';
+import { FinalizationTicketBodyDto } from '../dto/finalization-ticket-body.dto';
 import { FinishSessionBodyDto } from '../dto/finish-session-body.dto';
 import { PreviewSessionBodyDto } from '../dto/preview-session-body.dto';
 import { ApiAssetsBodyDto } from '../dto/upload-assets.dto';
@@ -173,11 +174,12 @@ export function createSessionController({
   // token of older plugins is added only under ADMIN_LEGACY_STREAM_TOKEN.
   const realtimeInfo = (sessionId: string, jobId: string) => {
     const session = encodeURIComponent(sessionId);
+    const legacy = finalizationStreamAuth.legacyTokens?.createToken(sessionId, jobId);
     return {
       transport: 'sse',
       streamUrl: `/events/session/${session}/finalization?jobId=${encodeURIComponent(jobId)}`,
       ticketUrl: `/api/session/${session}/finalization/ticket`,
-      ...finalizationStreamAuth.legacyTokens?.createToken(sessionId, jobId),
+      ...(legacy && { token: legacy.token, expiresAt: legacy.expiresAt }),
     };
   };
   const log = logger?.child({ module: 'sessionController' });
@@ -512,6 +514,9 @@ export function createSessionController({
 
   // What the finish of this session would change. Reads only: nothing is rendered or promoted.
   if (sessionNotesStorage) {
+    const previewHandler = new PreviewSessionHandler(sessionRepository, sessionNotesStorage, () =>
+      stagingManager.loadAllProductionPages()
+    );
     router.post(
       '/session/:sessionId/preview',
       asyncRoute(async (req: Request, res: Response) => {
@@ -529,29 +534,12 @@ export function createSessionController({
         }
 
         try {
-          const outcome = await sessionLocks.run(sessionId, async () => {
-            const session = await sessionRepository.findById(sessionId);
-            if (!session) return { status: 404, body: { status: 'session_not_found' } };
-            if (!acceptsUploads(session)) {
-              return { status: 409, body: { status: 'invalid_session_state' } };
-            }
-
-            // A custom index is published in its folder page, never listed as a page.
-            const customIndexes = new Set(
-              (session.customIndexConfigs ?? []).map((config) => config.indexFilePath)
-            );
-            const notes = await sessionNotesStorage.loadAll(sessionId);
-            return {
-              status: 200,
-              body: previewPublication({
-                published: await stagingManager.loadAllProductionPages(),
-                sent: notes.filter((note) => !customIndexes.has(note.vaultPath)),
-                vaultPaths: parsed.data.vaultPaths,
-                ignoredFrontmatterKeys: session.ignoredFrontmatterKeys,
-              }),
-            };
-          });
-          return res.status(outcome.status).json(outcome.body);
+          const outcome = await sessionLocks.run(sessionId, () =>
+            previewHandler.handle(sessionId, parsed.data.vaultPaths)
+          );
+          if (outcome.status === 'ok') return res.status(200).json(outcome.preview);
+          const code = outcome.status === 'session_not_found' ? 404 : 409;
+          return res.status(code).json({ status: outcome.status });
         } catch (err) {
           routeLogger?.error('Error while previewing session', {
             error: err instanceof Error ? err : new Error(String(err)),
@@ -671,11 +659,11 @@ export function createSessionController({
   // API key like the rest of this router; the stream itself takes the ticket in `Authorization`.
   router.post('/session/:sessionId/finalization/ticket', (req: Request, res: Response) => {
     const { sessionId } = req.params;
-    const jobId: unknown = req.body?.jobId;
+    const jobId = FinalizationTicketBodyDto.safeParse(req.body).data?.jobId;
     if (!finalizationRealtimeEnabled) {
       return res.status(404).json({ status: 'not_found' });
     }
-    if (typeof jobId !== 'string' || !jobId) {
+    if (!jobId) {
       return res.status(400).json({ status: 'missing_job_id' });
     }
     if (finalizationJobService.getJobStatus(jobId)?.sessionId !== sessionId) {
@@ -776,6 +764,7 @@ export function createSessionController({
         route: '/session/:sessionId/abort',
         method: 'POST',
         sessionId: req.params.sessionId,
+        apiClientId: res.locals.apiClientId,
       });
 
       const command = { sessionId: req.params.sessionId };

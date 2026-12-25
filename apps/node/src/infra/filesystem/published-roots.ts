@@ -5,8 +5,8 @@ export const REVISIONS_DIR = '.revisions';
 
 /**
  * Where the current publication is read from. Staging, session notes and cleanups stay on the
- * configured base roots. Some readers capture these paths at startup: serving a revision will
- * need them to resolve the root again.
+ * configured base roots. With revisions the roots change at each publication: resolve them at
+ * each use, never at startup.
  */
 export interface PublishedRoots {
   contentRoot(): string;

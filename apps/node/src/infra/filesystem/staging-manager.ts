@@ -15,6 +15,7 @@ import {
 } from '@core-domain';
 import { Mutex } from 'async-mutex';
 
+import { ADMIN_REVOKED_TOKENS_FILE, EnvConfig } from '../config/env-config';
 import { SlugChangeDetectorService } from '../sessions/slug-change-detector.service';
 import { copyFileAtomic, writeFileAtomic } from '../utils/atomic-write.util';
 import { assertSafeId } from '../utils/safe-id.util';
@@ -55,7 +56,7 @@ export class StagingManager {
     private readonly published?: PublishedRoots
   ) {}
 
-  /** Getter pour accéder au contentRoot (utile pour slug change detection) */
+  /** The configured base root, not the served revision (used by slug change detection). */
   get contentRootPath(): string {
     return this.contentRoot;
   }
@@ -167,6 +168,11 @@ export class StagingManager {
        * intent, the revision store owning the replay.
        */
       target?: { contentRoot: string; assetsRoot: string };
+      /**
+       * The session carries the list of vault notes: a publication that sends no note (only
+       * removals) is then built from production, instead of failing for lack of staging manifest.
+       */
+      allowEmptyStaging?: boolean;
       /** Refuses a promotion that removes more than `maxRatio` of the pages. 0: no check. */
       deletionGuard?: { maxRatio: number; emptyVault: boolean; allowed: boolean };
     }
@@ -194,7 +200,7 @@ export class StagingManager {
 
       // Step 1: Load manifests BEFORE any filesystem operations
       const productionManifest = await this.loadManifestFromProduction(contentRoot);
-      const stagingManifest = await this.loadManifestFromStaging(sessionId);
+      let stagingManifest = await this.loadManifestFromStaging(sessionId);
       const previousIntent = target ? null : await this.readPromotionIntent(sessionId);
 
       // Step 1.5: Refuse a session built on an older production. The replay of this session's
@@ -209,6 +215,9 @@ export class StagingManager {
         throw new StaleBaseRevisionError(baseRevision, productionRevision);
       }
 
+      if (!stagingManifest && options?.allowEmptyStaging && productionManifest) {
+        stagingManifest = { ...productionManifest, sessionId, pages: [], assets: undefined };
+      }
       if (!stagingManifest) {
         throw new Error(`Staging manifest not found for session ${sessionId}`);
       }
@@ -332,7 +341,7 @@ export class StagingManager {
       ].filter((route) => !finalRoutes.has(route));
       const intentPath = path.join(this.contentRoot, PROMOTION_INTENT_FILE);
       await fs.mkdir(contentRoot, { recursive: true });
-      if (!target)
+      if (!target) {
         await writeFileAtomic(
           intentPath,
           JSON.stringify(
@@ -346,6 +355,7 @@ export class StagingManager {
             2
           )
         );
+      }
 
       // Step 5: Copy staged content to production (new/updated files, not the staging manifest)
       await this.copyDirContents(stagingContent, contentRoot, true);
@@ -507,7 +517,9 @@ export class StagingManager {
     await this.clearRootExcept(this.contentRoot, [REVISIONS_DIR]);
     await this.clearRootExcept(this.assetsRoot, [REVISIONS_DIR]);
     if (this.sessionsRoot) {
-      await this.clearRootExcept(this.sessionsRoot, []);
+      // The admin tokens revoked at logout must stay revoked after a restart.
+      const revoked = EnvConfig.adminRevokedTokensFile() ?? ADMIN_REVOKED_TOKENS_FILE;
+      await this.clearRootExcept(this.sessionsRoot, [path.basename(revoked)]);
     }
     this.logger?.debug('Content, assets and sessions purged');
   }
@@ -631,11 +643,14 @@ export class StagingManager {
         this.logger?.debug('No production manifest found (first publish)');
         return null;
       }
-      this.logger?.warn('Failed to load production manifest', {
+      this.logger?.error('Failed to load production manifest', {
         manifestPath,
         error: err instanceof Error ? err.message : String(err),
       });
-      return null;
+      // Read as "nothing published", it would let a publication replace the whole site.
+      throw new Error('The published manifest cannot be read: nothing was published', {
+        cause: err,
+      });
     }
   }
 

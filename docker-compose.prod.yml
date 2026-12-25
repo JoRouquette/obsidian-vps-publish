@@ -14,6 +14,7 @@ services:
       # Immutable publication revisions with rollback (docs/revisions.md). Off by default.
       # REVISIONS_ENABLED: "true"
       # REVISIONS_KEEP: "3"
+      # PUBLISH_MAX_DELETE_RATIO: '0.5'
       UI_ROOT: /ui
       UI_SERVER_ROOT: /ui-server
       SSR_ENABLED: 'false'
@@ -26,6 +27,7 @@ services:
       REPO_URL: https://github.com/JoRouquette/obsidian-vps-publish
       REPORT_ISSUES_URL: https://github.com/JoRouquette/obsidian-vps-publish/issues
       LOG_FILE_PATH: /app/tmp/logs/node.log
+      # The server refuses to start while this value begins with CHANGE_ME.
       API_KEY: CHANGE_ME_PRODUCTION_API_KEY
       # Per-client keys, see docs/architecture.md. Remove API_KEY once every client has its own.
       # API_KEYS: '[{"id":"laptop","hash":"<sha256 hex>"}]'

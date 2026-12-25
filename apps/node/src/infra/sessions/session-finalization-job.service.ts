@@ -23,7 +23,7 @@ import {
 
 import { ManifestFileSystem } from '../filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../filesystem/notes-file-system.storage';
-import { type RevisionStore } from '../filesystem/revision-store';
+import { type RevisionIntent, type RevisionStore } from '../filesystem/revision-store';
 import { type StagingManager } from '../filesystem/staging-manager';
 import { BacklinksIndexer } from '../search/backlinks-indexer';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
@@ -91,6 +91,8 @@ export class SessionFinalizationJobService {
   private readonly backlinksMaxPerPage: number;
   /** Set when the publication is built in revisions. */
   private readonly revisions?: RevisionStore;
+  /** The same store, enabled or not: it holds the publication lock and the intents. */
+  private readonly intentStore?: RevisionStore;
 
   constructor(
     private readonly sessionFinalizer: SessionFinalizerService,
@@ -106,6 +108,7 @@ export class SessionFinalizationJobService {
     }
   ) {
     this.revisions = options?.revisions?.enabled ? options.revisions : undefined;
+    this.intentStore = options?.revisions;
     this.maxConcurrentJobs = maxConcurrentJobs ?? 5;
     this.historyMaxBytes = options?.historyMaxBytes ?? 0;
     this.maxDeleteRatio = options?.maxDeleteRatio ?? 0;
@@ -367,8 +370,8 @@ export class SessionFinalizationJobService {
         .map((line) => line.trim())
         .filter((line) => line.length > 0)
         .reverse()
-        .map((line) => JSON.parse(line) as FinalizationJobHistoryEntry)
-        .slice(0, limit);
+        .slice(0, limit)
+        .map((line) => JSON.parse(line) as FinalizationJobHistoryEntry);
     } catch (error) {
       const code = (error as { code?: string } | undefined)?.code;
       if (code !== 'ENOENT') {
@@ -469,8 +472,16 @@ export class SessionFinalizationJobService {
    */
   private async executeJob(job: FinalizationJob): Promise<void> {
     const startTime = Date.now();
-    // A replay of an interrupted promotion keeps the revision it was writing.
-    const revisionIntent = this.revisions?.readIntent(job.sessionId) ?? null;
+    // A replay of an interrupted promotion keeps the revision it was writing. Read even with
+    // revisions disabled since: the intent says whether that publication may run again.
+    let revisionIntent: RevisionIntent | null = null;
+    let intentError: unknown;
+    try {
+      revisionIntent = this.intentStore?.readIntent(job.sessionId) ?? null;
+    } catch (error) {
+      // Reported below: thrown here, the job would stay pending and block every rollback.
+      intentError = error;
+    }
     // Already served, or rolled back since: the replay must not publish it again.
     const settled = revisionIntent !== null && revisionIntent.status !== 'pending';
     const contentRevision =
@@ -524,18 +535,21 @@ export class SessionFinalizationJobService {
     let releaseRevisions: (() => void) | undefined;
 
     try {
+      if (intentError) throw intentError;
+
+      // STEP 0: Load session metadata and current staging routes.
+      const session = await this.sessionRepository.findById(job.sessionId);
+      job.apiClientId = session?.apiClientId;
+
       if (settled) {
         if (revisionIntent?.status === 'cancelled') {
           throw new Error('Publication cancelled by a rollback: publish again');
         }
-        await this.completeSettledReplay(job, contentRevision);
+        await this.completeSettledReplay(job, contentRevision, session);
         return;
       }
 
-      // STEP 0: Load session metadata and current staging routes.
-      const session = await this.sessionRepository.findById(job.sessionId);
       const pipelineSignature = session?.pipelineSignature;
-      job.apiClientId = session?.apiClientId;
 
       // STEP 0.5: Validate upload completeness (non-blocking, reported as a warning)
       if (session) {
@@ -569,7 +583,7 @@ export class SessionFinalizationJobService {
       );
 
       // From the read of the current revision to the switch, one publication at a time.
-      releaseRevisions = await this.revisions?.acquire();
+      releaseRevisions = await this.intentStore?.acquire();
 
       // The vault paths sent with the finish decide which production pages stay. The staging
       // manifest only holds the notes of this session: it is a fallback for older plugins,
@@ -603,6 +617,7 @@ export class SessionFinalizationJobService {
         {
           keepStaging: true,
           target,
+          allowEmptyStaging: session?.vaultPaths !== undefined && session.notesProcessed === 0,
           baseRevision: session?.baseRevision,
           unchangedAssetHashes: session?.unchangedAssetHashes,
           deletionGuard: {
@@ -644,14 +659,15 @@ export class SessionFinalizationJobService {
             error: error instanceof Error ? error.message : String(error),
           });
         }
-        releaseRevisions?.();
-        releaseRevisions = undefined;
       }
       // Trigger completion callbacks before exposing the job as completed so
       // queue stats only count fully finalized publications.
       transitionToPhase('completing_publication');
       await this.triggerCompletionCallbacks(warnings);
       await this.checkContentVersion(contentRevision, warnings);
+      // Held until here: another switch would read as a content version mismatch.
+      releaseRevisions?.();
+      releaseRevisions = undefined;
       flushActivePhaseTiming();
 
       const completedAt = new Date();
@@ -667,31 +683,7 @@ export class SessionFinalizationJobService {
           : {}),
       };
 
-      // Record the state before telling anyone: a client that reacts to the notification (a
-      // retried finish, a status read) must find the same state on disk. The terminal fields of
-      // the job become visible together with its status, in one synchronous block.
-      const completedRecorded = await this.persistFinalization(
-        job.sessionId,
-        job.jobId,
-        'completed',
-        { result }
-      );
-      job.progress = FINALIZATION_PHASE_PROGRESS.completed;
-      job.phase = 'completed';
-      job.result = result;
-      job.completedAt = completedAt;
-      job.status = 'completed';
-      this.notifyListeners(job);
-      if (completedRecorded) {
-        // Only now is nothing left to replay: the raw notes and the staging can go.
-        await this.releaseSessionResources(job.sessionId);
-      } else {
-        this.logger?.warn('[JOB] Completed state not recorded, raw notes and staging kept', {
-          jobId: job.jobId,
-          sessionId: job.sessionId,
-        });
-      }
-      await this.appendHistory(job);
+      await this.recordCompleted(job, result, completedAt);
 
       const totalDuration = Date.now() - startTime;
       this.logger?.info('[JOB] Finalization job completed', {
@@ -704,7 +696,8 @@ export class SessionFinalizationJobService {
         warnings: warnings.length,
       });
     } catch (error) {
-      if (job.status === 'completed') {
+      // Set by recordCompleted(): the cast undoes the narrowing made before the call.
+      if ((job.status as FinalizationJob['status']) === 'completed') {
         // The publication is done and recorded: a late error must not turn it into a failure.
         this.logger?.error('[JOB] Error after the finalization completed', {
           jobId: job.jobId,
@@ -751,24 +744,48 @@ export class SessionFinalizationJobService {
   }
 
   /** The revision of this session is already served: only the job state is left to record. */
-  private async completeSettledReplay(job: FinalizationJob, contentRevision: string) {
-    const session = await this.sessionRepository.findById(job.sessionId);
+  private async completeSettledReplay(
+    job: FinalizationJob,
+    contentRevision: string,
+    session: Awaited<ReturnType<SessionRepository['findById']>>
+  ) {
     await this.triggerCompletionCallbacks([]);
     const result: FinalizationJob['result'] = {
       notesProcessed: session?.notesProcessed ?? 0,
       assetsProcessed: session?.assetsProcessed ?? 0,
       contentRevision,
     };
+    await this.recordCompleted(job, result, new Date());
+  }
+
+  /**
+   * Records the state before telling anyone: a client that reacts to the notification (a retried
+   * finish, a status read) must find the same state on disk. The terminal fields of the job
+   * become visible together with its status, in one synchronous block.
+   */
+  private async recordCompleted(
+    job: FinalizationJob,
+    result: FinalizationJob['result'],
+    completedAt: Date
+  ): Promise<void> {
     const recorded = await this.persistFinalization(job.sessionId, job.jobId, 'completed', {
       result,
     });
     job.progress = FINALIZATION_PHASE_PROGRESS.completed;
     job.phase = 'completed';
     job.result = result;
-    job.completedAt = new Date();
+    job.completedAt = completedAt;
     job.status = 'completed';
     this.notifyListeners(job);
-    if (recorded) await this.releaseSessionResources(job.sessionId);
+    if (recorded) {
+      // Only now is nothing left to replay: the raw notes and the staging can go.
+      await this.releaseSessionResources(job.sessionId);
+    } else {
+      this.logger?.warn('[JOB] Completed state not recorded, raw notes and staging kept', {
+        jobId: job.jobId,
+        sessionId: job.sessionId,
+      });
+    }
     await this.appendHistory(job);
   }
 
@@ -905,7 +922,7 @@ export class SessionFinalizationJobService {
     }
     try {
       await this.stagingManager.releaseStaging(sessionId);
-      this.revisions?.removeIntent(sessionId);
+      this.intentStore?.removeIntent(sessionId);
     } catch (error) {
       this.logger?.warn('[JOB] Could not release the staging', {
         sessionId,
@@ -1066,11 +1083,14 @@ export class SessionFinalizationJobService {
     try {
       const manifest = await new ManifestFileSystem(contentRoot, this.logger).load();
       if (!manifest) return;
-      await new BacklinksIndexer(contentRoot, this.logger).build(
+      const unread = await new BacklinksIndexer(contentRoot, this.logger).build(
         manifest,
         this.backlinksMaxPerPage,
         contentRevision
       );
+      if (unread > 0) {
+        warnings.push(`Backlinks are incomplete: ${unread} page(s) could not be read`);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       warnings.push(`Backlinks were not updated: ${message}`);

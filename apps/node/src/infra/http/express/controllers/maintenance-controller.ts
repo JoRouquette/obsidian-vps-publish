@@ -9,7 +9,9 @@ import { asyncRoute } from './async-route.util';
 export function createMaintenanceController(
   stagingManager: StagingManager,
   logger?: LoggerPort,
-  revisions?: RevisionStore
+  revisions?: RevisionStore,
+  /** Called once the site is emptied, so that no cache keeps serving it. */
+  afterPurge?: () => Promise<void>
 ): Router {
   const router = Router();
   const log = logger?.child({ module: 'maintenanceController' });
@@ -26,10 +28,14 @@ export function createMaintenanceController(
       }
 
       try {
-        routeLogger?.warn('Executing VPS cleanup', { targetName: parsed.data.targetName });
+        routeLogger?.warn('Executing VPS cleanup', {
+          targetName: parsed.data.targetName,
+          apiClientId: res.locals.apiClientId,
+        });
         const purge = async () => {
           await revisions?.purge();
           await stagingManager.purgeAll();
+          await afterPurge?.();
         };
         await (revisions ? revisions.runExclusive(purge) : purge());
         return res.status(200).json({ status: 'ok', cleared: ['content', 'assets', 'sessions'] });
