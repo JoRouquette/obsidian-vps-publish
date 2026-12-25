@@ -1,0 +1,300 @@
+/**
+ * Publication in revisions: the served site only changes when the pointer moves, whatever step a
+ * stop interrupts, and a kept revision can be served again.
+ */
+
+import { randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { CreateSessionHandler, FinishSessionHandler, UploadNotesHandler } from '@core-application';
+import { type LoggerPort, LogLevel, type PublishableNote } from '@core-domain';
+
+import { FileSystemSessionRepository } from '../infra/filesystem/file-system-session.repository';
+import { ManifestFileSystem } from '../infra/filesystem/manifest-file-system';
+import { NotesFileSystemStorage } from '../infra/filesystem/notes-file-system.storage';
+import { RevisionStore } from '../infra/filesystem/revision-store';
+import { SessionNotesFileStorage } from '../infra/filesystem/session-notes-file.storage';
+import { StagingManager } from '../infra/filesystem/staging-manager';
+import { UuidIdGenerator } from '../infra/id/uuid-id.generator';
+import { CalloutRendererService } from '../infra/markdown/callout-renderer.service';
+import { MarkdownItRenderer } from '../infra/markdown/markdown-it.renderer';
+import { SessionFinalizationJobService } from '../infra/sessions/session-finalization-job.service';
+import { SessionFinalizerService } from '../infra/sessions/session-finalizer.service';
+const silentLogger: LoggerPort = {
+  level: LogLevel.error,
+  child: () => silentLogger,
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+} as unknown as LoggerPort;
+
+const folderConfig = {
+  id: 'blog',
+  vaultFolder: 'Vault/Blog',
+  routeBase: '/blog',
+  vpsId: 'repro-vps',
+  displayName: 'Blog',
+  ignoredCleanupRuleIds: [],
+};
+
+function note(
+  noteId: string,
+  title: string,
+  content: string,
+  routeBase = folderConfig.routeBase
+): PublishableNote {
+  return {
+    noteId,
+    title,
+    vaultPath: `Vault/Blog/${title}.md`,
+    relativePath: `${title}.md`,
+    content,
+    frontmatter: { flat: { publish: true }, nested: {}, tags: [] },
+    folderConfig: { ...folderConfig, routeBase },
+    publishedAt: new Date('2025-01-01T00:00:00.000Z'),
+    eligibility: { isPublishable: true },
+    routing: { slug: '', path: '', routeBase: '', fullPath: '' },
+  } as unknown as PublishableNote;
+}
+
+describe('Publication in revisions', () => {
+  let tmpDir: string;
+  let contentRoot: string;
+  let assetsRoot: string;
+
+  const boot = (keep = 3) => {
+    const revisions = new RevisionStore(
+      { contentRoot: () => contentRoot, assetsRoot: () => assetsRoot },
+      { enabled: true, keep }
+    );
+    revisions.initialize(randomUUID);
+    const stagingManager = new StagingManager(
+      contentRoot,
+      assetsRoot,
+      silentLogger,
+      undefined,
+      revisions
+    );
+    const sessionRepository = new FileSystemSessionRepository(path.join(tmpDir, 'sessions'));
+    const notesStorage = new SessionNotesFileStorage(contentRoot, silentLogger);
+    const renderer = new MarkdownItRenderer(new CalloutRendererService(), silentLogger);
+    const stagingNotes = (sid: string): NotesFileSystemStorage =>
+      new NotesFileSystemStorage(stagingManager.contentStagingPath(sid), silentLogger);
+    const stagingManifest = (sid: string): ManifestFileSystem =>
+      new ManifestFileSystem(stagingManager.contentStagingPath(sid), silentLogger);
+    const createSession = new CreateSessionHandler(
+      new UuidIdGenerator(),
+      sessionRepository,
+      new ManifestFileSystem(() => revisions.contentRoot(), silentLogger),
+      silentLogger
+    );
+    const uploadNotes = new UploadNotesHandler(
+      renderer,
+      stagingNotes,
+      stagingManifest,
+      silentLogger,
+      notesStorage,
+      undefined,
+      undefined
+    );
+    const finishSession = new FinishSessionHandler(sessionRepository);
+    const finalizer = new SessionFinalizerService(
+      notesStorage,
+      stagingManager,
+      renderer,
+      stagingNotes,
+      stagingManifest,
+      sessionRepository,
+      silentLogger
+    );
+    const jobs = new SessionFinalizationJobService(
+      finalizer,
+      stagingManager,
+      sessionRepository,
+      silentLogger,
+      1,
+      { revisions }
+    );
+
+    const start = async (text: string) => {
+      const notes = [note(text.replace(/\W+/g, '-'), 'Alpha', text)];
+      const started = await createSession.handle({
+        notesPlanned: 1,
+        assetsPlanned: 0,
+        batchConfig: { maxBytesPerRequest: 1_000_000 },
+        ignoreRules: [],
+        ignoredTags: [],
+        folderDisplayNames: { 'Vault/Blog': 'Blog' },
+        pipelineSignature: { version: 'repro', renderSettingsHash: 'repro' },
+        deduplicationEnabled: true,
+      });
+      await uploadNotes.handle({ sessionId: started.sessionId, notes, cleanupRules: [] });
+      await finishSession.handle({
+        sessionId: started.sessionId,
+        notesProcessed: 1,
+        assetsProcessed: 0,
+        vaultPaths: ['Vault/Blog/Alpha.md'],
+      });
+      return jobs.queueFinalization(started.sessionId);
+    };
+    const publish = async (text: string) => {
+      const job = await jobs.waitForJob(await start(text), 60_000);
+      expect(job?.error).toBeUndefined();
+      expect(job?.status).toBe('completed');
+    };
+    return { revisions, jobs, start, publish };
+  };
+
+  const served = async (revisions: RevisionStore): Promise<string> => {
+    const read = async (dir: string): Promise<string> => {
+      const parts: string[] = [];
+      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.name.startsWith('.')) continue;
+        if (entry.isDirectory()) parts.push(await read(full));
+        else if (entry.name.endsWith('.html')) parts.push(await fs.readFile(full, 'utf8'));
+      }
+      return parts.join('\n');
+    };
+    return read(revisions.contentRoot());
+  };
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'revisioned-'));
+    contentRoot = path.join(tmpDir, 'content');
+    assetsRoot = path.join(tmpDir, 'assets');
+    for (const dir of [contentRoot, assetsRoot, path.join(tmpDir, 'sessions')]) {
+      await fs.mkdir(dir, { recursive: true });
+    }
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  it('publishes each session in a new revision and serves an older one after a rollback', async () => {
+    const { revisions, publish } = boot();
+    await publish('First text');
+    const first = revisions.currentRevision()!;
+    await publish('Second text');
+
+    expect(await served(revisions)).toContain('Second text');
+    expect(revisions.previousRevision()).toBe(first);
+    expect(await fs.readdir(contentRoot)).not.toContain('_manifest.json');
+
+    revisions.rollback(first);
+
+    expect(await served(revisions)).toContain('First text');
+    expect(await served(revisions)).not.toContain('Second text');
+    expect(boot().revisions.currentRevision()).toBe(first);
+  }, 120_000);
+
+  it('keeps no more revisions than asked', async () => {
+    const { revisions, publish } = boot(2);
+    await publish('One');
+    await publish('Two');
+    await publish('Three');
+
+    expect(revisions.list()).toHaveLength(2);
+    expect(await fs.readdir(path.join(assetsRoot, '.revisions'))).toHaveLength(2);
+  }, 120_000);
+
+  it('keeps serving the old publication when the publication fails', async () => {
+    const { revisions, publish, start, jobs } = boot();
+    await publish('Stable text');
+    const current = revisions.currentRevision();
+    jest.spyOn(revisions, 'publish').mockRejectedValue(new Error('disk full'));
+
+    await expect(jobs.waitForJob(await start('Broken text'), 60_000)).rejects.toThrow('disk full');
+
+    expect(revisions.currentRevision()).toBe(current);
+    expect(await served(revisions)).toContain('Stable text');
+    expect(revisions.list()).toHaveLength(1);
+  }, 120_000);
+
+  const hang = () => new Promise<never>(() => undefined);
+  const crash = () => {
+    throw new Error('stopped');
+  };
+
+  // Each entry stops the process between two steps of a publication.
+  const stops: [string, boolean, (revisions: RevisionStore, reached: () => void) => void][] = [
+    [
+      'before the revision is built',
+      false,
+      (revisions, reached) =>
+        jest.spyOn(revisions, 'prepare').mockImplementation(() => (reached(), hang())),
+    ],
+    [
+      'with the revision built but not sealed',
+      false,
+      (revisions, reached) =>
+        jest.spyOn(revisions, 'publish').mockImplementation(() => (reached(), hang())),
+    ],
+    [
+      'with the revision sealed but not served',
+      false,
+      (revisions, reached) =>
+        jest
+          .spyOn(revisions as unknown as { switchPointer: () => void }, 'switchPointer')
+          .mockImplementation(() => (reached(), crash())),
+    ],
+    [
+      'with the revision served but not recorded',
+      true,
+      (revisions, reached) => {
+        const write = revisions.writeIntent.bind(revisions);
+        jest.spyOn(revisions, 'writeIntent').mockImplementation((sessionId, intent) => {
+          if (intent.status === 'switched') {
+            reached();
+            crash();
+          }
+          write(sessionId, intent);
+        });
+      },
+    ],
+  ];
+
+  it.each(stops)(
+    'resumes a publication stopped %s',
+    async (_label, alreadyServed, install) => {
+      const before = boot();
+      await before.publish('Old text');
+      let reached!: () => void;
+      const stopped = new Promise<void>((resolve) => (reached = resolve));
+      install(before.revisions, reached);
+      // A thrown stop must not run the failure handling a dead process would not run.
+      jest.spyOn(before.revisions, 'discard').mockImplementation(async () => undefined);
+      jest
+        .spyOn(
+          before.jobs as unknown as { persistFinalization: () => Promise<boolean> },
+          'persistFinalization'
+        )
+        .mockImplementation(async function (this: unknown, ...args: unknown[]) {
+          if (args[2] === 'failed') return false;
+          return (
+            SessionFinalizationJobService.prototype as unknown as {
+              persistFinalization: (...a: unknown[]) => Promise<boolean>;
+            }
+          ).persistFinalization.apply(before.jobs, args);
+        });
+      const jobId = await before.start('New text');
+      await stopped;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      jest.restoreAllMocks();
+
+      const after = boot();
+      if (!alreadyServed) expect(await served(after.revisions)).toContain('Old text');
+      expect(await after.jobs.resumeInterruptedFinalizations()).toBe(1);
+      await after.jobs.waitForJob(jobId, 60_000);
+      expect(await served(after.revisions)).toContain('New text');
+      expect(after.revisions.list().filter((r) => r.current)).toHaveLength(1);
+      expect(after.revisions.list()).toHaveLength(2);
+    },
+    120_000
+  );
+});

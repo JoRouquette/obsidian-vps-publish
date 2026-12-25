@@ -41,7 +41,10 @@ describe('SessionFinalizationJobService - bounded finalization history', () => {
   const buildService = (options?: { historyMaxBytes?: number }) =>
     new SessionFinalizationJobService(
       {} as unknown as SessionFinalizerService,
-      { contentRootPath: contentRoot } as unknown as StagingManager,
+      {
+        contentRootPath: contentRoot,
+        publishedContentRoot: contentRoot,
+      } as unknown as StagingManager,
       { findById: jest.fn(), save: jest.fn(), create: jest.fn() } as unknown as SessionRepository,
       logger,
       1,

@@ -20,9 +20,14 @@ const manifestMutexes = new Map<string, Mutex>();
 
 export class ManifestFileSystem implements ManifestPort {
   constructor(
-    private readonly contentRoot: string,
+    private readonly root: string | (() => string),
     private readonly _logger?: LoggerPort
   ) {}
+
+  /** Read at each use: the served revision changes while the process runs. */
+  private get contentRoot(): string {
+    return typeof this.root === 'function' ? this.root() : this.root;
+  }
 
   /**
    * Get or create a mutex for this manifest's content root.

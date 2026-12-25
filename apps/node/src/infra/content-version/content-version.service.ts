@@ -32,15 +32,22 @@ export type ContentVersionListener = (version: ContentVersion) => void;
 export class ContentVersionService {
   private currentVersion: ContentVersion | null = null;
   private readonly listeners = new Set<ContentVersionListener>();
-  private readonly versionFilePath: string;
-  private readonly manifestPath: string;
 
   constructor(
-    private readonly contentRoot: string,
+    private readonly root: string | (() => string),
     private readonly logger?: LoggerPort
-  ) {
-    this.versionFilePath = path.join(contentRoot, '_content-version.json');
-    this.manifestPath = path.join(contentRoot, '_manifest.json');
+  ) {}
+
+  private get contentRoot(): string {
+    return typeof this.root === 'function' ? this.root() : this.root;
+  }
+
+  private get versionFilePath(): string {
+    return path.join(this.contentRoot, '_content-version.json');
+  }
+
+  private get manifestPath(): string {
+    return path.join(this.contentRoot, '_manifest.json');
   }
 
   /**

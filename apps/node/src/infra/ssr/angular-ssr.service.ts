@@ -40,7 +40,7 @@ interface AngularSSRConfig {
   /** Whether SSR is enabled (can be disabled for debugging) */
   enabled: boolean;
   /** Path to content root for cache invalidation (manifest hash) */
-  contentRoot?: string;
+  contentRoot?: string | (() => string);
   /** Whether to enable SSR caching */
   cacheEnabled?: boolean;
   /** Maximum cached pages */
@@ -324,7 +324,7 @@ export function createAngularSSRService(
   browserDistPath: string,
   enabled: boolean,
   logger?: LoggerPort,
-  contentRoot?: string,
+  contentRoot?: string | (() => string),
   cacheEnabled = true,
   trustedOrigin?: string
 ): AngularSSRService {
