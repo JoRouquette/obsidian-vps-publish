@@ -12,6 +12,7 @@ import { type SessionRepository } from '@core-application';
 import {
   type BrokenLink,
   type ContentSearchIndex,
+  type CustomIndexConfig,
   FINALIZATION_PHASE_PROGRESS,
   type FinalizationPhase,
   type LoggerPort,
@@ -24,11 +25,25 @@ import {
 import { ManifestFileSystem } from '../filesystem/manifest-file-system';
 import { NotesFileSystemStorage } from '../filesystem/notes-file-system.storage';
 import { type RevisionIntent, type RevisionStore } from '../filesystem/revision-store';
+import { extractIndexCustomContent } from '../filesystem/site-index-templates';
 import { type StagingManager } from '../filesystem/staging-manager';
 import { BacklinksIndexer } from '../search/backlinks-indexer';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { type SessionFinalizerService } from './session-finalizer.service';
+import {
+  replaceAssetPathsInHtml,
+  replaceAssetPathsInManifestPages,
+} from './session-finalizer-asset-paths.util';
+import { ValidateLinksService } from './validate-links.service';
+
+/** Custom content of a folder index, read from the published site. */
+interface PublishedIndexContent {
+  folder: string;
+  /** Note the content comes from: it stays while this note is published. */
+  vaultPath: string;
+  html: string;
+}
 
 export interface FinalizationJob {
   jobId: string;
@@ -599,6 +614,12 @@ export class SessionFinalizationJobService {
         allCollectedRoutes = await this.loadStagingRoutes(job.sessionId);
       }
 
+      // Read before the promotion: the staging copy overwrites the folder indexes.
+      const publishedIndexContents = await this.resolvePublishedIndexContents(
+        job.sessionId,
+        customIndexesHtml
+      );
+
       // STEP 2: Promote staging to production (with deleted page detection and pipelineSignature injection)
       transitionToPhase('promoting_content');
       this.revisions?.writeIntent(job.sessionId, {
@@ -606,6 +627,9 @@ export class SessionFinalizationJobService {
         status: 'pending',
       });
       const target = await this.revisions?.prepare(contentRevision);
+      // Read before the promotion moves the staging: these pages already carry the new asset names.
+      const renderedRoutes = await this.stagedRoutes(job.sessionId);
+
       const promotionStats = await this.stagingManager.promoteSession(
         job.sessionId,
         allCollectedRoutes,
@@ -618,6 +642,10 @@ export class SessionFinalizationJobService {
           keepStaging: true,
           target,
           allowEmptyStaging: session?.vaultPaths !== undefined && session.notesProcessed === 0,
+          refuseEmptyStaging:
+            session?.notesProcessed === 0 && !session.vaultPaths && session.assetsProcessed
+              ? true
+              : undefined,
           baseRevision: session?.baseRevision,
           unchangedAssetHashes: session?.unchangedAssetHashes,
           deletionGuard: {
@@ -634,7 +662,13 @@ export class SessionFinalizationJobService {
       // manifests, we must regenerate indexes so they reflect ALL pages.
       transitionToPhase('rebuilding_indexes');
       const builtRoot = target?.contentRoot ?? this.stagingManager.publishedContentRoot;
-      await this.rebuildProductionHtmlIndexes(builtRoot, customIndexesHtml);
+      await this.rebuildProductionHtmlIndexes(
+        builtRoot,
+        customIndexesHtml,
+        publishedIndexContents,
+        session?.assetPathMappings ?? {},
+        renderedRoutes
+      );
 
       // STEP 3: Rebuild search index from PRODUCTION manifest (after merge)
       // CRITICAL: This must happen AFTER promoteSession to include all pages
@@ -1098,13 +1132,25 @@ export class SessionFinalizationJobService {
     }
   }
 
+  private async stagedRoutes(sessionId: string): Promise<Set<string>> {
+    const staging = new ManifestFileSystem(
+      this.stagingManager.contentStagingPath(sessionId),
+      this.logger
+    );
+    const manifest = await staging.load();
+    return new Set((manifest?.pages ?? []).map((page) => page.route));
+  }
+
   /**
    * Rebuild HTML index files (root + folder indexes) from the PRODUCTION manifest.
    * Called after promoteSession() so indexes reflect all pages (staging + production merged).
    */
   private async rebuildProductionHtmlIndexes(
     contentRoot: string,
-    customIndexesHtml?: Map<string, string>
+    customIndexesHtml: Map<string, string> | undefined,
+    publishedIndexContents: PublishedIndexContent[],
+    assetPathMappings: Record<string, string>,
+    renderedRoutes: ReadonlySet<string>
   ): Promise<void> {
     const manifestStorage = new ManifestFileSystem(contentRoot, this.logger);
     const manifest = await manifestStorage.load();
@@ -1114,10 +1160,103 @@ export class SessionFinalizationJobService {
       return;
     }
 
-    await manifestStorage.rebuildIndex(manifest, customIndexesHtml);
+    // The pages kept from production still name the former file in their manifest entry. A rename
+    // is applied once to a page, or two files that trade their names would be swapped back.
+    const renamed = Object.keys(assetPathMappings).length > 0;
+    const keptPages = manifest.pages.filter((page) => !renderedRoutes.has(page.route));
+    if (
+      renamed &&
+      replaceAssetPathsInManifestPages(
+        { ...manifest, pages: keptPages },
+        assetPathMappings,
+        this.logger
+      ).modified
+    ) {
+      await manifestStorage.save(manifest);
+    }
+
+    const contents = new Map(customIndexesHtml);
+    const publishedNotes = new Set(manifest.pages.map((page) => page.vaultPath));
+    for (const { folder, vaultPath, html } of publishedIndexContents) {
+      if (!publishedNotes.has(vaultPath)) continue;
+      contents.set(
+        folder,
+        renamed ? replaceAssetPathsInHtml(html, assetPathMappings, this.logger) : html
+      );
+    }
+    // This text is written after the link validation of the session: a page that it links to may
+    // have left the site, or come back.
+    const linkValidator = new ValidateLinksService(this.logger);
+    for (const [folder, html] of contents) {
+      const route = folder === '/' ? '/index' : `${folder}/index`;
+      contents.set(folder, linkValidator.validateFragment(html, manifest, route));
+    }
+
+    await manifestStorage.rebuildIndex(manifest, contents);
     this.logger?.info('[JOB] Production HTML indexes rebuilt', {
       pageCount: manifest.pages.length,
     });
+  }
+
+  /**
+   * The reused index contents, recorded in the session before the promotion: it overwrites the
+   * published indexes, so a replay could not read them again.
+   */
+  private async resolvePublishedIndexContents(
+    sessionId: string,
+    sentContents: Map<string, string> | undefined
+  ): Promise<PublishedIndexContent[]> {
+    const session = await this.sessionRepository.findById(sessionId);
+    if (!session) return [];
+    if (session.reusedIndexContents) return session.reusedIndexContents;
+
+    const contents = await this.loadPublishedIndexContents(
+      session.customIndexConfigs ?? [],
+      sentContents
+    );
+    if (contents.length > 0) {
+      await this.sessionRepository.save({ ...session, reusedIndexContents: contents });
+    }
+    return contents;
+  }
+
+  /**
+   * Custom content of the published indexes whose note this session did not send: the plugin skips
+   * an unchanged note, so the content only exists in the index that production holds.
+   */
+  private async loadPublishedIndexContents(
+    configs: CustomIndexConfig[],
+    sentContents: Map<string, string> | undefined
+  ): Promise<PublishedIndexContent[]> {
+    const contents: PublishedIndexContent[] = [];
+    if (configs.length === 0) return contents;
+    const production = await new ManifestFileSystem(
+      this.stagingManager.publishedContentRoot,
+      this.logger
+    ).load();
+    for (const config of configs) {
+      const folder = config.folderPath || '/';
+      if (sentContents?.has(folder)) continue;
+
+      // Only reuse the content that this very note produced: the setting may name another one now.
+      const fromSameNote = production?.pages.some(
+        (page) =>
+          page.isCustomIndex &&
+          page.vaultPath === config.indexFilePath &&
+          page.route === `${config.folderPath}/index`
+      );
+      if (!fromSameNote) continue;
+
+      const indexPath = path.join(
+        this.stagingManager.publishedContentRoot,
+        ...folder.split('/').filter(Boolean),
+        'index.html'
+      );
+      const published = await fs.readFile(indexPath, 'utf8').catch(() => null);
+      const html = published === null ? null : extractIndexCustomContent(published, folder);
+      if (html) contents.push({ folder, vaultPath: config.indexFilePath, html });
+    }
+    return contents;
   }
 
   private async loadStagingPages(sessionId: string): Promise<ManifestPage[]> {

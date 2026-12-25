@@ -4,7 +4,8 @@ import {
   getImageOptimizationFingerprint,
   type ImageOptimizerPort,
   type LoggerPort,
-  type ManifestAsset,
+  type Manifest,
+  ManifestAsset,
 } from '@core-domain';
 
 import { type CommandHandler } from '../../common/command-handler';
@@ -250,19 +251,27 @@ export class UploadAssetsHandler implements CommandHandler<
         ? await this.resolveSkippedImages(skippedImages, skippedAssets, renamedAssets, errors)
         : [];
 
+    const refused = assets
+      .filter((_, idx) => results[idx].status === 'rejected')
+      .map((asset) => asset.relativePath || asset.fileName);
+    // A refused file does not take its published version away from the pages that show it.
+    resolvedImages.push(...(await this.findPublishedVersions(refused, renamedAssets)));
+
     const published = results.filter((r) => r.status === 'fulfilled' && !r.value.skipped).length;
     const skipped = skippedAssets.length;
 
     // Update manifest with all staged assets (existing + new)
     // This ensures the staging manifest contains all referenced assets
-    if (manifest && allStagedAssets.length > 0 && existingManifest) {
+    if (manifest && allStagedAssets.length > 0) {
+      // A session that sends no note has no staging manifest yet: the assets create it.
+      const base = existingManifest ?? this.emptyStagingManifest(command.sessionId);
       // A session sends its assets in several requests: keep what the earlier ones staged.
       const stagedByPath = new Map<string, ManifestAsset>();
-      for (const asset of existingManifest.assets ?? []) stagedByPath.set(asset.path, asset);
+      for (const asset of base.assets ?? []) stagedByPath.set(asset.path, asset);
       for (const asset of allStagedAssets) stagedByPath.set(asset.path, asset);
 
       await manifest.save({
-        ...existingManifest,
+        ...base,
         assets: [...stagedByPath.values()],
         lastUpdatedAt: new Date(),
       });
@@ -274,20 +283,21 @@ export class UploadAssetsHandler implements CommandHandler<
       });
     }
 
-    // The skipped images are not uploaded again: their published asset joins the staging manifest,
-    // otherwise the promotion would drop it.
+    // The skipped images are not uploaded again, and the refused files keep their published
+    // version: these assets join the staging manifest, otherwise the promotion would drop them.
     if (manifest && resolvedImages.length > 0) {
-      const current = (await manifest.load().catch(() => null)) ?? existingManifest;
-      if (current) {
-        const byPath = new Map<string, ManifestAsset>();
-        for (const asset of current.assets ?? []) byPath.set(asset.path, asset);
-        for (const asset of resolvedImages) byPath.set(asset.path, asset);
-        await manifest.save({
-          ...current,
-          assets: [...byPath.values()],
-          lastUpdatedAt: new Date(),
-        });
-      }
+      const current =
+        (await manifest.load().catch(() => null)) ??
+        existingManifest ??
+        this.emptyStagingManifest(command.sessionId);
+      const byPath = new Map<string, ManifestAsset>();
+      for (const asset of current.assets ?? []) byPath.set(asset.path, asset);
+      for (const asset of resolvedImages) byPath.set(asset.path, asset);
+      await manifest.save({
+        ...current,
+        assets: [...byPath.values()],
+        lastUpdatedAt: new Date(),
+      });
     }
 
     return {
@@ -298,6 +308,37 @@ export class UploadAssetsHandler implements CommandHandler<
       renamedAssets: Object.keys(renamedAssets).length > 0 ? renamedAssets : undefined,
       errors: errors.length ? errors : undefined,
     };
+  }
+
+  /** The assets that production holds for these source files, under their own or optimized name. */
+  private async findPublishedVersions(
+    filenames: string[],
+    renamedAssets: Record<string, string>
+  ): Promise<ManifestAsset[]> {
+    if (filenames.length === 0 || !this.productionManifest) return [];
+    const production = await this.productionManifest.load().catch(() => null);
+    const kept: ManifestAsset[] = [];
+    for (const filename of filenames) {
+      const optimizable = this.imageOptimizer?.isOptimizable(filename) ?? false;
+      const published = (production?.assets ?? []).find(
+        (asset) =>
+          asset.path === filename ||
+          (optimizable && !!asset.sourceHash && this.stem(asset.path) === this.stem(filename))
+      );
+      if (!published) continue;
+      kept.push(published);
+      if (published.path !== filename) renamedAssets[filename] = published.path;
+    }
+    return kept;
+  }
+
+  private stem(assetPath: string): string {
+    return assetPath.replace(/\.[^./\\]+$/, '');
+  }
+
+  private emptyStagingManifest(sessionId: string): Manifest {
+    const now = new Date();
+    return { sessionId, createdAt: now, lastUpdatedAt: now, pages: [], assets: [] };
   }
 
   private resolveAssetStorage(sessionId: string): AssetStoragePort {
@@ -341,8 +382,8 @@ export class UploadAssetsHandler implements CommandHandler<
   }
 
   private pickPublished(relativePath: string, candidates: ManifestAsset[]): ManifestAsset {
-    const stem = (value: string): string => value.replace(/\.[^./\\]+$/, '');
-    return candidates.find((c) => stem(c.path) === stem(relativePath)) ?? candidates[0];
+    const wanted = this.stem(relativePath);
+    return candidates.find((c) => this.stem(c.path) === wanted) ?? candidates[0];
   }
 
   /**

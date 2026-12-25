@@ -6,16 +6,6 @@ import { load } from 'cheerio';
 
 import { writeFileAtomic } from '../utils/atomic-write.util';
 
-interface ReplacementPattern {
-  pattern: RegExp;
-  replacement: string;
-  desc: string;
-}
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 async function findHtmlFiles(dir: string): Promise<string[]> {
   const htmlFiles: string[] = [];
   const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -32,65 +22,42 @@ async function findHtmlFiles(dir: string): Promise<string[]> {
   return htmlFiles;
 }
 
-function buildReplacementPatterns(mappings: Record<string, string>): ReplacementPattern[] {
-  const patterns: ReplacementPattern[] = [];
+/** `src`, `href` and their `data-` forms, with a quoted value. */
+const URL_ATTRIBUTE = /((?:src|href)\s*=\s*)("[^"]*"|'[^']*')/gi;
 
-  for (const [original, optimized] of Object.entries(mappings)) {
-    const escapedOriginal = escapeRegex(original);
-    const escapedEncoded = escapeRegex(encodeURIComponent(original));
-
-    patterns.push({
-      pattern: new RegExp(`(src=["'].*?)${escapedOriginal}(["'])`, 'gi'),
-      replacement: `$1${optimized}$2`,
-      desc: `src: ${original} → ${optimized}`,
-    });
-    patterns.push({
-      pattern: new RegExp(`(href=["'].*?)${escapedOriginal}(["'])`, 'gi'),
-      replacement: `$1${optimized}$2`,
-      desc: `href: ${original} → ${optimized}`,
-    });
-    patterns.push({
-      pattern: new RegExp(`(data-src=["'].*?)${escapedOriginal}(["'])`, 'gi'),
-      replacement: `$1${optimized}$2`,
-      desc: `data-src: ${original} → ${optimized}`,
-    });
-
-    const originalBasename = path.basename(original);
-    const optimizedBasename = path.basename(optimized);
-    if (originalBasename !== original) {
-      const escapedBasename = escapeRegex(originalBasename);
-      patterns.push({
-        pattern: new RegExp(`(src=["'][^"']*/)${escapedBasename}(["'])`, 'gi'),
-        replacement: `$1${optimizedBasename}$2`,
-        desc: `src-basename: ${originalBasename} → ${optimizedBasename}`,
-      });
-      patterns.push({
-        pattern: new RegExp(`(href=["'][^"']*/)${escapedBasename}(["'])`, 'gi'),
-        replacement: `$1${optimizedBasename}$2`,
-        desc: `href-basename: ${originalBasename} → ${optimizedBasename}`,
-      });
-      patterns.push({
-        pattern: new RegExp(`(data-src=["'][^"']*/)${escapedBasename}(["'])`, 'gi'),
-        replacement: `$1${optimizedBasename}$2`,
-        desc: `data-src-basename: ${originalBasename} → ${optimizedBasename}`,
-      });
-    }
-
-    if (escapedOriginal !== escapedEncoded) {
-      patterns.push({
-        pattern: new RegExp(`(src=["'].*?)${escapedEncoded}(["'])`, 'gi'),
-        replacement: `$1${encodeURIComponent(optimized)}$2`,
-        desc: `src-encoded: ${original} → ${optimized}`,
-      });
-      patterns.push({
-        pattern: new RegExp(`(href=["'].*?)${escapedEncoded}(["'])`, 'gi'),
-        replacement: `$1${encodeURIComponent(optimized)}$2`,
-        desc: `href-encoded: ${original} → ${optimized}`,
-      });
-    }
+function decodeUrlPart(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
+}
 
-  return patterns;
+/**
+ * The new path of an asset, or undefined when no rename names this file. A path that already is a
+ * renamed one stays, unless it is also the former name of another file.
+ */
+function renamedPath(assetPath: string, mappings: Record<string, string>): string | undefined {
+  const entries = Object.entries(mappings);
+  const wanted = assetPath.toLowerCase();
+
+  // The exact name comes first: files can trade their names, or change only its case.
+  const exact =
+    entries.find(([original]) => original === assetPath) ??
+    entries.find(([original]) => original.toLowerCase() === wanted);
+  if (exact) return exact[1];
+  if (entries.some(([, renamed]) => renamed.toLowerCase() === wanted)) return undefined;
+
+  // A key with a folder names its file precisely enough to be found under a longer path.
+  const nested = entries.find(
+    ([original]) => original.includes('/') && wanted.endsWith(`/${original.toLowerCase()}`)
+  );
+  if (nested) return assetPath.slice(0, -nested[0].length) + nested[1];
+
+  // A bare name, as a wikilink writes it, names the file wherever it is in the vault.
+  if (assetPath.includes('/')) return undefined;
+  const bare = entries.find(([original]) => path.posix.basename(original).toLowerCase() === wanted);
+  return bare ? path.posix.basename(bare[1]) : undefined;
 }
 
 export function replaceAssetPath(assetPath: string, mappings: Record<string, string>): string {
@@ -98,37 +65,36 @@ export function replaceAssetPath(assetPath: string, mappings: Record<string, str
     return assetPath;
   }
 
-  for (const [original, optimized] of Object.entries(mappings)) {
-    if (assetPath === original) {
-      return optimized;
-    }
-    if (assetPath.endsWith('/' + original)) {
-      return assetPath.replace(original, optimized);
-    }
-    if (assetPath.includes('/' + original)) {
-      return assetPath.replace(original, optimized);
-    }
-    if (assetPath.endsWith(original)) {
-      return assetPath.slice(0, -original.length) + optimized;
-    }
-  }
+  const rewrite = (value: string, suffix: string): string | undefined => {
+    const decoded = decodeUrlPart(value);
+    const prefix = /^(?:.*?\/assets\/|\/)?/i.exec(decoded)?.[0] ?? '';
+    const renamed = renamedPath(decoded.slice(prefix.length), mappings);
+    if (renamed === undefined) return undefined;
+    // The result keeps the encoding of the value it replaces.
+    if (decoded === value) return prefix + renamed + suffix;
+    if (/%2f/i.test(value)) return prefix + encodeURIComponent(renamed) + suffix;
+    return encodeURI(prefix + renamed) + suffix;
+  };
 
-  const assetBasename = path.basename(assetPath);
-  for (const [original, optimized] of Object.entries(mappings)) {
-    const originalBasename = path.basename(original);
-    if (assetBasename === originalBasename) {
-      const optimizedBasename = path.basename(optimized);
-      return assetPath.replace(assetBasename, optimizedBasename);
-    }
-  }
+  // A `#` can belong to a file name: the whole value is tried before its path alone.
+  const [, pathOnly, suffix] = /^([^?#]*)(.*)$/s.exec(assetPath) ?? [];
+  return rewrite(assetPath, '') ?? (suffix ? rewrite(pathOnly, suffix) : undefined) ?? assetPath;
+}
 
-  return assetPath;
+function replaceAssetPathsInAttributes(html: string, mappings: Record<string, string>): string {
+  return html.replace(URL_ATTRIBUTE, (match: string, name: string, quoted: string) => {
+    const quote = quoted[0];
+    const value = quoted.slice(1, -1).replace(/&amp;/g, '&');
+    const renamed = replaceAssetPath(value, mappings);
+    if (renamed === value) return match;
+    return `${name}${quote}${renamed.replace(/&/g, '&amp;')}${quote}`;
+  });
 }
 
 export function replaceAssetPathsInLeafletBlocks(
   html: string,
   mappings: Record<string, string>,
-  log: LoggerPort
+  log?: LoggerPort
 ): { content: string; modified: boolean } {
   if (!html.includes('data-leaflet-block=')) {
     return { content: html, modified: false };
@@ -146,10 +112,6 @@ export function replaceAssetPathsInLeafletBlocks(
   }
 
   let modified = false;
-  const basenameMap = new Map<string, string>();
-  for (const [original, optimized] of Object.entries(mappings)) {
-    basenameMap.set(path.basename(original), path.basename(optimized));
-  }
 
   for (const element of leafletElements.toArray()) {
     const blockDataJson = $(element).attr('data-leaflet-block');
@@ -165,34 +127,14 @@ export function replaceAssetPathsInLeafletBlocks(
       if (blockData.imageOverlays && Array.isArray(blockData.imageOverlays)) {
         for (const overlay of blockData.imageOverlays) {
           if (overlay.path && typeof overlay.path === 'string') {
-            let replaced = false;
-
-            for (const [original, optimized] of Object.entries(mappings)) {
-              if (overlay.path === original || overlay.path.endsWith('/' + original)) {
-                const newPath = overlay.path.replace(original, optimized);
-                log.debug('Replacing Leaflet imageOverlay path', {
-                  old: overlay.path,
-                  new: newPath,
-                });
-                overlay.path = newPath;
-                modified = true;
-                replaced = true;
-                break;
-              }
-            }
-
-            if (!replaced) {
-              const overlayBasename = path.basename(overlay.path);
-              const optimizedBasename = basenameMap.get(overlayBasename);
-              if (optimizedBasename) {
-                const newPath = overlay.path.replace(overlayBasename, optimizedBasename);
-                log.debug('Replacing Leaflet imageOverlay path (basename match)', {
-                  old: overlay.path,
-                  new: newPath,
-                });
-                overlay.path = newPath;
-                modified = true;
-              }
+            const newPath = replaceAssetPath(overlay.path, mappings);
+            if (newPath !== overlay.path) {
+              log?.debug('Replacing Leaflet imageOverlay path', {
+                old: overlay.path,
+                new: newPath,
+              });
+              overlay.path = newPath;
+              modified = true;
             }
           }
         }
@@ -202,13 +144,23 @@ export function replaceAssetPathsInLeafletBlocks(
         $(element).attr('data-leaflet-block', JSON.stringify(blockData));
       }
     } catch (error) {
-      log.warn('Failed to parse Leaflet block JSON for asset path replacement', {
+      log?.warn('Failed to parse Leaflet block JSON for asset path replacement', {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
     }
   }
 
   return { content: $.html(), modified };
+}
+
+/** The same replacements as for the files, on a piece of HTML that is written afterwards. */
+export function replaceAssetPathsInHtml(
+  html: string,
+  mappings: Record<string, string>,
+  log?: LoggerPort
+): string {
+  const replaced = replaceAssetPathsInAttributes(html, mappings);
+  return replaceAssetPathsInLeafletBlocks(replaced, mappings, log).content;
 }
 
 export async function replaceAssetPathsInHtmlFiles(
@@ -227,49 +179,24 @@ export async function replaceAssetPathsInHtmlFiles(
     return 0;
   }
 
-  const patterns = buildReplacementPatterns(mappings);
-  log.debug('Generated replacement patterns', {
-    patternCount: patterns.length,
-    patterns: patterns.map((pattern) => pattern.desc),
-  });
-
   let filesModified = 0;
-  let totalReplacements = 0;
 
   for (const htmlFile of htmlFiles) {
-    let content = await fs.readFile(htmlFile, 'utf-8');
-    let modified = false;
-    let fileReplacements = 0;
-
-    for (const { pattern, replacement, desc } of patterns) {
-      const newContent = content.replace(pattern, replacement);
-      if (newContent !== content) {
-        const matchCount = (content.match(pattern) || []).length;
-        fileReplacements += matchCount;
-        log.debug('Pattern matched in file', {
-          file: path.basename(htmlFile),
-          pattern: desc,
-          matchCount,
-        });
-        content = newContent;
-        modified = true;
-      }
-    }
+    const original = await fs.readFile(htmlFile, 'utf-8');
+    let content = replaceAssetPathsInAttributes(original, mappings);
+    let modified = content !== original;
 
     const leafletResult = replaceAssetPathsInLeafletBlocks(content, mappings, log);
     if (leafletResult.modified) {
       content = leafletResult.content;
       modified = true;
-      fileReplacements++;
     }
 
     if (modified) {
       await writeFileAtomic(htmlFile, content);
       filesModified++;
-      totalReplacements += fileReplacements;
       log.debug('Replaced asset paths in HTML file', {
         file: path.relative(contentRoot, htmlFile),
-        replacements: fileReplacements,
       });
     }
   }
@@ -277,7 +204,6 @@ export async function replaceAssetPathsInHtmlFiles(
   log.debug('Asset path replacement summary', {
     filesScanned: htmlFiles.length,
     filesModified,
-    totalReplacements,
   });
 
   return filesModified;
@@ -286,7 +212,7 @@ export async function replaceAssetPathsInHtmlFiles(
 export function replaceAssetPathsInManifestPages(
   manifest: Manifest,
   mappings: Record<string, string>,
-  log: LoggerPort
+  log?: LoggerPort
 ): {
   modified: boolean;
   pagesModified: number;
@@ -303,7 +229,7 @@ export function replaceAssetPathsInManifestPages(
     if (page.coverImage) {
       const newCoverImage = replaceAssetPath(page.coverImage, mappings);
       if (newCoverImage !== page.coverImage) {
-        log.debug('Replacing coverImage path in manifest', {
+        log?.debug('Replacing coverImage path in manifest', {
           route: page.route,
           old: page.coverImage,
           new: newCoverImage,
@@ -321,7 +247,7 @@ export function replaceAssetPathsInManifestPages(
             if (overlay.path) {
               const newPath = replaceAssetPath(overlay.path, mappings);
               if (newPath !== overlay.path) {
-                log.debug('Replacing Leaflet imageOverlay path in manifest', {
+                log?.debug('Replacing Leaflet imageOverlay path in manifest', {
                   route: page.route,
                   blockId: block.id,
                   old: overlay.path,

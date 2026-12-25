@@ -418,4 +418,50 @@ describe('Publication in revisions', () => {
     },
     120_000
   );
+
+  it('republishes without any note into a new revision', async () => {
+    const { revisions, jobs, publish, finishSession } = boot();
+    await publish('First text.');
+    const previous = revisions.contentRoot();
+    const sessionRepository = new FileSystemSessionRepository(path.join(tmpDir, 'sessions'));
+    const session = await new CreateSessionHandler(
+      new UuidIdGenerator(),
+      sessionRepository,
+      new ManifestFileSystem(() => revisions.contentRoot(), silentLogger),
+      silentLogger
+    ).handle({
+      notesPlanned: 0,
+      assetsPlanned: 0,
+      batchConfig: { maxBytesPerRequest: 1_000_000 },
+      ignoreRules: [],
+      ignoredTags: [],
+      pipelineSignature: { version: 'repro', renderSettingsHash: 'repro' },
+      deduplicationEnabled: true,
+    });
+    await finishSession.handle({
+      sessionId: session.sessionId,
+      notesProcessed: 0,
+      assetsProcessed: 0,
+      vaultPaths: ['Vault/Blog/Alpha.md'],
+    });
+
+    const job = await jobs.waitForJob(await jobs.queueFinalization(session.sessionId), 60_000);
+
+    expect(job?.error).toBeUndefined();
+    expect(revisions.contentRoot()).not.toBe(previous);
+    await expect(served(revisions)).resolves.toContain('First text.');
+  });
+
+  it('writes the finalization history outside the revisions', async () => {
+    await boot().publish('First text.');
+    // A second start: the served content is now inside a revision.
+    await boot().publish('Second text.');
+    await fs.rm(path.join(contentRoot, '.admin'), { recursive: true, force: true });
+
+    await boot().publish('Third text.');
+
+    await expect(
+      fs.readFile(path.join(contentRoot, '.admin', 'finalization-history.jsonl'), 'utf8')
+    ).resolves.toContain('completed');
+  });
 });

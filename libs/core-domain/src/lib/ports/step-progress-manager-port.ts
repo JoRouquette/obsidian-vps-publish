@@ -18,7 +18,12 @@ export interface StepProgressManagerPort {
    * @param total Nombre total d'items à traiter
    * @returns L'étape créée
    */
-  startStep(stepId: ProgressStepId, label: string, total: number): ProgressStep;
+  startStep(
+    stepId: ProgressStepId,
+    label: string,
+    total: number,
+    options?: { silent?: boolean }
+  ): ProgressStep;
 
   /**
    * Avance le progress d'une étape
