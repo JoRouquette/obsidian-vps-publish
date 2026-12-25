@@ -123,5 +123,6 @@ Un montage réseau peut ne pas garantir l'atomicité de `rename` : un volume loc
 - Le journal de migration porte le sens et l'identifiant. La liste des entrées est relue sur le disque à la reprise. La migration s'exécute avant que le serveur écoute.
 - La version de cache après un retour arrière est celle du manifeste de la révision servie, comme après une publication.
 - **Activez ou désactivez les révisions sans publication en attente.** La migration ne solde pas les finalisations interrompues. L'activation est refusée si une promotion a été coupée ; la désactivation ne l'est pas, et une finalisation coupée après la bascule peut être annoncée en échec alors qu'elle est servie.
+- Le tableau de bord ne fige pas la révision pendant son calcul : une bascule simultanée peut fausser un diagnostic jusqu'au rafraîchissement.
 - **Image antérieure.** Désactivez les révisions avant de revenir à une version qui les ignore. Sinon elle publie dans les racines de base, et le serveur refuse ensuite de démarrer : gardez la publication voulue, puis déplacez l'autre.
 - Les dossiers d'une révision ne sont pas synchronisés (`fsync`) avant la bascule, seuls les fichiers le sont. Une migration qui échoue de façon répétée (droits, disque plein, point de montage) se répare à la main.

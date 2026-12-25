@@ -51,6 +51,7 @@ folder or by its `obsidianVpsPublishReport` property.
   - `API_KEY`, `ALLOWED_ORIGINS`, `LOGGER_LEVEL`, `PORT`, `NODE_ENV`
   - `API_KEYS` (optional): per-client publication keys, see below
   - `CONTENT_ROOT`, `ASSETS_ROOT`, `SESSIONS_ROOT` (outside `CONTENT_ROOT`, never served), `UI_ROOT`
+  - `REVISIONS_ENABLED`, `REVISIONS_KEEP`: immutable revisions and rollback, off by default ([revisions](revisions.md))
   - `SSR_ENABLED`, `UI_SERVER_ROOT`
   - `SITE_NAME`, `AUTHOR`, `REPO_URL`, `REPORT_ISSUES_URL`
   - `MAX_ASSET_SIZE_BYTES`, `VIRUS_SCANNER_ENABLED`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT`

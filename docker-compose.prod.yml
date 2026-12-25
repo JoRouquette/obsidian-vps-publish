@@ -11,6 +11,9 @@ services:
       # persistent volume on /sessions, for example:  sessions:/sessions
       SESSIONS_ROOT: /sessions
       ASSETS_ROOT: /assets
+      # Immutable publication revisions with rollback (docs/revisions.md). Off by default.
+      # REVISIONS_ENABLED: "true"
+      # REVISIONS_KEEP: "3"
       UI_ROOT: /ui
       UI_SERVER_ROOT: /ui-server
       SSR_ENABLED: 'false'

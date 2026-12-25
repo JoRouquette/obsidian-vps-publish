@@ -143,6 +143,8 @@ export class RevisionStore implements PublishedRoots {
         this.assertNoInterruptedPromotion();
         this.migrate({ direction: 'enable', revision: newRevisionId() });
       }
+      // A store always has a pointer: a stop inside the first publication must not read as damage.
+      if (!this.pointer) this.switchPointer('disabled', null, null);
       return;
     }
     const current = this.currentRevision();

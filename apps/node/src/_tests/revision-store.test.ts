@@ -135,6 +135,22 @@ describe('RevisionStore', () => {
       { enabled: true, keep: 3 }
     );
 
+  it('starts again after a stop inside the very first publication', async () => {
+    const revisions = enabledStore();
+    revisions.initialize(randomUUID);
+    const revision = randomUUID();
+    const building = await revisions.prepare(revision);
+    await fs.writeFile(path.join(building.contentRoot, 'page.html'), 'first');
+    jest
+      .spyOn(revisions as unknown as { switchPointer: () => void }, 'switchPointer')
+      .mockImplementation(() => {
+        throw new Error('stopped');
+      });
+    await expect(revisions.publish(revision)).rejects.toThrow('stopped');
+
+    expect(() => enabledStore().initialize(randomUUID)).not.toThrow();
+  });
+
   it('refuses to seal an interrupted promotion', async () => {
     await fs.mkdir(contentRoot, { recursive: true });
     await fs.writeFile(path.join(contentRoot, 'page.html'), 'half');

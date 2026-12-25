@@ -42,12 +42,13 @@ export class ContentVersionService {
     return typeof this.root === 'function' ? this.root() : this.root;
   }
 
-  private get versionFilePath(): string {
-    return path.join(this.contentRoot, '_content-version.json');
+  // An operation reads `contentRoot` once: a switch must not split it over two revisions.
+  private versionFilePath(root: string): string {
+    return path.join(root, '_content-version.json');
   }
 
-  private get manifestPath(): string {
-    return path.join(this.contentRoot, '_manifest.json');
+  private manifestPath(root: string): string {
+    return path.join(root, '_manifest.json');
   }
 
   /**
@@ -55,14 +56,15 @@ export class ContentVersionService {
    * Reloads persisted state when the manifest changed out of band.
    */
   async getVersion(): Promise<ContentVersion | null> {
-    const manifestVersion = await this.computeVersionFromManifest();
+    const root = this.contentRoot;
+    const manifestVersion = await this.computeVersionFromManifest(root);
     if (manifestVersion) {
       if (this.matchesManifestVersion(this.currentVersion, manifestVersion)) {
         return this.currentVersion;
       }
 
       try {
-        const data = await fs.readFile(this.versionFilePath, 'utf-8');
+        const data = await fs.readFile(this.versionFilePath(root), 'utf-8');
         const storedVersion = JSON.parse(data) as ContentVersion;
         if (this.matchesManifestVersion(storedVersion, manifestVersion)) {
           this.currentVersion = storedVersion;
@@ -72,7 +74,7 @@ export class ContentVersionService {
         // Missing or invalid version file. Recompute from manifest below.
       }
 
-      return this.computeAndSaveVersion(manifestVersion);
+      return this.computeAndSaveVersion(root, manifestVersion);
     }
 
     if (this.currentVersion) {
@@ -80,12 +82,12 @@ export class ContentVersionService {
     }
 
     try {
-      const data = await fs.readFile(this.versionFilePath, 'utf-8');
+      const data = await fs.readFile(this.versionFilePath(root), 'utf-8');
       this.currentVersion = JSON.parse(data) as ContentVersion;
       return this.currentVersion;
     } catch {
       // File doesn't exist yet, compute from manifest or fall back.
-      return this.computeAndSaveVersion();
+      return this.computeAndSaveVersion(root);
     }
   }
 
@@ -94,7 +96,7 @@ export class ContentVersionService {
    * Called after content publication (FinishSession).
    */
   async updateVersion(): Promise<ContentVersion> {
-    const newVersion = await this.computeAndSaveVersion();
+    const newVersion = await this.computeAndSaveVersion(this.contentRoot);
 
     if (newVersion) {
       this.notifyListeners(newVersion);
@@ -128,10 +130,11 @@ export class ContentVersionService {
   }
 
   private async computeAndSaveVersion(
+    root: string,
     manifestVersion?: Pick<ContentVersion, 'version' | 'contentRevision'>
   ): Promise<ContentVersion> {
     try {
-      const nextManifestVersion = manifestVersion ?? (await this.computeVersionFromManifest());
+      const nextManifestVersion = manifestVersion ?? (await this.computeVersionFromManifest(root));
       if (!nextManifestVersion) {
         throw new Error('Manifest file is missing or unreadable');
       }
@@ -142,7 +145,7 @@ export class ContentVersionService {
         generatedAt: new Date().toISOString(),
       };
 
-      await writeFileAtomic(this.versionFilePath, JSON.stringify(version, null, 2));
+      await writeFileAtomic(this.versionFilePath(root), JSON.stringify(version, null, 2));
 
       this.currentVersion = version;
 
@@ -167,12 +170,11 @@ export class ContentVersionService {
     }
   }
 
-  private async computeVersionFromManifest(): Promise<Pick<
-    ContentVersion,
-    'version' | 'contentRevision'
-  > | null> {
+  private async computeVersionFromManifest(
+    root: string
+  ): Promise<Pick<ContentVersion, 'version' | 'contentRevision'> | null> {
     try {
-      const manifestContent = await fs.readFile(this.manifestPath, 'utf-8');
+      const manifestContent = await fs.readFile(this.manifestPath(root), 'utf-8');
       const version = createHash('sha256').update(manifestContent).digest('hex').slice(0, 12);
 
       let contentRevision: string | undefined;

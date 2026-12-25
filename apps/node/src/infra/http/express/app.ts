@@ -1,5 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -140,7 +139,6 @@ export function createApp(rootLogger?: LoggerPort) {
 
   // Note: Removed disableCache middleware (no longer needed after conditional caching implementation)
 
-  // Static assets with moderate caching (revalidated via ?cv= query param)
   // Serves the publication from the base roots, or from its current revision. Initialized before
   // any route: a migration is finished before the first request.
   const revisions = new RevisionStore(publishedRoots, {
@@ -151,6 +149,7 @@ export function createApp(rootLogger?: LoggerPort) {
   });
   revisions.initialize(randomUUID);
 
+  // Static assets with moderate caching (revalidated via ?cv= query param)
   app.use(
     '/assets',
     serveCurrentRoot(() => revisions.assetsRoot(), {
