@@ -16,6 +16,7 @@
   - `POST /api/session/:sessionId/notes/upload` uploads note source packages: raw Markdown, normalized frontmatter, and Obsidian-only enrichments.
   - `POST /api/session/:sessionId/assets/upload` uploads binary assets.
   - `POST /api/session/:sessionId/finish` marks the session complete and enqueues finalization.
+  - `POST /api/session/:sessionId/finalization/ticket` (API key) gives a single-use ticket, valid 30 s, that opens the finalization stream; the plugin asks again when the server sheds the request.
   - `POST /api/session/:sessionId/abort` cancels the session and drops staged content.
   - Calls of one session (notes upload, assets upload, finish, abort) run one at a time under a per-session lock; other sessions run in parallel. Assets batches of one session, image optimisation included, are therefore processed one after the other.
   - The lock is in-process: run the API as a single instance, because a second instance would bypass it.

@@ -117,12 +117,14 @@ Un montage réseau peut ne pas garantir l'atomicité de `rename` : un volume loc
 
 ## Écarts de l'implémentation
 
-- Le marqueur est `$CONTENT_ROOT/.revisions/<id>.meta.json`, à côté de la révision et non dedans, pour ne pas être servi par `/content`. Il porte l'identifiant et la date de création, sans nombre de fichiers par volume.
+- Le marqueur est `$CONTENT_ROOT/.revisions/<id>.meta.json`, à côté de la révision et non dedans, pour ne pas être servi par `/content`. Il porte l'identifiant, la date de création et le nombre de fichiers par volume ; une révision qui en a perdu n'est plus proposée au retour arrière.
 - Le fichier d'intention `intent-<session>.json` porte `targetRevision` et `status`. La `baseRevision` reste lue sur la session.
-- Il n'y a pas d'essai des liens physiques au démarrage : un lien refusé est remplacé par une copie, sans avertissement.
+- Il n'y a pas d'essai des liens physiques au démarrage : un lien refusé est remplacé par une copie, avec un avertissement dans le journal.
 - Le journal de migration porte le sens et l'identifiant. La liste des entrées est relue sur le disque à la reprise. La migration s'exécute avant que le serveur écoute.
 - La version de cache après un retour arrière est celle du manifeste de la révision servie, comme après une publication.
 - **Activez ou désactivez les révisions sans publication en attente.** La migration ne solde pas les finalisations interrompues. L'activation est refusée si une promotion a été coupée ; la désactivation ne l'est pas, et une finalisation coupée après la bascule peut être annoncée en échec alors qu'elle est servie.
 - Le tableau de bord ne fige pas la révision pendant son calcul : une bascule simultanée peut fausser un diagnostic jusqu'au rafraîchissement.
 - **Image antérieure.** Désactivez les révisions avant de revenir à une version qui les ignore. Sinon elle publie dans les racines de base, et le serveur refuse ensuite de démarrer : gardez la publication voulue, puis déplacez l'autre.
-- Les dossiers d'une révision ne sont pas synchronisés (`fsync`) avant la bascule, seuls les fichiers le sont. Une migration qui échoue de façon répétée (droits, disque plein, point de montage) se répare à la main.
+- Les dossiers d'une révision sont synchronisés (`fsync`) avant la bascule, là où le système le permet.
+- Une révision construite mais jamais servie (arrêt ou retour arrière avant la bascule) est supprimée au démarrage.
+- Une migration qui échoue de façon répétée (droits, disque plein, point de montage) se répare à la main.
