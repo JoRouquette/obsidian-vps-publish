@@ -4,7 +4,11 @@ import { type Request, type Response, Router } from 'express';
 import { verifyAdminSecret } from '../../../admin/admin-credential.util';
 import type { AdminSessionTokenService } from '../../../admin/admin-session-token.service';
 import { createLoginThrottle, type LoginThrottle } from '../../../admin/login-throttle';
-import { extractBearerToken } from '../utils/bearer-token.util';
+import {
+  ADMIN_SESSION_COOKIE,
+  adminSessionCookieOptions,
+  readAdminSessionCredential,
+} from '../utils/admin-session.util';
 import { asyncRoute } from './async-route.util';
 
 const MAX_LOGIN_FAILURES = 5;
@@ -17,6 +21,10 @@ const MAX_TRACKED_CLIENTS = 1000;
 interface AdminAuthConfig {
   usernameHash: string;
   passwordHash: string;
+  /** Renvoie le jeton au login et accepte le bearer à la déconnexion (scripts). */
+  bearerScriptsEnabled?: boolean;
+  /** Force l'attribut Secure du cookie (production). */
+  secureCookie?: boolean;
 }
 
 function readBodyString(body: unknown, keys: string[]): string | undefined {
@@ -30,11 +38,11 @@ function readBodyString(body: unknown, keys: string[]): string | undefined {
 }
 
 /**
- * Exposes `POST /login`, which exchanges admin credentials (read from the
- * request body only, never the query string) for a short-lived session token.
- * Credentials are verified once here; every subsequent admin request is
- * authenticated with the returned token, so the password is never persisted or
- * re-sent by the client. `POST /logout` revokes the bearer token it receives.
+ * Expose `POST /login`, qui échange les identifiants admin (lus dans le corps,
+ * jamais dans la query) contre un jeton de session de courte durée posé en
+ * cookie `HttpOnly; SameSite=Strict`. Le mot de passe n'est ni conservé ni
+ * renvoyé par le client. `POST /logout` révoque le jeton présenté (cookie, ou
+ * bearer si les scripts sont autorisés) et efface le cookie.
  */
 export function createAdminAuthController(
   config: AdminAuthConfig,
@@ -111,15 +119,31 @@ export function createAdminAuthController(
         return res.status(403).json({ ok: false, error: 'invalid admin credentials' });
       }
 
-      const { token, expiresAt } = tokenService.createToken();
-      return res.status(200).json({ token, expiresAt });
+      const { token, expiresAt, expiresAtMs } = tokenService.createToken();
+      res.cookie(ADMIN_SESSION_COOKIE, token, {
+        ...adminSessionCookieOptions(req, config.secureCookie ?? false),
+        expires: new Date(expiresAtMs),
+      });
+      // Le jeton ne sort dans le corps que pour les scripts bearer : l'UI n'en a pas besoin.
+      return res
+        .status(200)
+        .json(config.bearerScriptsEnabled ? { token, expiresAt } : { expiresAt });
     })
   );
 
-  // Always 204: logout is idempotent and must not reveal whether the token was valid.
+  // 204 dans tous les cas où la requête est recevable : la déconnexion est idempotente et ne
+  // révèle pas si le jeton était valide. Par cookie, l'en-tête CSRF est exigé (403 sinon).
   router.post('/logout', (req: Request, res: Response) => {
-    tokenService.revokeToken(extractBearerToken(req));
-    res.status(204).end();
+    const credential = readAdminSessionCredential(req, config);
+    if (credential.via === 'csrf-missing') {
+      return res.status(403).json({ ok: false, error: 'missing csrf header' });
+    }
+    tokenService.revokeToken(credential.token);
+    res.clearCookie(
+      ADMIN_SESSION_COOKIE,
+      adminSessionCookieOptions(req, config.secureCookie ?? false)
+    );
+    return res.status(204).end();
   });
 
   return router;

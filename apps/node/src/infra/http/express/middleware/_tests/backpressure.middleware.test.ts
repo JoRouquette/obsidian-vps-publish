@@ -4,22 +4,25 @@
  */
 
 import { createFinalizationStreamAuthorizer } from '../../controllers/finalization-events.controller';
+import { FinalizationStreamTicketService } from '../../finalization-stream-ticket.service';
 import { FinalizationStreamTokenService } from '../../finalization-stream-token.service';
 import {
   BackpressureMiddleware,
   type FinalizationStreamAuthorizer,
 } from '../backpressure.middleware';
 
-// The real authorizer and token service, so the exemption is tested against the
-// same route and signature the stream controller checks. How the authorizer
-// reads the request is covered by finalization-stream-authorizer.test.ts.
-const streamTokens = new FinalizationStreamTokenService('backpressure-test-secret');
-const streamAuthorizer = createFinalizationStreamAuthorizer(streamTokens);
-const VALID_STREAM_TOKEN = streamTokens.createToken('session-1', 'job-1').token;
-const FORGED_STREAM_TOKEN = new FinalizationStreamTokenService('another-secret').createToken(
-  'session-1',
-  'job-1'
-).token;
+// The real authorizer and ticket service, so the exemption is tested against the
+// same route and ticket the stream controller checks. How the authorizer reads
+// the request is covered by finalization-stream-authorizer.test.ts. Checking a
+// ticket does not consume it, so one ticket serves every test here.
+const streamTickets = new FinalizationStreamTicketService();
+const streamAuthorizer = createFinalizationStreamAuthorizer({ tickets: streamTickets });
+const VALID_STREAM_TOKEN = streamTickets.issue('session-1', 'job-1').ticket;
+const FORGED_STREAM_TOKEN = 'not-a-ticket';
+// Valid, but only served with ADMIN_LEGACY_STREAM_TOKEN, which is off here.
+const LEGACY_QUERY_TOKEN = new FinalizationStreamTokenService(
+  'backpressure-test-secret'
+).createToken('session-1', 'job-1').token;
 
 const NO_LOAD = {
   maxEventLoopLagMs: Number.MAX_SAFE_INTEGER,
@@ -28,18 +31,28 @@ const NO_LOAD = {
 };
 
 // The shape Express hands the middleware: path without the query, query
-// already parsed.
+// already parsed. The ticket travels in the Authorization header.
 function streamRequest({
   token,
+  queryToken,
   method = 'GET',
   path = '/events/session/session-1/finalization',
   accept = 'text/event-stream',
-}: { token?: string; method?: string; path?: string; accept?: string | null } = {}) {
+}: {
+  token?: string;
+  queryToken?: string;
+  method?: string;
+  path?: string;
+  accept?: string | null;
+} = {}) {
   return {
     method,
     path,
-    query: token ? { jobId: 'job-1', token } : { jobId: 'job-1' },
-    headers: accept ? { accept } : {},
+    query: queryToken ? { jobId: 'job-1', token: queryToken } : { jobId: 'job-1' },
+    headers: {
+      ...(accept ? { accept } : {}),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
   };
 }
 
@@ -234,6 +247,10 @@ describe('Backpressure Middleware', () => {
         // ordinary request.
         it.each([
           ['a forged token', streamRequest({ token: FORGED_STREAM_TOKEN })],
+          [
+            'a legacy query token while ADMIN_LEGACY_STREAM_TOKEN is off',
+            streamRequest({ queryToken: LEGACY_QUERY_TOKEN }),
+          ],
           [
             'a POST with a valid token',
             streamRequest({ token: VALID_STREAM_TOKEN, method: 'POST' }),

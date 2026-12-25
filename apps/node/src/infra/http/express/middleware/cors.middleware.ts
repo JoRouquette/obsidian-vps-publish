@@ -15,7 +15,7 @@ export const OBSIDIAN_DESKTOP_ORIGIN = 'app://obsidian.md';
  *
  * Every call the publishing plugin makes goes through Obsidian's `requestUrl`,
  * which bypasses CORS entirely. The finalization stream is the one exception:
- * `EventSource` goes through the browser's network stack, which enforces CORS.
+ * `fetch` goes through the browser's network stack, which enforces CORS.
  * Leaving that to `ALLOWED_ORIGINS` meant the stream was broken by default on
  * every self-hosted deployment, falling back to status polling without a word.
  *
@@ -24,7 +24,7 @@ export const OBSIDIAN_DESKTOP_ORIGIN = 'app://obsidian.md';
  * `Access-Control-Allow-Credentials` — so no cookie or ambient credential travels
  * or becomes readable cross-origin. That absence is the invariant the whole
  * argument rests on, and a test pins it down. The stream itself still requires
- * its signed token. The plugin is desktop-only (`isDesktopOnly` in its manifest),
+ * its single-use ticket. The plugin is desktop-only (`isDesktopOnly` in its manifest),
  * so this single origin covers every supported client.
  *
  * Why it is scoped rather than global: the operator stays free to refuse every
@@ -32,11 +32,8 @@ export const OBSIDIAN_DESKTOP_ORIGIN = 'app://obsidian.md';
  * published content — by leaving `ALLOWED_ORIGINS` empty. A global allowance
  * would take that choice away with no way to opt out.
  *
- * Limit worth knowing: this covers **simple requests only**. The global middleware
- * answers every `OPTIONS` before the router is reached, so a preflight is still
- * governed by `ALLOWED_ORIGINS` alone. `EventSource` sends no custom header and so
- * never triggers one — but a route that later accepts one would need more than
- * this.
+ * This covers the actual request. The stream sends an `Authorization` header, so it
+ * is preceded by a preflight, answered by {@link answerObsidianDesktopPreflight}.
  */
 export function allowObsidianDesktopOrigin(req: Request, res: Response, next: NextFunction) {
   res.vary('Origin');
@@ -46,6 +43,26 @@ export function allowObsidianDesktopOrigin(req: Request, res: Response, next: Ne
   }
 
   next();
+}
+
+/**
+ * Answers the preflight of a stream opened with `fetch` and an `Authorization` header, for the
+ * Obsidian origin only; any other origin goes on to the global middleware, unchanged. Like
+ * {@link allowObsidianDesktopOrigin} it never emits `Access-Control-Allow-Credentials`, and it
+ * is mounted on one route (see `finalizationStreamPreflight`), before the global middleware,
+ * which answers every `OPTIONS` itself.
+ */
+export function answerObsidianDesktopPreflight(req: Request, res: Response, next: NextFunction) {
+  if (req.header('origin') !== OBSIDIAN_DESKTOP_ORIGIN) {
+    return next();
+  }
+
+  res.vary('Origin');
+  res.header('Access-Control-Allow-Origin', OBSIDIAN_DESKTOP_ORIGIN);
+  res.header('Access-Control-Allow-Methods', 'GET');
+  res.header('Access-Control-Allow-Headers', 'Authorization');
+  res.header('Access-Control-Max-Age', '600');
+  return res.sendStatus(204);
 }
 
 export function createCorsMiddleware(allowedOrigins: string[], logger?: LoggerPort) {

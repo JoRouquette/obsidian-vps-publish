@@ -6,6 +6,7 @@ import {
   createSessionController,
   SessionControllerBuilder,
 } from '../infra/http/express/controllers/session-controller';
+import { FinalizationStreamTicketService } from '../infra/http/express/finalization-stream-ticket.service';
 import { KeyedMutex } from '../infra/sessions/keyed-mutex';
 
 describe('sessionController', () => {
@@ -45,10 +46,14 @@ describe('sessionController', () => {
     queueFinalization: jest.Mock;
     reconcileFinalization: jest.Mock;
     getJobBySessionId: jest.Mock;
+    getJobStatus: jest.Mock;
   };
+
+  let lastStreamTickets: FinalizationStreamTicketService;
 
   const buildApp = (options?: {
     finalizationRealtimeEnabled?: boolean;
+    legacyStreamToken?: boolean;
     uploadAcknowledgements?: {
       recordUpload: jest.Mock;
       listUploads: jest.Mock;
@@ -81,7 +86,8 @@ describe('sessionController', () => {
       getJobStatus: jest.fn(),
     } as any;
     lastFinalizationJobService = finalizationJobService;
-    const finalizationStreamTokenService = {
+    lastStreamTickets = new FinalizationStreamTicketService();
+    const legacyTokens = {
       createToken: jest.fn().mockReturnValue({
         token: 'signed-token',
         expiresAt: '2026-03-25T09:15:00.000Z',
@@ -102,7 +108,10 @@ describe('sessionController', () => {
         .withStagingManager(stagingManager as any)
         .withCalloutRenderer(calloutRenderer as any)
         .withFinalizationJobService(finalizationJobService)
-        .withFinalizationStreamTokenService(finalizationStreamTokenService)
+        .withFinalizationStreamAuth({
+          tickets: lastStreamTickets,
+          legacyTokens: options?.legacyStreamToken ? legacyTokens : undefined,
+        })
         .withSessionRepository(sessionRepository as any)
         .withFinalizationRealtimeEnabled(options?.finalizationRealtimeEnabled ?? true)
         .build()
@@ -258,12 +267,99 @@ describe('sessionController', () => {
       realtime: {
         transport: 'sse',
         streamUrl: '/events/session/abc/finalization?jobId=test-job-id',
-        token: 'signed-token',
-        expiresAt: '2026-03-25T09:15:00.000Z',
+        ticketUrl: '/api/session/abc/finalization/ticket',
       },
     });
-    expect(resOk.body.realtime.streamUrl).not.toContain('token=');
-    expect(resOk.body.realtime.token).toBe('signed-token');
+  });
+
+  // The stream is opened with a single-use ticket obtained by POST: the finish
+  // response carries nothing that would open it from a URL.
+  it('returns no stream credential in the finish response', async () => {
+    finishSessionHandler.handle.mockResolvedValueOnce({ sessionId: 'abc', success: true });
+    const app = buildApp();
+
+    const res = await request(app).post('/session/abc/finish').send({
+      notesProcessed: 1,
+      assetsProcessed: 1,
+    });
+
+    expect(Object.keys(res.body.realtime).sort()).toEqual(['streamUrl', 'ticketUrl', 'transport']);
+  });
+
+  it('keeps the legacy signed token in the finish response under ADMIN_LEGACY_STREAM_TOKEN', async () => {
+    finishSessionHandler.handle.mockResolvedValueOnce({ sessionId: 'abc', success: true });
+    const app = buildApp({ legacyStreamToken: true });
+
+    const res = await request(app).post('/session/abc/finish').send({
+      notesProcessed: 1,
+      assetsProcessed: 1,
+    });
+
+    expect(res.body.realtime).toMatchObject({
+      ticketUrl: '/api/session/abc/finalization/ticket',
+      token: 'signed-token',
+      expiresAt: '2026-03-25T09:15:00.000Z',
+    });
+    expect(res.body.realtime.streamUrl).not.toContain('token=');
+  });
+
+  describe('POST /session/:sessionId/finalization/ticket', () => {
+    const jobOfSession = (sessionId: string) => ({
+      jobId: 'job-1',
+      sessionId,
+      status: 'processing',
+      progress: 10,
+    });
+
+    it('issues a ticket valid 30 s for the session and the job', async () => {
+      const app = buildApp();
+      lastFinalizationJobService.getJobStatus.mockReturnValue(jobOfSession('abc'));
+      const before = Date.now();
+
+      const res = await request(app)
+        .post('/session/abc/finalization/ticket')
+        .send({ jobId: 'job-1' });
+
+      expect(res.status).toBe(200);
+      expect(Date.parse(res.body.expiresAt) - before).toBeGreaterThanOrEqual(30_000);
+      expect(Date.parse(res.body.expiresAt) - before).toBeLessThan(31_000);
+      expect(lastStreamTickets.consume(res.body.ticket, 'abc', 'job-1')).toEqual({ ok: true });
+    });
+
+    it('refuses a job of another session', async () => {
+      const app = buildApp();
+      lastFinalizationJobService.getJobStatus.mockReturnValue(jobOfSession('other'));
+
+      const res = await request(app)
+        .post('/session/abc/finalization/ticket')
+        .send({ jobId: 'job-1' });
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ status: 'job_not_found' });
+    });
+
+    it.each([
+      ['no jobId', {}],
+      ['an empty jobId', { jobId: '' }],
+      ['a jobId that is not a string', { jobId: 42 }],
+    ])('refuses %s', async (_label, body) => {
+      const app = buildApp();
+
+      const res = await request(app).post('/session/abc/finalization/ticket').send(body);
+
+      expect(res.status).toBe(400);
+    });
+
+    it('is not served when realtime finalization is disabled', async () => {
+      const app = buildApp({ finalizationRealtimeEnabled: false });
+      lastFinalizationJobService.getJobStatus.mockReturnValue(jobOfSession('abc'));
+
+      const res = await request(app)
+        .post('/session/abc/finalization/ticket')
+        .send({ jobId: 'job-1' });
+
+      expect(res.status).toBe(404);
+    });
   });
 
   it('can omit realtime metadata for a poll-only rollout', async () => {
@@ -1514,7 +1610,7 @@ describe('sessionController', () => {
           stagingManager,
           calloutRenderer,
           finalizationJobService: {},
-          finalizationStreamTokenService: {},
+          finalizationStreamAuth: {},
           sessionRepository,
           sessionLocks,
         } as any)

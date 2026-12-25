@@ -335,6 +335,52 @@ describe('EnvConfig', () => {
     });
   });
 
+  describe('adminBearerScriptsEnabled', () => {
+    it('is disabled by default', () => {
+      delete process.env.ADMIN_BEARER_SCRIPTS_ENABLED;
+      expect(EnvConfig.adminBearerScriptsEnabled()).toBe(false);
+    });
+
+    it.each(['true', ' TRUE ', '1'])('is enabled for %j', (value) => {
+      process.env.ADMIN_BEARER_SCRIPTS_ENABLED = value;
+      expect(EnvConfig.adminBearerScriptsEnabled()).toBe(true);
+    });
+
+    it.each(['false', '0', 'yes', ''])('stays disabled for %j', (value) => {
+      process.env.ADMIN_BEARER_SCRIPTS_ENABLED = value;
+      expect(EnvConfig.adminBearerScriptsEnabled()).toBe(false);
+    });
+  });
+
+  describe('adminLegacyStreamTokenEnabled', () => {
+    it('is disabled by default', () => {
+      delete process.env.ADMIN_LEGACY_STREAM_TOKEN;
+      expect(EnvConfig.adminLegacyStreamTokenEnabled()).toBe(false);
+    });
+
+    it.each(['true', ' TRUE ', '1'])('is enabled for %j', (value) => {
+      process.env.ADMIN_LEGACY_STREAM_TOKEN = value;
+      expect(EnvConfig.adminLegacyStreamTokenEnabled()).toBe(true);
+    });
+
+    it.each(['false', '0', 'yes', ''])('stays disabled for %j', (value) => {
+      process.env.ADMIN_LEGACY_STREAM_TOKEN = value;
+      expect(EnvConfig.adminLegacyStreamTokenEnabled()).toBe(false);
+    });
+  });
+
+  describe('adminSecureCookie', () => {
+    it('is on in production', () => {
+      process.env.NODE_ENV = 'production';
+      expect(EnvConfig.adminSecureCookie()).toBe(true);
+    });
+
+    it.each(['development', 'test'])('is off in %s', (env) => {
+      process.env.NODE_ENV = env;
+      expect(EnvConfig.adminSecureCookie()).toBe(false);
+    });
+  });
+
   describe('adminRevokedTokensFile', () => {
     it('defaults to a file ignored by the session listing, next to the sessions', () => {
       delete process.env.ADMIN_REVOKED_TOKENS_FILE;

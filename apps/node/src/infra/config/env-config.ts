@@ -168,6 +168,31 @@ export class EnvConfig {
     return this.nonNegativeInteger(process.env.TRUST_PROXY, 0);
   }
 
+  /**
+   * Accepte `Authorization: Bearer` sur l'API admin, pour les scripts, et renvoie le jeton dans
+   * la réponse du login. Défaut : false (seul le cookie de session HttpOnly est accepté).
+   */
+  static adminBearerScriptsEnabled(): boolean {
+    const val = this.norm(process.env.ADMIN_BEARER_SCRIPTS_ENABLED).toLowerCase();
+    return val === 'true' || val === '1';
+  }
+
+  /**
+   * Sert encore le flux de finalisation ouvert par l'ancien jeton signé en query (`?token=`), que
+   * le finish renvoie alors aussi, pour les plugins d'avant le ticket. Chaque usage est journalisé
+   * en warn. Défaut : false (seul le ticket à usage unique, en `Authorization: Bearer`, ouvre le
+   * flux ; la query répond 401).
+   */
+  static adminLegacyStreamTokenEnabled(): boolean {
+    const val = this.norm(process.env.ADMIN_LEGACY_STREAM_TOKEN).toLowerCase();
+    return val === 'true' || val === '1';
+  }
+
+  /** Cookie de session admin toujours `Secure` en production ; ailleurs, seulement en https. */
+  static adminSecureCookie(): boolean {
+    return this.nodeEnv() === 'production';
+  }
+
   static adminDashboardEnabled(): boolean {
     return Boolean(this.adminApiPath() && this.adminUsernameHash() && this.adminPasswordHash());
   }

@@ -5,10 +5,14 @@ import { firstValueFrom } from 'rxjs';
 
 import { ConfigFacade } from '../facades/config-facade';
 
-interface AdminLoginResponse {
-  token: string;
-  expiresAt: string;
-}
+/**
+ * Options de toutes les requêtes admin : le cookie de session HttpOnly part avec la requête, et
+ * l'en-tête anti-CSRF, exigé par le serveur sur les requêtes modifiantes, est toujours présent.
+ */
+const ADMIN_REQUEST_OPTIONS = {
+  headers: new HttpHeaders({ 'X-Admin-CSRF': '1' }),
+  withCredentials: true,
+};
 
 export interface AdminNotification {
   level: 'warn' | 'error';
@@ -176,11 +180,14 @@ export class AdminDashboardService {
   private readonly http = inject(HttpClient);
   private readonly config = inject(ConfigFacade);
   private readonly platformId = inject(PLATFORM_ID);
-  private readonly STORAGE_KEY = 'vps-admin-session';
-  private readonly LEGACY_CREDENTIALS_KEY = 'vps-admin-credentials';
+  // Le jeton vit dans un cookie HttpOnly que le JavaScript ne lit pas. Seul un indicateur
+  // « session ouverte » est gardé ici, pour retrouver le tableau de bord après un rechargement.
+  private readonly SESSION_FLAG_KEY = 'vps-admin-session-open';
+  /** Anciennes clés : identifiants en clair, puis jeton de session. Purgées au chargement. */
+  private readonly LEGACY_KEYS = ['vps-admin-credentials', 'vps-admin-session'];
 
-  readonly sessionToken = signal<string | null>(this.loadStoredToken());
-  readonly isAuthenticated = computed(() => this.sessionToken() !== null);
+  private readonly authenticated = signal<boolean>(this.loadSessionFlag());
+  readonly isAuthenticated = this.authenticated.asReadonly();
   readonly snapshot = signal<AdminDashboardSnapshot | null>(null);
   readonly logs = signal<AdminLogEntry[]>([]);
   readonly loading = signal(false);
@@ -204,11 +211,11 @@ export class AdminDashboardService {
     this.authError.set(null);
 
     try {
-      const response = await firstValueFrom(
-        this.http.post<AdminLoginResponse>(`${apiPath}/login`, { user: user.trim(), mdp })
+      // Le serveur pose le cookie de session ; le corps de la réponse n'est pas lu.
+      await firstValueFrom(
+        this.http.post(`${apiPath}/login`, { user: user.trim(), mdp }, ADMIN_REQUEST_OPTIONS)
       );
-      this.sessionToken.set(response.token);
-      this.storeToken(response.token);
+      this.setSessionOpen(true);
     } catch (error) {
       this.handleAuthError(error);
       return false;
@@ -220,16 +227,16 @@ export class AdminDashboardService {
   }
 
   logout(): void {
-    const token = this.sessionToken();
     const apiPath = this.config.cfg()?.adminApiPath;
-    if (token && apiPath) {
+    if (this.authenticated() && apiPath) {
       // Fire and forget: the local session ends whether or not the server revocation succeeds.
+      // Le serveur révoque le jeton du cookie et efface ce dernier.
       this.http
-        .post(`${apiPath}/logout`, null, { headers: this.buildHeaders(token) })
+        .post(`${apiPath}/logout`, null, ADMIN_REQUEST_OPTIONS)
         .subscribe({ error: () => undefined });
     }
 
-    this.clearToken();
+    this.setSessionOpen(false);
     this.snapshot.set(null);
     this.logs.set([]);
     this.authError.set(null);
@@ -237,9 +244,8 @@ export class AdminDashboardService {
   }
 
   async refreshAll(): Promise<boolean> {
-    const token = this.sessionToken();
     const apiPath = this.config.cfg()?.adminApiPath;
-    if (!token || !apiPath) {
+    if (!this.authenticated() || !apiPath) {
       return false;
     }
 
@@ -249,14 +255,13 @@ export class AdminDashboardService {
     try {
       const [snapshot, logs] = await Promise.all([
         firstValueFrom(
-          this.http.get<AdminDashboardSnapshot>(`${apiPath}/summary`, {
-            headers: this.buildHeaders(token),
-          })
+          this.http.get<AdminDashboardSnapshot>(`${apiPath}/summary`, ADMIN_REQUEST_OPTIONS)
         ),
         firstValueFrom(
-          this.http.get<{ lines: AdminLogEntry[] }>(`${apiPath}/logs?limit=200`, {
-            headers: this.buildHeaders(token),
-          })
+          this.http.get<{ lines: AdminLogEntry[] }>(
+            `${apiPath}/logs?limit=200`,
+            ADMIN_REQUEST_OPTIONS
+          )
         ),
       ]);
 
@@ -273,18 +278,18 @@ export class AdminDashboardService {
   }
 
   async refreshLogs(): Promise<void> {
-    const token = this.sessionToken();
     const apiPath = this.config.cfg()?.adminApiPath;
-    if (!token || !apiPath) {
+    if (!this.authenticated() || !apiPath) {
       return;
     }
 
     this.logsLoading.set(true);
     try {
       const response = await firstValueFrom(
-        this.http.get<{ lines: AdminLogEntry[] }>(`${apiPath}/logs?limit=200`, {
-          headers: this.buildHeaders(token),
-        })
+        this.http.get<{ lines: AdminLogEntry[] }>(
+          `${apiPath}/logs?limit=200`,
+          ADMIN_REQUEST_OPTIONS
+        )
       );
       this.logs.set(response.lines);
     } catch (error) {
@@ -295,12 +300,12 @@ export class AdminDashboardService {
   }
 
   async setMaintenance(enabled: boolean, message: string): Promise<void> {
-    await this.runAction(async (apiPath, headers) => {
+    await this.runAction(async (apiPath) => {
       await firstValueFrom(
         this.http.post(
           `${apiPath}/controls/maintenance`,
           { enabled, message: message.trim() || null },
-          { headers }
+          ADMIN_REQUEST_OPTIONS
         )
       );
       this.actionFeedback.set(enabled ? 'Mode maintenance activé.' : 'Mode maintenance désactivé.');
@@ -312,16 +317,18 @@ export class AdminDashboardService {
     maxEventLoopLagMs: number;
     maxMemoryUsageMB: number;
   }): Promise<void> {
-    await this.runAction(async (apiPath, headers) => {
-      await firstValueFrom(this.http.post(`${apiPath}/controls/backpressure`, config, { headers }));
+    await this.runAction(async (apiPath) => {
+      await firstValueFrom(
+        this.http.post(`${apiPath}/controls/backpressure`, config, ADMIN_REQUEST_OPTIONS)
+      );
       this.actionFeedback.set('Seuils de backpressure mis à jour.');
     });
   }
 
   async rotateLogs(): Promise<void> {
-    await this.runAction(async (apiPath, headers) => {
+    await this.runAction(async (apiPath) => {
       const response = await firstValueFrom(
-        this.http.post<{ rotated: boolean }>(`${apiPath}/logs/rotate`, {}, { headers })
+        this.http.post<{ rotated: boolean }>(`${apiPath}/logs/rotate`, {}, ADMIN_REQUEST_OPTIONS)
       );
       this.actionFeedback.set(
         response.rotated
@@ -331,12 +338,9 @@ export class AdminDashboardService {
     });
   }
 
-  private async runAction(
-    action: (apiPath: string, headers: HttpHeaders) => Promise<void>
-  ): Promise<void> {
-    const token = this.sessionToken();
+  private async runAction(action: (apiPath: string) => Promise<void>): Promise<void> {
     const apiPath = this.config.cfg()?.adminApiPath;
-    if (!token || !apiPath) {
+    if (!this.authenticated() || !apiPath) {
       return;
     }
 
@@ -344,19 +348,13 @@ export class AdminDashboardService {
     this.actionFeedback.set(null);
 
     try {
-      await action(apiPath, this.buildHeaders(token));
+      await action(apiPath);
       await this.refreshAll();
     } catch (error) {
       this.handleAuthError(error);
     } finally {
       this.actionLoading.set(false);
     }
-  }
-
-  private buildHeaders(token: string): HttpHeaders {
-    return new HttpHeaders({
-      Authorization: `Bearer ${token}`,
-    });
   }
 
   private handleAuthError(error: unknown): void {
@@ -366,10 +364,10 @@ export class AdminDashboardService {
     }
 
     if (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
-      // Read before clearToken(): login() only stores a token once it succeeds, so a token
-      // present here means an open session was refused, not a wrong password.
-      const hadSession = this.sessionToken() !== null;
-      this.clearToken();
+      // Lu avant de fermer la session : login() ne l'ouvre qu'en cas de succès, donc une session
+      // ouverte ici veut dire un cookie refusé, pas un mauvais mot de passe.
+      const hadSession = this.authenticated();
+      this.setSessionOpen(false);
       this.snapshot.set(null);
       this.logs.set([]);
       this.authError.set(
@@ -397,54 +395,42 @@ export class AdminDashboardService {
     this.authError.set("Impossible de charger le dashboard d'administration.");
   }
 
-  // sessionStorage can throw (blocked storage, quota, private mode): the session then simply
-  // lives in memory for the current page.
-  private clearToken(): void {
-    this.sessionToken.set(null);
+  // sessionStorage peut lever (stockage bloqué, quota, navigation privée) : l'indicateur vit
+  // alors seulement en mémoire pour la page courante.
+  private setSessionOpen(open: boolean): void {
+    this.authenticated.set(open);
     if (!this.isBrowser) {
       return;
     }
 
     try {
-      sessionStorage.removeItem(this.STORAGE_KEY);
+      if (open) {
+        sessionStorage.setItem(this.SESSION_FLAG_KEY, '1');
+      } else {
+        sessionStorage.removeItem(this.SESSION_FLAG_KEY);
+      }
     } catch {
-      // Nothing persisted, nothing to clear.
+      // Un échec de persistance ne doit faire échouer ni le login ni la déconnexion.
     }
   }
 
-  private storeToken(token: string): void {
+  private loadSessionFlag(): boolean {
     if (!this.isBrowser) {
-      return;
+      return false;
+    }
+
+    for (const key of this.LEGACY_KEYS) {
+      try {
+        sessionStorage.removeItem(key);
+      } catch {
+        // Stockage indisponible : rien à purger.
+      }
     }
 
     try {
-      sessionStorage.setItem(this.STORAGE_KEY, token);
+      return sessionStorage.getItem(this.SESSION_FLAG_KEY) === '1';
     } catch {
-      // The token stays in memory: a failed persistence must not fail the login.
-    }
-  }
-
-  private loadStoredToken(): string | null {
-    if (!this.isBrowser) {
-      return null;
-    }
-
-    this.removeLegacyCredentials();
-
-    try {
-      const stored = sessionStorage.getItem(this.STORAGE_KEY);
-      return stored && stored.length > 0 ? stored : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** Earlier versions kept the admin credentials in clear text under this key. */
-  private removeLegacyCredentials(): void {
-    try {
-      sessionStorage.removeItem(this.LEGACY_CREDENTIALS_KEY);
-    } catch {
-      // Storage unavailable: nothing to purge.
+      return false;
     }
   }
 

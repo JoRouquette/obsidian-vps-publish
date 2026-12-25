@@ -7,9 +7,27 @@ import { ConfigFacade } from '../../facades/config-facade';
 import { type AdminDashboardSnapshot, AdminDashboardService } from '../admin-dashboard.service';
 
 const ADMIN_API_PATH = '/admin-api';
-const STORAGE_KEY = 'vps-admin-session';
+const SESSION_FLAG_KEY = 'vps-admin-session-open';
+const CSRF_HEADER = 'X-Admin-CSRF';
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function createService(): AdminDashboardService {
+  TestBed.resetTestingModule();
+  TestBed.configureTestingModule({
+    providers: [
+      provideHttpClient(),
+      provideHttpClientTesting(),
+      AdminDashboardService,
+      {
+        provide: ConfigFacade,
+        useValue: { cfg: () => ({ adminApiPath: ADMIN_API_PATH, adminDashboardEnabled: true }) },
+      },
+      { provide: PLATFORM_ID, useValue: 'browser' },
+    ],
+  });
+  return TestBed.inject(AdminDashboardService);
+}
 
 describe('AdminDashboardService', () => {
   let service: AdminDashboardService;
@@ -17,93 +35,106 @@ describe('AdminDashboardService', () => {
 
   beforeEach(() => {
     sessionStorage.clear();
-
-    const configFacadeStub = {
-      cfg: () => ({ adminApiPath: ADMIN_API_PATH, adminDashboardEnabled: true }),
-    };
-
-    TestBed.configureTestingModule({
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        AdminDashboardService,
-        { provide: ConfigFacade, useValue: configFacadeStub },
-        { provide: PLATFORM_ID, useValue: 'browser' },
-      ],
-    });
-
-    service = TestBed.inject(AdminDashboardService);
+    localStorage.clear();
+    service = createService();
     httpTestingController = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => {
     httpTestingController.verify();
     sessionStorage.clear();
+    localStorage.clear();
   });
 
-  it('exchanges credentials for a session token and authenticates subsequent calls', async () => {
+  function flushRefresh(): void {
+    httpTestingController
+      .expectOne((r) => r.url === `${ADMIN_API_PATH}/summary`)
+      .flush({ notifications: [], history: { recentSessions: [] } });
+    httpTestingController
+      .expectOne((r) => r.url.startsWith(`${ADMIN_API_PATH}/logs`))
+      .flush({ lines: [] });
+  }
+
+  /** Simule une session ouverte (cookie posé par le serveur, indicateur local présent). */
+  function openSession(): AdminDashboardService {
+    sessionStorage.setItem(SESSION_FLAG_KEY, '1');
+    service = createService();
+    httpTestingController = TestBed.inject(HttpTestingController);
+    return service;
+  }
+
+  it('relies on the session cookie after login, without reading or storing any token', async () => {
     const loginPromise = service.login('admin', 'secret');
 
     const loginRequest = httpTestingController.expectOne(`${ADMIN_API_PATH}/login`);
     expect(loginRequest.request.method).toBe('POST');
     expect(loginRequest.request.body).toEqual({ user: 'admin', mdp: 'secret' });
+    expect(loginRequest.request.withCredentials).toBe(true);
+    // Même si un serveur configuré pour les scripts renvoie le jeton, l'UI l'ignore.
     loginRequest.flush({
       token: 'tok-123',
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
-
     await tick();
 
     const summaryRequest = httpTestingController.expectOne(
       (r) => r.url === `${ADMIN_API_PATH}/summary`
     );
-    expect(summaryRequest.request.headers.get('Authorization')).toBe('Bearer tok-123');
+    expect(summaryRequest.request.headers.has('Authorization')).toBe(false);
     expect(summaryRequest.request.headers.has('x-admin-mdp')).toBe(false);
-    summaryRequest.flush({ notifications: [], history: { recentSessions: [] } });
-
-    const logsRequest = httpTestingController.expectOne((r) =>
-      r.url.startsWith(`${ADMIN_API_PATH}/logs`)
-    );
-    logsRequest.flush({ lines: [] });
-
-    const ok = await loginPromise;
-
-    expect(ok).toBe(true);
-    expect(service.isAuthenticated()).toBe(true);
-    expect(service.sessionToken()).toBe('tok-123');
-    expect(sessionStorage.getItem(STORAGE_KEY)).toBe('tok-123');
-  });
-
-  it('never sends the password after login (only the bearer token)', async () => {
-    const loginPromise = service.login('admin', 'secret');
-    httpTestingController.expectOne(`${ADMIN_API_PATH}/login`).flush({
-      token: 'tok-xyz',
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    await tick();
-
-    const summaryRequest = httpTestingController.expectOne(
-      (r) => r.url === `${ADMIN_API_PATH}/summary`
-    );
-    expect(summaryRequest.request.headers.get('Authorization')).toBe('Bearer tok-xyz');
+    expect(summaryRequest.request.withCredentials).toBe(true);
     summaryRequest.flush({ notifications: [], history: { recentSessions: [] } });
     httpTestingController
       .expectOne((r) => r.url.startsWith(`${ADMIN_API_PATH}/logs`))
       .flush({ lines: [] });
 
-    await loginPromise;
+    const ok = await loginPromise;
 
-    expect(sessionStorage.getItem(STORAGE_KEY)).toBe('tok-xyz');
-    // The plaintext password is never persisted.
-    expect(JSON.stringify(sessionStorage)).not.toContain('secret');
+    expect(ok).toBe(true);
+    expect(service.isAuthenticated()).toBe(true);
+    const stored = JSON.stringify({ ...sessionStorage }) + JSON.stringify({ ...localStorage });
+    expect(stored).not.toContain('tok-123');
+    expect(stored).not.toContain('secret');
   });
 
-  it('clears the session token when the API rejects the token', async () => {
-    const loginPromise = service.login('admin', 'secret');
-    httpTestingController.expectOne(`${ADMIN_API_PATH}/login`).flush({
-      token: 'tok-expired',
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  it('sends the CSRF header on modifying admin requests', async () => {
+    openSession();
+
+    const actionPromise = service.rotateLogs();
+    const rotate = httpTestingController.expectOne(`${ADMIN_API_PATH}/logs/rotate`);
+    expect(rotate.request.method).toBe('POST');
+    expect(rotate.request.headers.get(CSRF_HEADER)).toBe('1');
+    expect(rotate.request.headers.has('Authorization')).toBe(false);
+    expect(rotate.request.withCredentials).toBe(true);
+    rotate.flush({ rotated: true });
+    await tick();
+    flushRefresh();
+    await actionPromise;
+
+    const maintenancePromise = service.setMaintenance(true, 'travaux');
+    const maintenance = httpTestingController.expectOne(`${ADMIN_API_PATH}/controls/maintenance`);
+    expect(maintenance.request.headers.get(CSRF_HEADER)).toBe('1');
+    maintenance.flush({});
+    await tick();
+    flushRefresh();
+    await maintenancePromise;
+
+    const backpressurePromise = service.updateBackpressure({
+      maxActiveRequests: 1,
+      maxEventLoopLagMs: 1,
+      maxMemoryUsageMB: 1,
     });
+    const backpressure = httpTestingController.expectOne(`${ADMIN_API_PATH}/controls/backpressure`);
+    expect(backpressure.request.headers.get(CSRF_HEADER)).toBe('1');
+    backpressure.flush({});
+    await tick();
+    flushRefresh();
+    await backpressurePromise;
+  });
+
+  it('ends the session when the API rejects the cookie', async () => {
+    const loginPromise = service.login('admin', 'secret');
+    httpTestingController.expectOne(`${ADMIN_API_PATH}/login`).flush({ expiresAt: 'x' });
     await tick();
 
     httpTestingController
@@ -117,27 +148,26 @@ describe('AdminDashboardService', () => {
 
     expect(ok).toBe(false);
     expect(service.isAuthenticated()).toBe(false);
-    expect(service.sessionToken()).toBeNull();
-    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SESSION_FLAG_KEY)).toBeNull();
   });
 
-  it('revokes the session token on the server when logging out', () => {
-    service.sessionToken.set('tok-logout');
-    sessionStorage.setItem(STORAGE_KEY, 'tok-logout');
+  it('calls logout with the CSRF header so the server revokes and clears the cookie', () => {
+    openSession();
 
     service.logout();
 
     const logoutRequest = httpTestingController.expectOne(`${ADMIN_API_PATH}/logout`);
     expect(logoutRequest.request.method).toBe('POST');
-    expect(logoutRequest.request.headers.get('Authorization')).toBe('Bearer tok-logout');
+    expect(logoutRequest.request.headers.get(CSRF_HEADER)).toBe('1');
+    expect(logoutRequest.request.headers.has('Authorization')).toBe(false);
+    expect(logoutRequest.request.withCredentials).toBe(true);
     logoutRequest.flush(null, { status: 204, statusText: 'No Content' });
     expect(service.isAuthenticated()).toBe(false);
-    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SESSION_FLAG_KEY)).toBeNull();
   });
 
   it('clears the local session even when the logout call fails', () => {
-    service.sessionToken.set('tok-logout');
-    sessionStorage.setItem(STORAGE_KEY, 'tok-logout');
+    openSession();
 
     expect(() => service.logout()).not.toThrow();
     httpTestingController
@@ -145,8 +175,7 @@ describe('AdminDashboardService', () => {
       .flush('server error', { status: 500, statusText: 'Internal Server Error' });
 
     expect(service.isAuthenticated()).toBe(false);
-    expect(service.sessionToken()).toBeNull();
-    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SESSION_FLAG_KEY)).toBeNull();
     expect(service.snapshot()).toBeNull();
   });
 
@@ -157,7 +186,7 @@ describe('AdminDashboardService', () => {
     expect(service.isAuthenticated()).toBe(false);
   });
 
-  it('reports a failed login without storing a token', async () => {
+  it('reports a failed login without opening a session', async () => {
     const loginPromise = service.login('admin', 'wrong');
 
     httpTestingController
@@ -168,31 +197,10 @@ describe('AdminDashboardService', () => {
 
     expect(ok).toBe(false);
     expect(service.isAuthenticated()).toBe(false);
-    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SESSION_FLAG_KEY)).toBeNull();
   });
 
   describe('session storage', () => {
-    const LEGACY_CREDENTIALS_KEY = 'vps-admin-credentials';
-
-    function createFreshService(): AdminDashboardService {
-      TestBed.resetTestingModule();
-      TestBed.configureTestingModule({
-        providers: [
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          AdminDashboardService,
-          {
-            provide: ConfigFacade,
-            useValue: {
-              cfg: () => ({ adminApiPath: ADMIN_API_PATH, adminDashboardEnabled: true }),
-            },
-          },
-          { provide: PLATFORM_ID, useValue: 'browser' },
-        ],
-      });
-      return TestBed.inject(AdminDashboardService);
-    }
-
     afterEach(() => {
       jest.restoreAllMocks();
     });
@@ -202,54 +210,41 @@ describe('AdminDashboardService', () => {
         throw new Error('storage blocked');
       });
 
-      const fresh = createFreshService();
-
-      expect(fresh.isAuthenticated()).toBe(false);
-      expect(fresh.sessionToken()).toBeNull();
+      expect(createService().isAuthenticated()).toBe(false);
     });
 
-    it('purges the legacy clear-text credentials on load', () => {
-      sessionStorage.setItem(LEGACY_CREDENTIALS_KEY, '{"user":"admin","mdp":"secret"}');
+    it('purges the legacy clear-text credentials and the legacy stored token on load', () => {
+      sessionStorage.setItem('vps-admin-credentials', '{"user":"admin","mdp":"secret"}');
+      sessionStorage.setItem('vps-admin-session', 'tok-legacy');
 
-      createFreshService();
+      createService();
 
-      expect(sessionStorage.getItem(LEGACY_CREDENTIALS_KEY)).toBeNull();
+      expect(sessionStorage.getItem('vps-admin-credentials')).toBeNull();
+      expect(sessionStorage.getItem('vps-admin-session')).toBeNull();
     });
 
-    it('restores the stored session token on load', () => {
-      sessionStorage.setItem(STORAGE_KEY, 'tok-restored');
+    it('restores an open session on load from the flag alone', () => {
+      sessionStorage.setItem(SESSION_FLAG_KEY, '1');
 
-      const fresh = createFreshService();
-
-      expect(fresh.sessionToken()).toBe('tok-restored');
+      expect(createService().isAuthenticated()).toBe(true);
     });
 
-    it('still completes the login when persisting the token throws', async () => {
+    it('still completes the login when persisting the flag throws', async () => {
       jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
         throw new Error('quota exceeded');
       });
 
       const loginPromise = service.login('admin', 'secret');
-      httpTestingController.expectOne(`${ADMIN_API_PATH}/login`).flush({
-        token: 'tok-memory',
-        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-      });
+      httpTestingController.expectOne(`${ADMIN_API_PATH}/login`).flush({ expiresAt: 'x' });
       await tick();
-      httpTestingController
-        .expectOne((r) => r.url === `${ADMIN_API_PATH}/summary`)
-        .flush({ notifications: [], history: { recentSessions: [] } });
-      httpTestingController
-        .expectOne((r) => r.url.startsWith(`${ADMIN_API_PATH}/logs`))
-        .flush({ lines: [] });
+      flushRefresh();
 
-      const ok = await loginPromise;
-
-      expect(ok).toBe(true);
-      expect(service.sessionToken()).toBe('tok-memory');
+      expect(await loginPromise).toBe(true);
+      expect(service.isAuthenticated()).toBe(true);
     });
 
-    it('does not throw on logout when removing the token throws', () => {
-      service.sessionToken.set('tok-logout');
+    it('does not throw on logout when clearing the flag throws', () => {
+      openSession();
       jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
         throw new Error('storage blocked');
       });
@@ -264,11 +259,6 @@ describe('AdminDashboardService', () => {
   });
 
   describe('error messages', () => {
-    function openSession(token: string): void {
-      service.sessionToken.set(token);
-      sessionStorage.setItem(STORAGE_KEY, token);
-    }
-
     function failRefresh(
       status: number,
       statusText: string,
@@ -307,7 +297,7 @@ describe('AdminDashboardService', () => {
     });
 
     it('keeps the open session and its data when rate limited', async () => {
-      openSession('tok-open');
+      openSession();
       const snapshot = { notifications: [] } as unknown as AdminDashboardSnapshot;
       service.snapshot.set(snapshot);
       const refreshPromise = service.refreshAll();
@@ -316,13 +306,13 @@ describe('AdminDashboardService', () => {
       await refreshPromise;
 
       expect(service.authError()).toBe('Trop de tentatives, réessaie dans 3 s.');
-      expect(service.sessionToken()).toBe('tok-open');
-      expect(sessionStorage.getItem(STORAGE_KEY)).toBe('tok-open');
+      expect(service.isAuthenticated()).toBe(true);
+      expect(sessionStorage.getItem(SESSION_FLAG_KEY)).toBe('1');
       expect(service.snapshot()).toBe(snapshot);
     });
 
     it('reports an expired session when an open session is refused with 401', async () => {
-      openSession('tok-stale');
+      openSession();
       const refreshPromise = service.refreshAll();
 
       failRefresh(401, 'Unauthorized');
@@ -330,7 +320,7 @@ describe('AdminDashboardService', () => {
 
       expect(service.authError()).toBe('Session expirée, reconnecte-toi.');
       expect(service.isAuthenticated()).toBe(false);
-      expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+      expect(sessionStorage.getItem(SESSION_FLAG_KEY)).toBeNull();
       expect(service.snapshot()).toBeNull();
       expect(service.logs()).toEqual([]);
     });

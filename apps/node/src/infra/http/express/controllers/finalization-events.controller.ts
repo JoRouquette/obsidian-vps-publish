@@ -5,9 +5,13 @@ import {
   type FinalizationJob,
   type SessionFinalizationJobService,
 } from '../../../sessions/session-finalization-job.service';
+import { type FinalizationStreamTicketService } from '../finalization-stream-ticket.service';
 import { type FinalizationStreamTokenService } from '../finalization-stream-token.service';
 import { type FinalizationStreamAuthorizer } from '../middleware/backpressure.middleware';
-import { allowObsidianDesktopOrigin } from '../middleware/cors.middleware';
+import {
+  allowObsidianDesktopOrigin,
+  answerObsidianDesktopPreflight,
+} from '../middleware/cors.middleware';
 
 const FINALIZATION_STREAM_PATH = '/events/session/:sessionId/finalization';
 
@@ -16,21 +20,70 @@ const FINALIZATION_STREAM_PATH = '/events/session/:sessionId/finalization';
 // mounts the real router to keep the two aligned.
 const FINALIZATION_STREAM_PATH_PATTERN = /^\/events\/session\/([^/]+)\/finalization\/?$/i;
 
+/** A stream lasts until its job ends, and never longer than this. */
+const FINALIZATION_STREAM_MAX_DURATION_MS = 15 * 60 * 1000;
+
+/** What opens a finalization stream. */
+export interface FinalizationStreamAuth {
+  /** Single-use tickets, sent as `Authorization: Bearer <ticket>`. */
+  tickets: FinalizationStreamTicketService;
+  /**
+   * Set only under ADMIN_LEGACY_STREAM_TOKEN: the signed token of older plugins,
+   * sent as `?token=`, is then still served. Absent, that form is answered 401.
+   */
+  legacyTokens?: FinalizationStreamTokenService;
+}
+
+type StreamCredential =
+  | { kind: 'ticket'; ticket: string }
+  | { kind: 'legacy'; token: string }
+  | { kind: 'none' };
+
+/**
+ * The ticket wins when both forms are present, so a client cannot fall back on
+ * the query once it sends a header.
+ */
+function readStreamCredential(req: Request): StreamCredential {
+  const bearer = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '');
+  if (bearer) {
+    return { kind: 'ticket', ticket: bearer[1] };
+  }
+
+  const token = getSingleQueryParam(req.query.token);
+  return token ? { kind: 'legacy', token } : { kind: 'none' };
+}
+
+/**
+ * The preflight of the stream, mounted by createApp BEFORE the global CORS
+ * middleware, which answers every OPTIONS itself. The plugin's fetch sends an
+ * `Authorization` header, so the browser asks first; only this route, and only
+ * for the Obsidian origin, answers here. Any other preflight goes on to the
+ * global middleware, unchanged.
+ */
+export const finalizationStreamPreflight = createRouter().options(
+  FINALIZATION_STREAM_PATH,
+  answerObsidianDesktopPreflight
+);
+
 /**
  * Builds the check the backpressure middleware uses to recognise an
  * authenticated finalization stream. It sits next to the stream handler it
- * mirrors: same route, same query helper, same token check, and a test that
+ * mirrors: same route, same credential reader, same checks, and a test that
  * compares both on the real router. The middleware adds its own cheap
  * prefilter (GET, SSE Accept header) before calling it. The stream URL handed
  * to the plugin is still built separately, by the session controller.
+ *
+ * It only checks the ticket: the stream handler, which runs after it, consumes
+ * it. An unknown, expired or out-of-scope ticket is not exempt.
  *
  * It runs before routing, so the session id comes from the path, decoded the
  * way Express decodes route parameters. The query is already parsed by Express
  * at that point.
  */
-export function createFinalizationStreamAuthorizer(
-  tokenService: FinalizationStreamTokenService
-): FinalizationStreamAuthorizer {
+export function createFinalizationStreamAuthorizer({
+  tickets,
+  legacyTokens,
+}: FinalizationStreamAuth): FinalizationStreamAuthorizer {
   return (req: Request): boolean => {
     const match = FINALIZATION_STREAM_PATH_PATTERN.exec(req.path);
     if (!match) {
@@ -49,14 +102,21 @@ export function createFinalizationStreamAuthorizer(
       return false;
     }
 
-    const token = getSingleQueryParam(req.query.token);
-    return tokenService.validateToken(token, sessionId, jobId).ok;
+    const credential = readStreamCredential(req);
+    switch (credential.kind) {
+      case 'ticket':
+        return tickets.check(credential.ticket, sessionId, jobId).ok;
+      case 'legacy':
+        return legacyTokens?.validateToken(credential.token, sessionId, jobId).ok ?? false;
+      case 'none':
+        return false;
+    }
   };
 }
 
 export function createFinalizationEventsController(
   finalizationJobService: SessionFinalizationJobService,
-  tokenService: FinalizationStreamTokenService,
+  { tickets, legacyTokens }: FinalizationStreamAuth,
   logger?: LoggerPort
 ) {
   const router = createRouter();
@@ -68,22 +128,46 @@ export function createFinalizationEventsController(
   const streamFinalization: RequestHandler<{ sessionId: string }> = (req, res) => {
     const { sessionId } = req.params;
     const jobId = getSingleQueryParam(req.query.jobId);
-    const token = getSingleQueryParam(req.query.token);
 
     if (!jobId) {
       log?.warn('Finalization SSE request missing jobId', { sessionId });
       return res.status(400).json({ error: 'missing jobId' });
     }
 
-    const validation = tokenService.validateToken(token, sessionId, jobId);
-    if (!validation.ok) {
-      const statusCode = validation.reason === 'expired' ? 410 : 403;
-      log?.warn('Finalization SSE token rejected', {
+    const credential = readStreamCredential(req);
+    if (credential.kind === 'legacy') {
+      if (!legacyTokens) {
+        log?.warn('Finalization SSE query token refused (ADMIN_LEGACY_STREAM_TOKEN is off)', {
+          sessionId,
+          jobId,
+        });
+        return res.status(401).json({ error: 'legacy_token_disabled' });
+      }
+
+      const validation = legacyTokens.validateToken(credential.token, sessionId, jobId);
+      if (!validation.ok) {
+        const statusCode = validation.reason === 'expired' ? 410 : 403;
+        log?.warn('Finalization SSE legacy token rejected', {
+          sessionId,
+          jobId,
+          reason: validation.reason,
+        });
+        return res.status(statusCode).json({ error: validation.reason });
+      }
+      log?.warn('Finalization SSE served with a legacy query token (ADMIN_LEGACY_STREAM_TOKEN)', {
         sessionId,
         jobId,
-        reason: validation.reason,
       });
-      return res.status(statusCode).json({ error: validation.reason });
+    } else {
+      const check = tickets.consume(
+        credential.kind === 'ticket' ? credential.ticket : undefined,
+        sessionId,
+        jobId
+      );
+      if (!check.ok) {
+        log?.warn('Finalization SSE ticket rejected', { sessionId, jobId, reason: check.reason });
+        return res.status(401).json({ error: check.reason });
+      }
     }
 
     const initialJob = finalizationJobService.getJobStatus(jobId);
@@ -103,6 +187,7 @@ export function createFinalizationEventsController(
 
     let closed = false;
     let heartbeatInterval: NodeJS.Timeout | null = null;
+    let maxDurationTimeout: NodeJS.Timeout | null = null;
     let unsubscribe: (() => void) | null = null;
 
     const cleanup = () => {
@@ -114,6 +199,11 @@ export function createFinalizationEventsController(
       if (heartbeatInterval) {
         clearInterval(heartbeatInterval);
         heartbeatInterval = null;
+      }
+
+      if (maxDurationTimeout) {
+        clearTimeout(maxDurationTimeout);
+        maxDurationTimeout = null;
       }
 
       unsubscribe?.();
@@ -170,6 +260,22 @@ export function createFinalizationEventsController(
 
     if (heartbeatInterval.unref) {
       heartbeatInterval.unref();
+    }
+
+    // Whatever the job does, the stream ends here; the plugin then falls back to
+    // status polling.
+    maxDurationTimeout = setTimeout(() => {
+      log?.debug('Finalization SSE stream reached its maximum duration', {
+        clientId,
+        sessionId,
+        jobId,
+      });
+      cleanup();
+      res.end();
+    }, FINALIZATION_STREAM_MAX_DURATION_MS);
+
+    if (maxDurationTimeout.unref) {
+      maxDurationTimeout.unref();
     }
 
     if (initialJob.status === 'completed' || initialJob.status === 'failed') {

@@ -106,18 +106,17 @@ export class BackpressureMiddleware {
       //
       // Event loop lag: refusing the stream does not relieve the loop, since the
       // finalization it reports on keeps running whether or not someone listens.
-      // What a refusal does cost is visibility: an EventSource never exposes the
-      // HTTP status to JavaScript, so the plugin sees a 429 exactly as it would
-      // see a dead server, and can only fall back to status polling.
+      // What a refusal does cost is visibility: the plugin loses the live
+      // progress and can only fall back to status polling.
       //
       // Memory pressure is deliberately NOT exempt. It is the last guard against an
       // out-of-memory kill on hosts that often run without swap, and admitting one
       // more stream adds buffers the heap cannot afford. The plugin's polling
       // fallback, with its back-off, is the right answer there.
       //
-      // Accepted risk: the token is a bearer token, valid for its lifetime and not
-      // single-use, so whoever holds it can open several exempt streams for the
-      // same job. Holding it already requires the API key or a leaked URL.
+      // A ticket is single-use and consumed by the stream handler, not by this check.
+      // Accepted risk, only with ADMIN_LEGACY_STREAM_TOKEN: the signed query token is
+      // reusable for its lifetime, so a leaked URL can open several exempt streams.
       //
       // Evaluated lazily and at most once per request. An ordinary request stops
       // at the method and Accept checks and never reaches the token's HMAC, and

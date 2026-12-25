@@ -45,12 +45,15 @@ import { createContentVersionController } from './controllers/content-version.co
 import {
   createFinalizationEventsController,
   createFinalizationStreamAuthorizer,
+  type FinalizationStreamAuth,
+  finalizationStreamPreflight,
 } from './controllers/finalization-events.controller';
 import { createHealthCheckController } from './controllers/health-check.controller';
 import { createMaintenanceController } from './controllers/maintenance-controller';
 import { createPingController } from './controllers/ping.controller';
 import { createSeoController } from './controllers/seo.controller';
 import { createSessionController } from './controllers/session-controller';
+import { FinalizationStreamTicketService } from './finalization-stream-ticket.service';
 import { FinalizationStreamTokenService } from './finalization-stream-token.service';
 import { createAdminTokenAuthMiddleware } from './middleware/admin-token-auth.middleware';
 import { createApiKeyAuthMiddleware } from './middleware/api-key-auth.middleware';
@@ -92,6 +95,9 @@ export function createApp(rootLogger?: LoggerPort) {
     },
     rootLogger
   );
+  // Before backpressure, so that load shedding cannot refuse the stream preflight, and before the
+  // global CORS, which answers every OPTIONS: the stream route answers its own.
+  app.use(finalizationStreamPreflight);
   app.use(backpressure.handle());
 
   // Initialize performance monitoring
@@ -312,11 +318,16 @@ export function createApp(rootLogger?: LoggerPort) {
     EnvConfig.maxConcurrentFinalizationJobs(),
     { historyMaxBytes: EnvConfig.finalizationHistoryMaxBytes() }
   );
-  const finalizationStreamTokenService = new FinalizationStreamTokenService(
-    `${EnvConfig.apiKey()}:finalization-sse`
-  );
+  // Single-use tickets open the stream; the signed token in the query only under
+  // ADMIN_LEGACY_STREAM_TOKEN, for plugins older than the ticket.
+  const finalizationStreamAuth: FinalizationStreamAuth = {
+    tickets: new FinalizationStreamTicketService(),
+    legacyTokens: EnvConfig.adminLegacyStreamTokenEnabled()
+      ? new FinalizationStreamTokenService(`${EnvConfig.apiKey()}:finalization-sse`)
+      : undefined,
+  };
   backpressure.authorizeFinalizationStreams(
-    createFinalizationStreamAuthorizer(finalizationStreamTokenService)
+    createFinalizationStreamAuthorizer(finalizationStreamAuth)
   );
 
   // Content version service for PWA cache invalidation
@@ -393,7 +404,7 @@ export function createApp(rootLogger?: LoggerPort) {
       stagingManager,
       calloutRenderer,
       finalizationJobService,
-      finalizationStreamTokenService,
+      finalizationStreamAuth,
       sessionRepository,
       finalizationRealtimeEnabled: EnvConfig.finalizationSseEnabled(),
       logger: rootLogger,
@@ -437,13 +448,26 @@ export function createApp(rootLogger?: LoggerPort) {
       EnvConfig.adminRevokedTokensFile()
     );
 
+    // Session en cookie HttpOnly ; le bearer n'est accepté que si les scripts sont autorisés.
+    const adminTransport = { bearerScriptsEnabled: EnvConfig.adminBearerScriptsEnabled() };
     const adminRouter = express.Router();
+    // Cookie-authenticated responses must never be kept by a shared cache.
+    adminRouter.use((_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    });
     // Unauthenticated login endpoint that exchanges credentials for a token.
     adminRouter.use(
-      createAdminAuthController(adminCredentials, adminSessionTokenService, rootLogger)
+      createAdminAuthController(
+        { ...adminCredentials, ...adminTransport, secureCookie: EnvConfig.adminSecureCookie() },
+        adminSessionTokenService,
+        rootLogger
+      )
     );
     // Every other admin route requires a valid session token.
-    adminRouter.use(createAdminTokenAuthMiddleware(adminSessionTokenService, rootLogger));
+    adminRouter.use(
+      createAdminTokenAuthMiddleware(adminSessionTokenService, rootLogger, adminTransport)
+    );
     adminRouter.use(createAdminDashboardController(adminDashboardService, rootLogger));
     app.use(EnvConfig.adminApiPath(), adminRouter);
   }
@@ -453,11 +477,7 @@ export function createApp(rootLogger?: LoggerPort) {
   const contentVersionRouter = createContentVersionController(contentVersionService, rootLogger);
   app.use(contentVersionRouter);
   app.use(
-    createFinalizationEventsController(
-      finalizationJobService,
-      finalizationStreamTokenService,
-      rootLogger
-    )
+    createFinalizationEventsController(finalizationJobService, finalizationStreamAuth, rootLogger)
   );
 
   // SEO routes (sitemap.xml, robots.txt)

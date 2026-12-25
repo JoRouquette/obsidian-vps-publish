@@ -4,23 +4,30 @@ import request from 'supertest';
 import {
   createFinalizationEventsController,
   createFinalizationStreamAuthorizer,
+  type FinalizationStreamAuth,
 } from '../infra/http/express/controllers/finalization-events.controller';
+import { FinalizationStreamTicketService } from '../infra/http/express/finalization-stream-ticket.service';
 import { FinalizationStreamTokenService } from '../infra/http/express/finalization-stream-token.service';
 
 describe('createFinalizationStreamAuthorizer', () => {
-  const tokens = new FinalizationStreamTokenService('authorizer-test-secret');
-  const forgedTokens = new FinalizationStreamTokenService('another-secret');
-  const authorize = createFinalizationStreamAuthorizer(tokens);
-
-  const valid = tokens.createToken('session-1', 'job-1').token;
-  const forged = forgedTokens.createToken('session-1', 'job-1').token;
-  const validForEncodedSession = tokens.createToken('a b', 'job-1').token;
+  const legacyTokens = new FinalizationStreamTokenService('authorizer-test-secret');
+  const legacyToken = legacyTokens.createToken('session-1', 'job-1').token;
+  const forgedLegacyToken = new FinalizationStreamTokenService('another-secret').createToken(
+    'session-1',
+    'job-1'
+  ).token;
 
   // A probe mounted where the backpressure middleware sits, before routing,
   // records the authorizer's verdict on the real Express request. The router
   // behind it shows what the stream handler made of the same request: with no
   // job registered, a request it accepts ends in `job_not_found`.
-  function probeApp(): { app: express.Express; verdicts: boolean[] } {
+  function probeApp({ legacyStreamToken = false } = {}) {
+    const tickets = new FinalizationStreamTicketService();
+    const auth: FinalizationStreamAuth = {
+      tickets,
+      legacyTokens: legacyStreamToken ? legacyTokens : undefined,
+    };
+    const authorize = createFinalizationStreamAuthorizer(auth);
     const verdicts: boolean[] = [];
     const app = express();
     app.use((req, _res, next) => {
@@ -32,78 +39,134 @@ describe('createFinalizationStreamAuthorizer', () => {
       getJobStatus: () => undefined,
       subscribe: () => () => undefined,
     };
-    app.use(createFinalizationEventsController(jobService as any, tokens));
+    app.use(createFinalizationEventsController(jobService as any, auth));
 
-    return { app, verdicts };
+    return { app, verdicts, tickets };
   }
 
-  it.each([
-    ['the canonical path', '/events/session/session-1/finalization', `jobId=job-1&token=${valid}`],
-    ['a trailing slash', '/events/session/session-1/finalization/', `jobId=job-1&token=${valid}`],
-    ['another letter case', '/EVENTS/Session/session-1/FINALIZATION', `jobId=job-1&token=${valid}`],
-    [
-      'an encoded session id',
-      '/events/session/a%20b/finalization',
-      `jobId=job-1&token=${validForEncodedSession}`,
-    ],
-    [
-      'a duplicated token, the valid one first',
-      '/events/session/session-1/finalization',
-      `jobId=job-1&token=${valid}&token=${forged}`,
-    ],
-  ])('should authorize %s, as the stream handler does', async (_label, path, query) => {
-    const { app, verdicts } = probeApp();
+  describe('ticket in the Authorization header', () => {
+    it.each([
+      ['the canonical path', '/events/session/session-1/finalization', 'session-1'],
+      ['a trailing slash', '/events/session/session-1/finalization/', 'session-1'],
+      ['another letter case', '/EVENTS/Session/session-1/FINALIZATION', 'session-1'],
+      ['an encoded session id', '/events/session/a%20b/finalization', 'a b'],
+    ])('should authorize %s, as the stream handler does', async (_label, path, sessionId) => {
+      const { app, verdicts, tickets } = probeApp();
+      const { ticket } = tickets.issue(sessionId, 'job-1');
 
-    const res = await request(app).get(`${path}?${query}`);
+      const res = await request(app)
+        .get(`${path}?jobId=job-1`)
+        .set('Authorization', `Bearer ${ticket}`);
 
-    expect(verdicts).toEqual([true]);
-    expect(res.body.error).toBe('job_not_found');
+      expect(verdicts).toEqual([true]);
+      expect(res.body.error).toBe('job_not_found');
+    });
+
+    // The authorizer runs first and must leave the ticket to the handler. The
+    // handler consumes it: once it has, the ticket authorizes nothing more.
+    it('should leave the ticket for the stream handler, which consumes it', async () => {
+      const { app, verdicts, tickets } = probeApp();
+      const { ticket } = tickets.issue('session-1', 'job-1');
+      const send = () =>
+        request(app)
+          .get('/events/session/session-1/finalization?jobId=job-1')
+          .set('Authorization', `Bearer ${ticket}`);
+
+      const first = await send();
+      const second = await send();
+
+      expect(verdicts).toEqual([true, false]);
+      expect(first.body.error).toBe('job_not_found');
+      expect(second.body.error).toBe('invalid');
+    });
+
+    it.each([
+      ['a ticket for another session', 'session-2', 'job-1', 'Bearer', 'scope_mismatch'],
+      ['a ticket for another job', 'session-1', 'job-2', 'Bearer', 'scope_mismatch'],
+      ['another scheme', 'session-1', 'job-1', 'Basic', 'missing'],
+    ])(
+      'should refuse %s, as the stream handler does',
+      async (_label, sessionId, jobId, scheme, handlerError) => {
+        const { app, verdicts, tickets } = probeApp();
+        const { ticket } = tickets.issue(sessionId, jobId);
+
+        const res = await request(app)
+          .get('/events/session/session-1/finalization?jobId=job-1')
+          .set('Authorization', `${scheme} ${ticket}`);
+
+        expect(verdicts).toEqual([false]);
+        expect(res.body.error).toBe(handlerError);
+      }
+    );
+
+    it.each([
+      ['an unknown ticket', 'Bearer not-a-ticket', 'invalid'],
+      ['no credential', undefined, 'missing'],
+    ])('should refuse %s, as the stream handler does', async (_label, header, handlerError) => {
+      const { app, verdicts } = probeApp();
+
+      const req = request(app).get('/events/session/session-1/finalization?jobId=job-1');
+      const res = await (header ? req.set('Authorization', header) : req);
+
+      expect(verdicts).toEqual([false]);
+      expect(res.body.error).toBe(handlerError);
+    });
+
+    it.each([
+      ['a longer path', '/events/session/session-1/finalization/extra'],
+      ['a malformed escape in the session id', '/events/session/%E0%A4%A/finalization'],
+    ])('should refuse %s without throwing', async (_label, path) => {
+      const { app, verdicts, tickets } = probeApp();
+      const { ticket } = tickets.issue('session-1', 'job-1');
+
+      const res = await request(app)
+        .get(`${path}?jobId=job-1`)
+        .set('Authorization', `Bearer ${ticket}`);
+
+      expect(verdicts).toEqual([false]);
+      expect(res.body.error).toBeUndefined();
+    });
   });
 
-  it.each([
-    [
-      'a token for another session',
-      '/events/session/session-2/finalization',
-      `jobId=job-1&token=${valid}`,
-      'scope_mismatch',
-    ],
-    [
-      'a token for another job',
-      '/events/session/session-1/finalization',
-      `jobId=job-2&token=${valid}`,
-      'scope_mismatch',
-    ],
-    [
-      'a forged token',
-      '/events/session/session-1/finalization',
-      `jobId=job-1&token=${forged}`,
-      'invalid',
-    ],
-    ['no token', '/events/session/session-1/finalization', 'jobId=job-1', 'missing'],
-    [
-      'a duplicated token, the forged one first',
-      '/events/session/session-1/finalization',
-      `jobId=job-1&token=${forged}&token=${valid}`,
-      'invalid',
-    ],
-  ])('should refuse %s, as the stream handler does', async (_label, path, query, handlerError) => {
-    const { app, verdicts } = probeApp();
+  describe('legacy token in the query', () => {
+    it('should refuse a valid signed token by default, as the stream handler does', async () => {
+      const { app, verdicts } = probeApp();
 
-    const res = await request(app).get(`${path}?${query}`);
+      const res = await request(app).get(
+        `/events/session/session-1/finalization?jobId=job-1&token=${legacyToken}`
+      );
 
-    expect(verdicts).toEqual([false]);
-    expect(res.body.error).toBe(handlerError);
-  });
+      expect(verdicts).toEqual([false]);
+      expect(res.body.error).toBe('legacy_token_disabled');
+    });
 
-  it.each([
-    ['a longer path', '/events/session/session-1/finalization/extra'],
-    ['a malformed escape in the session id', '/events/session/%E0%A4%A/finalization'],
-  ])('should refuse %s without throwing', async (_label, path) => {
-    const { app, verdicts } = probeApp();
+    it.each([
+      ['a valid token', `token=${legacyToken}`, true, 'job_not_found'],
+      [
+        'a duplicated token, the valid one first',
+        `token=${legacyToken}&token=${forgedLegacyToken}`,
+        true,
+        'job_not_found',
+      ],
+      ['a forged token', `token=${forgedLegacyToken}`, false, 'invalid'],
+      [
+        'a duplicated token, the forged one first',
+        `token=${forgedLegacyToken}&token=${legacyToken}`,
+        false,
+        'invalid',
+      ],
+    ])(
+      'should judge %s when enabled, as the stream handler does',
+      async (_label, query, verdict, handlerError) => {
+        const { app, verdicts } = probeApp({ legacyStreamToken: true });
 
-    const res = await request(app).get(`${path}?jobId=job-1&token=${valid}`);
+        const res = await request(app).get(
+          `/events/session/session-1/finalization?jobId=job-1&${query}`
+        );
 
-    expect(verdicts).toEqual([false]);
-    expect(res.body.error).toBeUndefined();
+        expect(verdicts).toEqual([verdict]);
+        expect(res.body.error).toBe(handlerError);
+      }
+    );
   });
 });
