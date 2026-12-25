@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import { EnvConfig } from '../infra/config/env-config';
@@ -64,6 +65,72 @@ describe('EnvConfig', () => {
 
     expect(EnvConfig.maxEventLoopLagMs()).toBe(750);
     expect(EnvConfig.maxMemoryUsageMB()).toBe(768);
+  });
+
+  describe('apiKeys (API_KEYS)', () => {
+    const HASH = 'A'.repeat(64);
+
+    it('is empty when API_KEYS is not set', () => {
+      delete process.env.API_KEYS;
+      expect(EnvConfig.apiKeys()).toEqual([]);
+    });
+
+    it('parses the JSON list and lowercases the hashes', () => {
+      process.env.API_KEYS = JSON.stringify([
+        { id: 'laptop', label: 'Laptop', hash: HASH },
+        { id: 'desktop', hash: 'b'.repeat(64) },
+      ]);
+      expect(EnvConfig.apiKeys()).toEqual([
+        { id: 'laptop', label: 'Laptop', hash: 'a'.repeat(64) },
+        { id: 'desktop', hash: 'b'.repeat(64) },
+      ]);
+    });
+
+    it.each([
+      ['not JSON', 'nope'],
+      ['not a list', JSON.stringify({ id: 'a', hash: HASH })],
+      ['an empty id', JSON.stringify([{ id: ' ', hash: HASH }])],
+      ['a hash that is not sha256 hex', JSON.stringify([{ id: 'a', hash: 'abc' }])],
+      [
+        'a duplicated id',
+        JSON.stringify([
+          { id: 'a', hash: HASH },
+          { id: 'a', hash: HASH },
+        ]),
+      ],
+      ['the id reserved for API_KEY', JSON.stringify([{ id: 'default', hash: HASH }])],
+      [
+        'the same hash under two ids',
+        JSON.stringify([
+          { id: 'a', hash: HASH },
+          { id: 'b', hash: HASH },
+        ]),
+      ],
+    ])('throws on %s', (_case, value) => {
+      process.env.API_KEYS = value;
+      expect(() => EnvConfig.apiKeys()).toThrow(/API_KEYS/);
+    });
+
+    it('refuses an entry that repeats the key of API_KEY', () => {
+      process.env.API_KEY = 'shared-key';
+      const hash = createHash('sha256').update('shared-key').digest('hex');
+      process.env.API_KEYS = JSON.stringify([{ id: 'a', hash }]);
+      expect(() => EnvConfig.apiKeys()).toThrow(/API_KEYS/);
+    });
+
+    it('lets API_KEY be absent in production when API_KEYS is set', () => {
+      delete process.env.API_KEY;
+      process.env.NODE_ENV = 'production';
+      process.env.API_KEYS = JSON.stringify([{ id: 'a', hash: HASH }]);
+      expect(EnvConfig.apiKey()).toBe('');
+    });
+
+    it('still requires a key in production when neither is set', () => {
+      delete process.env.API_KEY;
+      delete process.env.API_KEYS;
+      process.env.NODE_ENV = 'production';
+      expect(() => EnvConfig.apiKey()).toThrow(/API_KEY/);
+    });
   });
 
   describe('sessionLockWaitWarnSeconds', () => {

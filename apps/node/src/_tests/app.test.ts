@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -5,7 +6,7 @@ import express from 'express';
 import request from 'supertest';
 
 jest.mock('../infra/http/express/middleware/api-key-auth.middleware', () => ({
-  createApiKeyAuthMiddleware: () => (_req: any, _res: any, next: any) => next(),
+  createApiKeyAuthMiddleware: jest.fn(() => (_req: any, _res: any, next: any) => next()),
 }));
 
 // Kept to reach the stream ticket service createApp builds and hands the session controller.
@@ -35,6 +36,7 @@ jest.mock('../infra/config/env-config', () => ({
   EnvConfig: {
     allowedOrigins: jest.fn(() => ['*']),
     apiKey: jest.fn(() => 'secret'),
+    apiKeys: jest.fn(() => []),
     assetsRoot: jest.fn(() => './tmp/assets'),
     contentRoot: jest.fn(() => './tmp/content'),
     sessionsRoot: jest.fn(() => './tmp/sessions'),
@@ -542,6 +544,27 @@ describe('createApp', () => {
   // The plugin opens the stream with fetch and an Authorization header, which
   // makes the browser send a preflight first. The global CORS middleware answers
   // every OPTIONS before routing, so createApp must let this route answer its own.
+  describe('per-client publication keys', () => {
+    it('accepts a key from API_KEYS when API_KEY is not set', async () => {
+      const hash = createHash('sha256').update('client-key').digest('hex');
+      (EnvConfig.apiKey as jest.Mock).mockReturnValue('');
+      (EnvConfig.apiKeys as jest.Mock).mockReturnValueOnce([{ id: 'laptop', hash }]);
+      // The auth middleware is mocked for this file: restore it to check how createApp wires it.
+      const middlewarePath = '../infra/http/express/middleware/api-key-auth.middleware';
+      (
+        jest.requireMock(middlewarePath).createApiKeyAuthMiddleware as jest.Mock
+      ).mockImplementationOnce(jest.requireActual(middlewarePath).createApiKeyAuthMiddleware);
+      const { app } = createApp();
+      (EnvConfig.apiKey as jest.Mock).mockReturnValue('secret');
+
+      const accepted = await request(app).get('/api/ping').set('x-api-key', 'client-key');
+      const refused = await request(app).get('/api/ping').set('x-api-key', 'another-key');
+
+      expect(accepted.status).toBe(200);
+      expect(refused.status).toBe(403);
+    });
+  });
+
   describe('finalization stream preflight', () => {
     const preflight = async (path: string, origin: string) => {
       (EnvConfig.allowedOrigins as jest.Mock).mockReturnValueOnce([]);

@@ -18,4 +18,6 @@ export interface CreateSessionCommand {
    */
   locale?: SiteLocale;
   deduplicationEnabled?: boolean;
+  /** Id of the authenticated publication key, recorded on the session. */
+  apiClientId?: string;
 }

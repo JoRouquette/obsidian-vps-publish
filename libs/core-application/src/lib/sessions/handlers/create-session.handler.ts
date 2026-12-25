@@ -66,6 +66,7 @@ export class CreateSessionHandler implements CommandHandler<
       pipelineSignature: command.pipelineSignature, // PHASE 7: Store for later injection into manifest
       locale: command.locale, // Store locale for manifest generation
       baseRevision: manifest?.contentRevision,
+      apiClientId: command.apiClientId,
     };
     (session as Session & { deduplicationEnabled?: boolean }).deduplicationEnabled =
       deduplicationEnabled;

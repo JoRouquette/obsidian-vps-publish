@@ -1,7 +1,18 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import type { LoggerPort } from '@core-domain';
+
+/** Client id recorded for the single `API_KEY`. */
+export const DEFAULT_API_CLIENT_ID = 'default';
+
+/** One entry of `API_KEYS`: `hash` is the sha256 hex (lowercase) of the client key. */
+export interface ApiClientKey {
+  id: string;
+  label?: string;
+  hash: string;
+}
 
 export class EnvConfig {
   private static _workspaceRoot: string | null = null;
@@ -54,9 +65,11 @@ export class EnvConfig {
       .filter((s) => s.length > 0);
   }
 
+  /** Single publication key, client id `default`. Empty when only `API_KEYS` is configured. */
   static apiKey(): string {
     const key = this.norm(process.env.API_KEY);
     if (key) return key;
+    if (this.apiKeys().length > 0) return '';
 
     // En développement ou tests, retourne une clé par défaut
     const env = this.nodeEnv();
@@ -65,6 +78,50 @@ export class EnvConfig {
     }
 
     throw new Error('API_KEY is not set in environment variables');
+  }
+
+  /**
+   * Per-client publication keys: `API_KEYS` holds a JSON list of `{ id, label?, hash }`, `hash`
+   * being the sha256 hex of the key. Removing an entry revokes that key only. Throws on an
+   * invalid value, so a typo stops the startup instead of locking a client out silently.
+   */
+  static apiKeys(): ApiClientKey[] {
+    const raw = this.norm(process.env.API_KEYS);
+    if (!raw) return [];
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error('API_KEYS must be a JSON list of { id, label?, hash }');
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error('API_KEYS must be a JSON list of { id, label?, hash }');
+    }
+
+    const ids = new Set<string>();
+    // A key listed twice would survive the removal of one of its entries.
+    const hashes = new Set<string>();
+    const singleKey = this.norm(process.env.API_KEY);
+    if (singleKey) hashes.add(createHash('sha256').update(singleKey).digest('hex'));
+    return parsed.map((entry: { id?: unknown; label?: unknown; hash?: unknown }) => {
+      const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
+      const hash = typeof entry?.hash === 'string' ? entry.hash.trim().toLowerCase() : '';
+      if (!id) throw new Error('API_KEYS: every entry needs a non-empty id');
+      if (id === DEFAULT_API_CLIENT_ID) {
+        throw new Error(`API_KEYS: the id "${DEFAULT_API_CLIENT_ID}" is reserved for API_KEY`);
+      }
+      if (ids.has(id)) throw new Error(`API_KEYS: duplicated id "${id}"`);
+      if (!/^[0-9a-f]{64}$/.test(hash)) {
+        throw new Error(`API_KEYS: the hash of "${id}" must be the sha256 hex of the key`);
+      }
+      if (hashes.has(hash)) {
+        throw new Error(`API_KEYS: the key of "${id}" is already used by API_KEY or another entry`);
+      }
+      ids.add(id);
+      hashes.add(hash);
+      return typeof entry.label === 'string' ? { id, label: entry.label, hash } : { id, hash };
+    });
   }
 
   static uiRoot(): string {

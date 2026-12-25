@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -125,7 +126,11 @@ export function createApp(rootLogger?: LoggerPort) {
   app.disable('x-powered-by');
 
   app.use(createCorsMiddleware(EnvConfig.allowedOrigins()));
-  const apiKeyMiddleware = createApiKeyAuthMiddleware(EnvConfig.apiKey());
+  const apiKeyMiddleware = createApiKeyAuthMiddleware(
+    EnvConfig.apiKey(),
+    undefined,
+    EnvConfig.apiKeys()
+  );
 
   // Note: Removed disableCache middleware (no longer needed after conditional caching implementation)
 
@@ -319,11 +324,15 @@ export function createApp(rootLogger?: LoggerPort) {
     { historyMaxBytes: EnvConfig.finalizationHistoryMaxBytes() }
   );
   // Single-use tickets open the stream; the signed token in the query only under
-  // ADMIN_LEGACY_STREAM_TOKEN, for plugins older than the ticket.
+  // ADMIN_LEGACY_STREAM_TOKEN, for plugins older than the ticket. Without API_KEY (only
+  // API_KEYS, which holds hashes), that token is signed with a per-process secret: a token
+  // issued before a restart is then refused.
   const finalizationStreamAuth: FinalizationStreamAuth = {
     tickets: new FinalizationStreamTicketService(),
     legacyTokens: EnvConfig.adminLegacyStreamTokenEnabled()
-      ? new FinalizationStreamTokenService(`${EnvConfig.apiKey()}:finalization-sse`)
+      ? new FinalizationStreamTokenService(
+          `${EnvConfig.apiKey() || randomBytes(32).toString('hex')}:finalization-sse`
+        )
       : undefined,
   };
   backpressure.authorizeFinalizationStreams(

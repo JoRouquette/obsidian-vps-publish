@@ -35,6 +35,8 @@ export interface FinalizationJob {
   phase?: FinalizationPhase;
   phaseTimings?: Partial<Record<FinalizationPhase, number>>;
   contentRevision?: string;
+  /** Publication key id of the session, read when the job runs. */
+  apiClientId?: string;
   createdAt: Date;
   startedAt?: Date;
   completedAt?: Date;
@@ -50,6 +52,7 @@ export interface FinalizationJobHistoryEntry {
   phase?: FinalizationPhase;
   phaseTimings?: Partial<Record<FinalizationPhase, number>>;
   contentRevision?: string;
+  apiClientId?: string;
   createdAt: string;
   startedAt?: string;
   completedAt?: string;
@@ -500,6 +503,7 @@ export class SessionFinalizationJobService {
       // STEP 0: Load session metadata and current staging routes.
       const session = await this.sessionRepository.findById(job.sessionId);
       const pipelineSignature = session?.pipelineSignature;
+      job.apiClientId = session?.apiClientId;
 
       // STEP 0.5: Validate upload completeness (non-blocking, reported as a warning)
       if (session) {
@@ -877,6 +881,7 @@ export class SessionFinalizationJobService {
       phase: job.phase,
       phaseTimings: job.phaseTimings,
       contentRevision: job.contentRevision,
+      apiClientId: job.apiClientId,
       createdAt: job.createdAt.toISOString(),
       startedAt: job.startedAt?.toISOString(),
       completedAt: job.completedAt?.toISOString(),

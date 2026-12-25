@@ -54,7 +54,7 @@ docker run -d --name obsidian-vps-publish \
 
 ## Environment variables
 
-- Required: `API_KEY`.
+- Required: `API_KEY`, or `API_KEYS` (per-client keys, see [architecture](./architecture.md)).
 - Common: `PORT`, `NODE_ENV`, `ALLOWED_ORIGINS`, `LOGGER_LEVEL`.
 - Roots: `CONTENT_ROOT` (default `/content`), `ASSETS_ROOT` (default `/assets`), `SESSIONS_ROOT` (default `./tmp/sessions`, set `/sessions` in the image; outside `CONTENT_ROOT`), `UI_ROOT` (default `/ui`).
 - Metadata shown in the SPA and `/public-config`: `SITE_NAME`, `AUTHOR`, `REPO_URL`, `REPORT_ISSUES_URL`.

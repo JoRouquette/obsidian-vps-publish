@@ -65,6 +65,9 @@ describe('sessionController', () => {
     app.use((req, res, next) => {
       const uploadId = req.header('x-test-upload-id');
       if (uploadId) res.locals.uploadId = uploadId;
+      // Stands for the API key middleware, which records the authenticated client id.
+      const apiClientId = req.header('x-test-api-client-id');
+      if (apiClientId) res.locals.apiClientId = apiClientId;
       next();
     });
 
@@ -229,6 +232,25 @@ describe('sessionController', () => {
       .post('/session/start')
       .send({ ...body, ignoredFrontmatterKeys: 'secret' });
     expect(invalid.status).toBe(400);
+  });
+
+  it('passes the authenticated API client id to session creation', async () => {
+    const app = buildApp();
+    const body = { notesPlanned: 1, assetsPlanned: 1, batchConfig: { maxBytesPerRequest: 1000 } };
+
+    const res = await request(app)
+      .post('/session/start')
+      .set('x-test-api-client-id', 'laptop')
+      .send(body);
+    expect(res.status).toBe(201);
+    expect(createSessionHandler.handle).toHaveBeenLastCalledWith(
+      expect.objectContaining({ apiClientId: 'laptop' })
+    );
+
+    await request(app).post('/session/start').send(body);
+    expect(createSessionHandler.handle).toHaveBeenLastCalledWith(
+      expect.objectContaining({ apiClientId: undefined })
+    );
   });
 
   it('rejects invalid create payload', async () => {

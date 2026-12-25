@@ -24,6 +24,8 @@ services:
       REPORT_ISSUES_URL: https://github.com/JoRouquette/obsidian-vps-publish/issues
       LOG_FILE_PATH: /app/tmp/logs/node.log
       API_KEY: CHANGE_ME_PRODUCTION_API_KEY
+      # Per-client keys, see docs/architecture.md. Remove API_KEY once every client has its own.
+      # API_KEYS: '[{"id":"laptop","hash":"<sha256 hex>"}]'
       ADMIN_API_PATH: /internal-admin-dashboard
       ADMIN_USERNAME_HASH: 'scrypt$$CHANGE_ME_SALT$$CHANGE_ME_HASH'
       ADMIN_PASSWORD_HASH: 'scrypt$$CHANGE_ME_SALT$$CHANGE_ME_HASH'
