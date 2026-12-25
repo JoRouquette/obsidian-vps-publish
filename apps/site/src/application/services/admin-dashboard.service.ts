@@ -210,6 +210,9 @@ export class AdminDashboardService {
   readonly notifications = computed(() => this.snapshot()?.notifications ?? []);
   readonly history = computed(() => this.snapshot()?.history.recentSessions ?? []);
 
+  /** Raised at logout: an answer asked for before it must not bring the data back. */
+  private generation = 0;
+
   async login(user: string, mdp: string): Promise<boolean> {
     const apiPath = this.config.cfg()?.adminApiPath;
     if (!apiPath) {
@@ -232,24 +235,39 @@ export class AdminDashboardService {
       this.loading.set(false);
     }
 
-    return this.refreshAll();
+    const loaded = await this.refreshAll();
+    // The password was accepted and the next call refused: the cookie was not kept.
+    if (!loaded && !this.authenticated()) {
+      this.authError.set(
+        "Connexion acceptée, mais le navigateur n'a pas gardé le cookie de session : le tableau de bord exige HTTPS."
+      );
+    }
+    return loaded;
   }
 
   logout(): void {
     const apiPath = this.config.cfg()?.adminApiPath;
-    if (this.authenticated() && apiPath) {
-      // Fire and forget: the local session ends whether or not the server revocation succeeds.
-      // Le serveur révoque le jeton du cookie et efface ce dernier.
-      this.http
-        .post(`${apiPath}/logout`, null, ADMIN_REQUEST_OPTIONS)
-        .subscribe({ error: () => undefined });
-    }
+    const wasOpen = this.authenticated();
 
+    this.generation += 1;
     this.setSessionOpen(false);
     this.snapshot.set(null);
     this.logs.set([]);
     this.authError.set(null);
     this.actionFeedback.set(null);
+
+    if (wasOpen && apiPath) {
+      // The local session ends at once. Le serveur révoque le jeton du cookie et efface ce dernier.
+      this.http.post(`${apiPath}/logout`, null, ADMIN_REQUEST_OPTIONS).subscribe({
+        error: (error: unknown) => {
+          // Refused: the server already holds no session for this cookie.
+          if (error instanceof HttpErrorResponse && error.status === 401) return;
+          this.authError.set(
+            "La déconnexion n'a pas atteint le serveur : la session peut y rester valide 15 minutes."
+          );
+        },
+      });
+    }
   }
 
   async refreshAll(): Promise<boolean> {
@@ -260,6 +278,7 @@ export class AdminDashboardService {
 
     this.loading.set(true);
     this.authError.set(null);
+    const generation = this.generation;
 
     try {
       const [snapshot, logs] = await Promise.all([
@@ -274,12 +293,13 @@ export class AdminDashboardService {
         ),
       ]);
 
+      if (generation !== this.generation) return false;
       this.snapshot.set(snapshot);
       this.logs.set(logs.lines);
       this.lastRefreshedAt.set(new Date().toISOString());
       return true;
     } catch (error) {
-      this.handleAuthError(error);
+      if (generation === this.generation) this.handleAuthError(error);
       return false;
     } finally {
       this.loading.set(false);
@@ -293,6 +313,7 @@ export class AdminDashboardService {
     }
 
     this.logsLoading.set(true);
+    const generation = this.generation;
     try {
       const response = await firstValueFrom(
         this.http.get<{ lines: AdminLogEntry[] }>(
@@ -300,9 +321,9 @@ export class AdminDashboardService {
           ADMIN_REQUEST_OPTIONS
         )
       );
-      this.logs.set(response.lines);
+      if (generation === this.generation) this.logs.set(response.lines);
     } catch (error) {
-      this.handleAuthError(error);
+      if (generation === this.generation) this.handleAuthError(error);
     } finally {
       this.logsLoading.set(false);
     }
@@ -373,13 +394,17 @@ export class AdminDashboardService {
       await action(apiPath);
       await this.refreshAll();
     } catch (error) {
-      this.handleAuthError(error);
+      this.handleAuthError(error, "L'action a échoué. Réessaie.");
+      // The list on screen still offers the revision that is gone.
+      if (error instanceof HttpErrorResponse && error.error?.error === 'revision_unavailable') {
+        await this.refreshAll();
+      }
     } finally {
       this.actionLoading.set(false);
     }
   }
 
-  private handleAuthError(error: unknown): void {
+  private handleAuthError(error: unknown, actionFailure?: string): void {
     if (error instanceof HttpErrorResponse && error.status === 429) {
       this.authError.set(buildTooManyAttemptsMessage(error.headers.get('Retry-After')));
       return;
@@ -421,6 +446,11 @@ export class AdminDashboardService {
       error.error?.error === 'invalid_maintenance_payload'
     ) {
       this.actionFeedback.set('Payload maintenance invalide.');
+      return;
+    }
+
+    if (actionFailure) {
+      this.actionFeedback.set(actionFailure);
       return;
     }
 

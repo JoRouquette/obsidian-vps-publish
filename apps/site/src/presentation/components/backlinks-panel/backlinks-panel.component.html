@@ -5,9 +5,10 @@
 
   @if (open()) {
     @if (missing()) {
-      <p>Aucun index de rétroliens n'est publié pour ce site.</p>
+      <p role="status">Aucun index de rétroliens n'est publié pour ce site.</p>
     } @else if (failed()) {
       <p role="alert">Rétroliens indisponibles pour le moment.</p>
+      <button type="button" class="toggle" (click)="load()">Réessayer</button>
     } @else if (data()) {
       @if (backlinks().pages.length) {
         <ul>
@@ -48,13 +49,17 @@
           @for (node of view.nodes; track node.route) {
             <a [routerLink]="node.route" [class.current]="node.depth === 0">
               <circle [attr.cx]="node.x" [attr.cy]="node.y" r="6" />
-              <text [attr.x]="node.x" [attr.y]="node.y + 18">{{ node.title }}</text>
+              <title>{{ node.title }}</title>
+              <text [attr.x]="node.x" [attr.y]="node.y + 18">{{ node.label }}</text>
             </a>
           }
         </svg>
+        @if (view.truncated) {
+          <p>Graphe limité aux 40 pages les plus proches.</p>
+        }
       }
     } @else {
-      <p>Chargement...</p>
+      <p role="status">Chargement...</p>
     }
   }
 </section>
