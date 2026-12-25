@@ -1,3 +1,21 @@
+## [7.1.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/7.0.0...7.1.0) (2026-12-25)
+
+### Features
+
+* annoncer la version de protocole entre plugin et serveur ([4cfd842](https://github.com/JoRouquette/obsidian-vps-publish/commit/4cfd8427df179ef3eba3ec63fecebc20805bf203))
+* **node:** sauvegarder et restaurer les données d'un déploiement ([9b6c382](https://github.com/JoRouquette/obsidian-vps-publish/commit/9b6c382c2a7d504c18ee47240f4fe7aecac8600d))
+* publier le site en revisions immuables avec pointeur ([3d15d98](https://github.com/JoRouquette/obsidian-vps-publish/commit/3d15d986d6dc82febc41c257b9b849c1f0bb6903))
+* revenir a une publication precedente depuis l'administration ([e44094c](https://github.com/JoRouquette/obsidian-vps-publish/commit/e44094cbf87cae91aff8deff34683035e3481403))
+* **site:** montrer les rétroliens d'une page et un graphe local ([472930a](https://github.com/JoRouquette/obsidian-vps-publish/commit/472930a256076b9f307e6bd0b25fa69ed0d9356a))
+
+### Bug Fixes
+
+* controler la version du plugin avant le corps et migrer tous les lecteurs ([c02fcca](https://github.com/JoRouquette/obsidian-vps-publish/commit/c02fcca2022aa769112dcdfeede695b72063cea4))
+* fermer les pertes possibles trouvees par la revue des revisions ([4d8de3a](https://github.com/JoRouquette/obsidian-vps-publish/commit/4d8de3acf7af9b623e0f7611dc5eba5b69a18a2e))
+* fiabiliser les retroliens et la restauration d'une sauvegarde ([4d31904](https://github.com/JoRouquette/obsidian-vps-publish/commit/4d319045b90818077a63cdb5a4aaf3fbae9f94ba))
+* ne plus servir les entrees cachees sous /assets ([5c935f4](https://github.com/JoRouquette/obsidian-vps-publish/commit/5c935f40b86500c7fca29a1b372fd31ed924e5c2))
+* survivre a un arret pendant la premiere publication en revisions ([3365703](https://github.com/JoRouquette/obsidian-vps-publish/commit/3365703554c671282a5d482863a24c7115a751f3))
+
 ## [7.0.0](https://github.com/JoRouquette/obsidian-vps-publish/compare/6.31.4...7.0.0) (2026-12-25)
 
 ### ⚠ BREAKING CHANGES
