@@ -31,6 +31,10 @@ import { BacklinksIndexer } from '../search/backlinks-indexer';
 import { ContentSearchIndexer } from '../search/content-search-indexer';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 import { type SessionFinalizerService } from './session-finalizer.service';
+import {
+  replaceAssetPathsInHtml,
+  replaceAssetPathsInManifestPages,
+} from './session-finalizer-asset-paths.util';
 import { ValidateLinksService } from './validate-links.service';
 
 /** Custom content of a folder index, read from the published site. */
@@ -125,7 +129,7 @@ export class SessionFinalizationJobService {
     this.maxDeleteRatio = options?.maxDeleteRatio ?? 0;
     this.backlinksMaxPerPage = options?.backlinksMaxPerPage ?? 100;
     this.historyFilePath = path.join(
-      this.stagingManager.publishedContentRoot,
+      this.stagingManager.contentRootPath,
       '.admin',
       'finalization-history.jsonl'
     );
@@ -611,8 +615,8 @@ export class SessionFinalizationJobService {
       }
 
       // Read before the promotion: the staging copy overwrites the folder indexes.
-      const publishedIndexContents = await this.loadPublishedIndexContents(
-        session?.customIndexConfigs ?? [],
+      const publishedIndexContents = await this.resolvePublishedIndexContents(
+        job.sessionId,
         customIndexesHtml
       );
 
@@ -655,7 +659,12 @@ export class SessionFinalizationJobService {
       // manifests, we must regenerate indexes so they reflect ALL pages.
       transitionToPhase('rebuilding_indexes');
       const builtRoot = target?.contentRoot ?? this.stagingManager.publishedContentRoot;
-      await this.rebuildProductionHtmlIndexes(builtRoot, customIndexesHtml, publishedIndexContents);
+      await this.rebuildProductionHtmlIndexes(
+        builtRoot,
+        customIndexesHtml,
+        publishedIndexContents,
+        session?.assetPathMappings ?? {}
+      );
 
       // STEP 3: Rebuild search index from PRODUCTION manifest (after merge)
       // CRITICAL: This must happen AFTER promoteSession to include all pages
@@ -1126,7 +1135,8 @@ export class SessionFinalizationJobService {
   private async rebuildProductionHtmlIndexes(
     contentRoot: string,
     customIndexesHtml: Map<string, string> | undefined,
-    publishedIndexContents: PublishedIndexContent[]
+    publishedIndexContents: PublishedIndexContent[],
+    assetPathMappings: Record<string, string>
   ): Promise<void> {
     const manifestStorage = new ManifestFileSystem(contentRoot, this.logger);
     const manifest = await manifestStorage.load();
@@ -1136,10 +1146,23 @@ export class SessionFinalizationJobService {
       return;
     }
 
+    // The pages kept from production still name the former file in their manifest entry.
+    const renamed = Object.keys(assetPathMappings).length > 0;
+    if (
+      renamed &&
+      replaceAssetPathsInManifestPages(manifest, assetPathMappings, this.logger).modified
+    ) {
+      await manifestStorage.save(manifest);
+    }
+
     const contents = new Map(customIndexesHtml);
     const publishedNotes = new Set(manifest.pages.map((page) => page.vaultPath));
     for (const { folder, vaultPath, html } of publishedIndexContents) {
-      if (publishedNotes.has(vaultPath)) contents.set(folder, html);
+      if (!publishedNotes.has(vaultPath)) continue;
+      contents.set(
+        folder,
+        renamed ? replaceAssetPathsInHtml(html, assetPathMappings, this.logger) : html
+      );
     }
     // This text is written after the link validation of the session: a page that it links to may
     // have left the site, or come back.
@@ -1153,6 +1176,28 @@ export class SessionFinalizationJobService {
     this.logger?.info('[JOB] Production HTML indexes rebuilt', {
       pageCount: manifest.pages.length,
     });
+  }
+
+  /**
+   * The reused index contents, recorded in the session before the promotion: it overwrites the
+   * published indexes, so a replay could not read them again.
+   */
+  private async resolvePublishedIndexContents(
+    sessionId: string,
+    sentContents: Map<string, string> | undefined
+  ): Promise<PublishedIndexContent[]> {
+    const session = await this.sessionRepository.findById(sessionId);
+    if (!session) return [];
+    if (session.reusedIndexContents) return session.reusedIndexContents;
+
+    const contents = await this.loadPublishedIndexContents(
+      session.customIndexConfigs ?? [],
+      sentContents
+    );
+    if (contents.length > 0) {
+      await this.sessionRepository.save({ ...session, reusedIndexContents: contents });
+    }
+    return contents;
   }
 
   /**

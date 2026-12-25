@@ -87,6 +87,11 @@ export interface Session {
    * Used by SessionFinalizerService to update references in rendered HTML
    */
   assetPathMappings?: Record<string, string>;
+  /**
+   * Custom index contents read from production by the finalization, for the index notes that
+   * the session did not send. A replay reads them here.
+   */
+  reusedIndexContents?: { folder: string; vaultPath: string; html: string }[];
   deduplicationEnabled?: boolean;
   /**
    * Vault paths (`Folder/Note.md`) of every publishable note of the vault, sent with the finish.

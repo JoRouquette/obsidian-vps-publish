@@ -347,6 +347,9 @@ export class SessionFinalizerService {
         folderDisplayNames: manifest.folderDisplayNames,
         log,
       });
+      if (session) {
+        await this.applyAssetRenames(session, contentRoot, keptProductionPages, log);
+      }
       const validationResult = await linkValidator.validateAllLinks(
         contentRoot,
         { ...manifest, pages: linkTargetPages },

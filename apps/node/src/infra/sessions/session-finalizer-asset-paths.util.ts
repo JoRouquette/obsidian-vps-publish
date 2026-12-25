@@ -128,7 +128,7 @@ export function replaceAssetPath(assetPath: string, mappings: Record<string, str
 export function replaceAssetPathsInLeafletBlocks(
   html: string,
   mappings: Record<string, string>,
-  log: LoggerPort
+  log?: LoggerPort
 ): { content: string; modified: boolean } {
   if (!html.includes('data-leaflet-block=')) {
     return { content: html, modified: false };
@@ -170,7 +170,7 @@ export function replaceAssetPathsInLeafletBlocks(
             for (const [original, optimized] of Object.entries(mappings)) {
               if (overlay.path === original || overlay.path.endsWith('/' + original)) {
                 const newPath = overlay.path.replace(original, optimized);
-                log.debug('Replacing Leaflet imageOverlay path', {
+                log?.debug('Replacing Leaflet imageOverlay path', {
                   old: overlay.path,
                   new: newPath,
                 });
@@ -186,7 +186,7 @@ export function replaceAssetPathsInLeafletBlocks(
               const optimizedBasename = basenameMap.get(overlayBasename);
               if (optimizedBasename) {
                 const newPath = overlay.path.replace(overlayBasename, optimizedBasename);
-                log.debug('Replacing Leaflet imageOverlay path (basename match)', {
+                log?.debug('Replacing Leaflet imageOverlay path (basename match)', {
                   old: overlay.path,
                   new: newPath,
                 });
@@ -202,13 +202,26 @@ export function replaceAssetPathsInLeafletBlocks(
         $(element).attr('data-leaflet-block', JSON.stringify(blockData));
       }
     } catch (error) {
-      log.warn('Failed to parse Leaflet block JSON for asset path replacement', {
+      log?.warn('Failed to parse Leaflet block JSON for asset path replacement', {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
     }
   }
 
   return { content: $.html(), modified };
+}
+
+/** The same replacements as for the files, on a piece of HTML that is written afterwards. */
+export function replaceAssetPathsInHtml(
+  html: string,
+  mappings: Record<string, string>,
+  log?: LoggerPort
+): string {
+  const replaced = buildReplacementPatterns(mappings).reduce(
+    (content, { pattern, replacement }) => content.replace(pattern, replacement),
+    html
+  );
+  return replaceAssetPathsInLeafletBlocks(replaced, mappings, log).content;
 }
 
 export async function replaceAssetPathsInHtmlFiles(
@@ -286,7 +299,7 @@ export async function replaceAssetPathsInHtmlFiles(
 export function replaceAssetPathsInManifestPages(
   manifest: Manifest,
   mappings: Record<string, string>,
-  log: LoggerPort
+  log?: LoggerPort
 ): {
   modified: boolean;
   pagesModified: number;
@@ -303,7 +316,7 @@ export function replaceAssetPathsInManifestPages(
     if (page.coverImage) {
       const newCoverImage = replaceAssetPath(page.coverImage, mappings);
       if (newCoverImage !== page.coverImage) {
-        log.debug('Replacing coverImage path in manifest', {
+        log?.debug('Replacing coverImage path in manifest', {
           route: page.route,
           old: page.coverImage,
           new: newCoverImage,
@@ -321,7 +334,7 @@ export function replaceAssetPathsInManifestPages(
             if (overlay.path) {
               const newPath = replaceAssetPath(overlay.path, mappings);
               if (newPath !== overlay.path) {
-                log.debug('Replacing Leaflet imageOverlay path in manifest', {
+                log?.debug('Replacing Leaflet imageOverlay path in manifest', {
                   route: page.route,
                   blockId: block.id,
                   old: overlay.path,

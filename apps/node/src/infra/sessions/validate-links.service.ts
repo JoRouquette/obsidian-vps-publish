@@ -27,6 +27,9 @@ import {
 import { HeadingSlugger } from '../markdown/heading-slugger';
 import { writeFileAtomic } from '../utils/atomic-write.util';
 
+/** Links that leave the site by a scheme of their own: they never name a page. */
+const EXTERNAL_HREF = /^(?:\/\/|(?:mailto|tel|sms|ftp|ftps|obsidian|geo|magnet|xmpp|matrix):)/i;
+
 export class ValidateLinksService {
   private readonly headingSlugger = new HeadingSlugger();
 
@@ -181,7 +184,10 @@ export class ValidateLinksService {
 
       if (
         href &&
-        (href.startsWith('#') || href.startsWith('http://') || href.startsWith('https://'))
+        (href.startsWith('#') ||
+          href.startsWith('http://') ||
+          href.startsWith('https://') ||
+          EXTERNAL_HREF.test(href))
       ) {
         return;
       }

@@ -108,6 +108,8 @@ interface Sent {
   indexConfigs?: typeof customIndexConfigs;
   /** Stands for the server refusing a file (type, size or scan). */
   refuses?: string;
+  /** The publisher confirmed a publication that removes a large share of the pages. */
+  allowMassDelete?: boolean;
 }
 
 // Each test publishes the whole site several times on disk.
@@ -115,6 +117,8 @@ jest.setTimeout(30_000);
 
 describe('Publication without any note to upload', () => {
   let tmpDir: string;
+  /** Finalizes the last session again, as a restart of the server does. */
+  let replay: () => Promise<unknown>;
   let contentRoot: string;
 
   beforeEach(async () => {
@@ -132,7 +136,13 @@ describe('Publication without any note to upload', () => {
   const publish = async (
     notes: PublishableNote[],
     vaultPaths: string[] | undefined,
-    { assets = [], skippedImages = [], indexConfigs = customIndexConfigs, refuses }: Sent = {}
+    {
+      assets = [],
+      skippedImages = [],
+      indexConfigs = customIndexConfigs,
+      refuses,
+      allowMassDelete,
+    }: Sent = {}
   ) => {
     const stagingManager = new StagingManager(
       contentRoot,
@@ -234,7 +244,9 @@ describe('Publication without any note to upload', () => {
       assetsProcessed: assets.length,
       vaultPaths,
       unchangedAssetHashes: [],
+      ...(allowMassDelete ? { allowMassDelete } : {}),
     });
+    replay = async () => jobs.waitForJob(await jobs.queueFinalization(started.sessionId), 60_000);
     const jobId = await jobs.queueFinalization(started.sessionId);
     return jobs.waitForJob(jobId, 60_000);
   };
@@ -431,5 +443,79 @@ describe('Publication without any note to upload', () => {
     await publish([], ALL, { assets: [image] });
 
     await expect(read('blog/alpha.html')).resolves.toContain('/assets/map.webp');
+  });
+
+  it('keeps the mail links of a custom index', async () => {
+    const home = note('Home', 'Write to [us](mailto:team@example.com).');
+
+    await publish([home, firstNotes[1]], [HOME, ALPHA]);
+    await publish([], [HOME, ALPHA]);
+
+    await expect(read('blog/index.html')).resolves.toContain('href="mailto:team@example.com"');
+  });
+
+  it.each([
+    ['no note sent', [] as PublishableNote[]],
+    ['another note sent', [note('Alpha', 'Alpha was edited.')]],
+  ])('applies an image rename to the reused index text, with %s', async (_case, sent) => {
+    const home = note('Home', '<img src="/assets/map.png" alt="map">');
+    await publish([home, firstNotes[1], firstNotes[2]], ALL);
+
+    await publish(sent, ALL, { assets: [image] });
+
+    await expect(read('blog/index.html')).resolves.toContain('/assets/map.webp');
+  });
+
+  it('applies an image rename to the pages that are kept while another note is sent', async () => {
+    const referencing = note('Alpha', '<img src="/assets/map.png" alt="map">');
+    await publish([firstNotes[0], referencing, firstNotes[2]], ALL);
+
+    await publish([note('Beta', 'Beta was edited.')], ALL, { assets: [image] });
+
+    await expect(read('blog/alpha.html')).resolves.toContain('/assets/map.webp');
+  });
+
+  it('applies an image rename to the manifest of the kept pages', async () => {
+    await publish(firstNotes, ALL);
+    const storage = new ManifestFileSystem(contentRoot, silentLogger);
+    const before = await storage.load();
+    const alpha = before!.pages.find((page) => page.vaultPath === ALPHA)!;
+    alpha.coverImage = '/assets/map.png';
+    await storage.save(before!);
+
+    await publish([], ALL, { assets: [image] });
+
+    const after = await storage.load();
+    expect(after!.pages.find((page) => page.vaultPath === ALPHA)!.coverImage).toBe(
+      '/assets/map.webp'
+    );
+  });
+
+  it('keeps the custom index text when the finalization stops after the promotion', async () => {
+    await publish(firstNotes, ALL);
+    const rebuild = jest
+      .spyOn(
+        SessionFinalizationJobService.prototype as unknown as {
+          rebuildProductionHtmlIndexes: () => Promise<void>;
+        },
+        'rebuildProductionHtmlIndexes'
+      )
+      .mockRejectedValueOnce(new Error('stopped'));
+
+    await expect(publish([note('Alpha', 'Alpha was edited.')], ALL)).rejects.toThrow('stopped');
+    await replay();
+
+    await expect(read('blog/index.html')).resolves.toContain('Welcome text of the folder.');
+    rebuild.mockRestore();
+  });
+
+  it('removes most of the pages once the publisher confirms it', async () => {
+    await publish(firstNotes, ALL);
+    await expect(publish([], [HOME])).rejects.toThrow('MASS_DELETE');
+
+    const job = await publish([], [HOME], { allowMassDelete: true });
+
+    expect(job?.status).toBe('completed');
+    expect(await pageVaultPaths()).toEqual([HOME]);
   });
 });
