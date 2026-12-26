@@ -13,6 +13,7 @@
         "outputPath": "dist/apps/obsidian-vps-publish",
         "format": ["cjs"],
         "bundle": true,
+        "thirdParty": true,
         "main": "apps/obsidian-vps-publish/src/main.ts",
         "tsConfig": "apps/obsidian-vps-publish/tsconfig.json",
         "assets": [
@@ -52,6 +53,7 @@
         "outputPath": "dist/apps/obsidian-vps-publish",
         "format": ["cjs"],
         "bundle": true,
+        "thirdParty": true,
         "main": "apps/obsidian-vps-publish/src/main.ts",
         "tsConfig": "apps/obsidian-vps-publish/tsconfig.json",
         "assets": [
