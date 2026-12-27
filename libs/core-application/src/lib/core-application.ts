@@ -53,3 +53,8 @@ export * from './vault-parsing';
 
 // Catalog (site) queries
 export * from './catalog';
+
+// Bases
+export * from './bases/build-base-page';
+export * from './bases/build-export-definitions';
+export * from './bases/locate-base-folder';

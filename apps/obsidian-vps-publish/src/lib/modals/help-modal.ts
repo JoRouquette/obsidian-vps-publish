@@ -38,6 +38,7 @@ export class HelpModal extends Modal {
       { id: 'dataview', section: this.t.help.sections.dataview },
       { id: 'math', section: this.t.help.sections.math },
       { id: 'leaflet', section: this.t.help.sections.leaflet },
+      { id: 'bases', section: this.t.help.sections.bases },
       { id: 'markdown', section: this.t.help.sections.markdown },
     ];
 

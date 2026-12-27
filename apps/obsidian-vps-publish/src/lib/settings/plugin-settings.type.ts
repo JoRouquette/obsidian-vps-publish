@@ -15,6 +15,8 @@ export type PluginSettings = PublishPluginSettings &
     previewBeforePublishing?: boolean;
     /** Vault folder that receives a report note after each publication. Empty: no report. */
     publicationReportFolder?: string;
+    /** Publishes the listed bases. Off by default; without effect below the required Obsidian version. */
+    enableBases?: boolean;
     frontmatterKeysToExclude: string[];
     frontmatterTagsToExclude: string[];
     logLevel: LogLevel;

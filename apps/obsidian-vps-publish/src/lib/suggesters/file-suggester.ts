@@ -7,7 +7,8 @@ import { AbstractInputSuggest, type App, TFile } from 'obsidian';
 export class FileSuggest extends AbstractInputSuggest<TFile> {
   constructor(
     app: App,
-    private inputEl: HTMLInputElement
+    private inputEl: HTMLInputElement,
+    private readonly accepts: (file: TFile) => boolean = () => true
   ) {
     super(app, inputEl);
   }
@@ -17,8 +18,8 @@ export class FileSuggest extends AbstractInputSuggest<TFile> {
     const files: TFile[] = [];
 
     this.app.vault.getAllLoadedFiles().forEach((file) => {
-      if (file instanceof TFile) {
-        if (!normalized || file.path.toLowerCase().contains(normalized)) {
+      if (file instanceof TFile && this.accepts(file)) {
+        if (!normalized || file.path.toLowerCase().includes(normalized)) {
           files.push(file);
         }
       }

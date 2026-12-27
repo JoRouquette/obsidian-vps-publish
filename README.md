@@ -10,7 +10,7 @@ Obsidian plugin that publishes selected vault folders to your own server, plus a
 
 ## Requirements
 
-- Obsidian `>=1.5.0` on desktop (mobile not tested).
+- Obsidian `>=1.13.0` on desktop. Publishing Bases requires `>=1.16.2`.
 - A reachable API endpoint running this stack (see Quick start below).
 - Optional for local builds: Node.js `22+` and npm.
 

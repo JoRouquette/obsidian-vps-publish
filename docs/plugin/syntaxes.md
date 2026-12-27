@@ -188,6 +188,10 @@ PDFs, vidéos, et autres fichiers sont automatiquement détectés et uploadés.
 
 **Configuration** : Dossier des assets configurable dans Settings → Vault & assets.
 
+## Bases
+
+Les fichiers `.base` listés dans les réglages sont publiés en pages (Obsidian 1.16.2 ou plus récent). Les blocs ` ```base ` des notes et les embeds de base ne le sont pas. Détail : [Bases](./bases.md).
+
 ## Dataview
 
 ### Requêtes inline

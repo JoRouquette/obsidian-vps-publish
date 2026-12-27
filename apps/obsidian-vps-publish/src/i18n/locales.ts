@@ -1,3 +1,5 @@
+import type { BaseWarning } from '../lib/bases/build-base-pages';
+import type { BaseFailureReason } from '../lib/bases/extract-base-view';
 export type Locale = 'en' | 'fr';
 
 type ErrorTranslations = {
@@ -38,6 +40,7 @@ type PublishResultTranslations = {
   missing: string;
   failedHint: string;
   rejected: string;
+  base: string;
   close: string;
 };
 
@@ -428,6 +431,19 @@ export type AdvancedTranslations = {
 };
 
 export type SettingsTranslations = {
+  bases: {
+    title: string;
+    description: string;
+    add: string;
+    remove: string;
+    entry: string;
+    missing: string;
+    outside: string;
+    duplicate: string;
+    unsupported: string;
+    toggle: string;
+    toggleDescription: string;
+  };
   tabTitle: string;
   errors: {
     missingVpsConfig: string;
@@ -466,6 +482,7 @@ export type HelpTranslations = {
     dataview: HelpSection;
     math: HelpSection;
     leaflet: HelpSection;
+    bases: HelpSection;
     markdown: HelpSection;
   };
   footer: {
@@ -506,6 +523,10 @@ export type Translations = {
     brokenLinks: string;
     missingAssets: string;
     ignoredNotes: string;
+    bases: string;
+    baseWarnings: string;
+    baseReasons: Record<BaseFailureReason, string>;
+    baseWarningReasons: Record<BaseWarning, string>;
     warnings: string;
     timings: string;
   };
@@ -576,6 +597,21 @@ export const en: Translations = {
     },
   },
   settings: {
+    bases: {
+      title: 'Bases',
+      description:
+        'Base files published as pages: their table views, with the published notes only. The file must be in a published folder.',
+      add: 'Add a base',
+      remove: 'Remove from the list',
+      entry: 'Base file {number}',
+      missing: 'File not found.',
+      outside: 'Not a base file of a published folder.',
+      duplicate: 'Already in the list.',
+      unsupported: 'Requires Obsidian 1.16.2 or later.',
+      toggle: 'Publish bases',
+      toggleDescription:
+        'Publishes the bases listed on each VPS connection page. When turned off, their pages leave the site at the next publication.',
+    },
     tabTitle: 'Publish to VPS',
     errors: {
       missingVpsConfig: 'No VPS found for folder: ',
@@ -967,6 +1003,17 @@ export const en: Translations = {
           },
         ],
       },
+      bases: {
+        title: 'Obsidian Bases',
+        content:
+          'A .base file listed on a VPS connection page is published as a page, with one table per table view. It must be in a published folder. Requires Obsidian 1.16.2 or later, the Bases core plugin and the "Publish bases" setting.\n\nRows and links of notes that are not published are removed. Excluded properties and tags are removed.\n\nWarning: a formula that reads another note or an excluded property can still expose a value.',
+        examples: [
+          {
+            code: 'filters:\n  and:\n    - type == "book"\nviews:\n  - type: table\n    name: Books\n    order:\n      - file.name\n      - author',
+            description: 'Each table view becomes a table of the page',
+          },
+        ],
+      },
       markdown: {
         title: 'Markdown Rendering',
         content:
@@ -1035,6 +1082,7 @@ export const en: Translations = {
     missing: 'Not found. Check the link in {note} and the assets folder setting.',
     failedHint: 'Open the developer console for details.',
     rejected: 'Not published: {detail}. Publish again once the cause is fixed.',
+    base: 'Base removed from the site: {reason}',
     close: 'Close',
   },
   publishingStats: {
@@ -1104,6 +1152,26 @@ export const en: Translations = {
     brokenLinks: 'Broken links, on the pages sent',
     missingAssets: 'Files not found in the vault',
     ignoredNotes: 'Notes not published',
+    bases: 'Bases removed from the site',
+    baseWarnings: 'Base warnings',
+    baseReasons: {
+      'not-published-folder': 'it is not in a published folder.',
+      missing: 'the file was not found. Check the list of bases.',
+      read: 'it could not be read.',
+      format: 'its format is not recognised.',
+      'no-table-view': 'it has no table view.',
+      'bases-disabled': 'enable the Bases core plugin, then restart Obsidian.',
+      version: 'Obsidian 1.16.2 or later is required.',
+      'cache-incomplete': 'Obsidian had not finished indexing the vault.',
+      'vault-moving': 'the vault kept changing while it was read.',
+      timeout: 'Obsidian gave no result in time.',
+      'route-taken': 'another page already has its address. Rename the file.',
+    },
+    baseWarningReasons: {
+      'error-value': 'a formula fails for some rows: their cells are empty.',
+      'view-skipped': 'only the table views are published.',
+      'newer-version': 'this Obsidian version is not verified: check the rows of the page.',
+    },
     warnings: 'Server warnings',
     timings: 'Time per server phase',
   },
@@ -1217,6 +1285,21 @@ export const fr: Translations = {
     },
   },
   settings: {
+    bases: {
+      title: 'Bases',
+      description:
+        'Fichiers .base publiés en pages : leurs vues table, avec les seules notes publiées. Le fichier doit être dans un dossier publié.',
+      add: 'Ajouter une base',
+      remove: 'Retirer de la liste',
+      entry: 'Fichier de base {number}',
+      missing: 'Fichier introuvable.',
+      outside: 'Ce n’est pas une base d’un dossier publié.',
+      duplicate: 'Déjà dans la liste.',
+      unsupported: 'Demande Obsidian 1.16.2 ou plus récent.',
+      toggle: 'Publier les bases',
+      toggleDescription:
+        'Publie les bases listées sur la page Connexion de chaque VPS. Désactivé, leurs pages quittent le site à la publication suivante.',
+    },
     tabTitle: 'Publier sur mon site',
     errors: {
       missingVpsConfig: 'Aucun VPS pour ce dossier : ',
@@ -1612,6 +1695,17 @@ export const fr: Translations = {
           },
         ],
       },
+      bases: {
+        title: 'Bases Obsidian',
+        content:
+          'Un fichier .base listé sur la page Connexion d’un VPS est publié en page, avec un tableau par vue table. Il doit être dans un dossier publié. Demande Obsidian 1.16.2 ou plus récent, le module principal Bases et le réglage « Publier les bases ».\n\nLes lignes et les liens des notes non publiées sont retirés, comme les propriétés et les tags exclus.\n\nAttention : une formule qui lit une autre note ou une propriété exclue peut quand même faire sortir une valeur.',
+        examples: [
+          {
+            code: 'filters:\n  and:\n    - type == "livre"\nviews:\n  - type: table\n    name: Livres\n    order:\n      - file.name\n      - auteur',
+            description: 'Chaque vue table devient un tableau de la page',
+          },
+        ],
+      },
       markdown: {
         title: 'Rendu Markdown',
         content: `Les fonctionnalités avancées de Markdown sont pleinement supportées :\n\n• Wikilinks vers des headings : [[#Titre]] ou [[Page#Section]]\n• Wikilinks vers des block IDs : [[#^block-id]] ou [[Page#^block-id]]\n• Notes de bas de page avec IDs CSS-safe : [^1]\n• Filtrage des tags : Les tags inline configurés dans Paramètres > Règles d'Ignorance > Tags sont automatiquement supprimés du HTML rendu (titres, blockquotes, paragraphes, etc.)\n\nLes block IDs deviennent des ancres HTML et restent invisibles dans le rendu. Le marqueur réservé ^no-publishing est exclu de cette navigation.\n\nToutes ces fonctionnalités fonctionnent de manière transparente avec la syntaxe Obsidian.`,
@@ -1682,6 +1776,7 @@ export const fr: Translations = {
     missing: 'Introuvable. Vérifiez le lien dans {note} et le réglage du dossier de ressources.',
     failedHint: 'Ouvrez la console développeur pour le détail.',
     rejected: 'Non publié : {detail}. Republiez une fois la cause corrigée.',
+    base: 'Base retirée du site : {reason}',
     close: 'Fermer',
   },
   publishingStats: {
@@ -1751,6 +1846,27 @@ export const fr: Translations = {
     brokenLinks: 'Liens cassés, sur les pages envoyées',
     missingAssets: 'Fichiers introuvables dans le vault',
     ignoredNotes: 'Notes non publiées',
+    bases: 'Bases retirées du site',
+    baseWarnings: 'Avertissements sur les bases',
+    baseReasons: {
+      'not-published-folder': 'elle n’est pas dans un dossier publié.',
+      missing: 'le fichier est introuvable. Vérifiez la liste des bases.',
+      read: 'elle n’a pas pu être lue.',
+      format: 'son format n’est pas reconnu.',
+      'no-table-view': 'elle n’a aucune vue table.',
+      'bases-disabled': 'activez le module principal Bases, puis redémarrez Obsidian.',
+      version: 'Obsidian 1.16.2 ou plus récent est requis.',
+      'cache-incomplete': 'Obsidian n’avait pas fini d’indexer le coffre.',
+      'vault-moving': 'le coffre changeait pendant la lecture.',
+      timeout: 'Obsidian n’a rendu aucun résultat à temps.',
+      'route-taken': 'une autre page a déjà son adresse. Renommez le fichier.',
+    },
+    baseWarningReasons: {
+      'error-value': 'une formule échoue sur certaines lignes : leurs cellules sont vides.',
+      'view-skipped': 'seules les vues table sont publiées.',
+      'newer-version':
+        'cette version d’Obsidian n’est pas vérifiée : contrôlez les lignes de la page.',
+    },
     warnings: 'Avertissements du serveur',
     timings: 'Temps par phase côté serveur',
   },

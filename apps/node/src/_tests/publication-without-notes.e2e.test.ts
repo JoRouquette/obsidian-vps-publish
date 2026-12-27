@@ -548,4 +548,27 @@ describe('Publication without any note to upload', () => {
     expect(job?.status).toBe('completed');
     expect(await pageVaultPaths()).toEqual([HOME]);
   });
+
+  describe('base pages', () => {
+    const BASE = 'Vault/Blog/Books.base';
+    const basePage = { ...note('Books', 'Table of books.'), vaultPath: BASE };
+
+    it('keeps the page of a base that is not sent again', async () => {
+      await publish([...firstNotes, basePage], [...ALL, BASE]);
+
+      await publish([], [...ALL, BASE]);
+
+      await expect(read('blog/books.html')).resolves.toContain('Table of books.');
+    });
+
+    it('removes the page of a failed base and keeps the notes', async () => {
+      await publish([...firstNotes, basePage], [...ALL, BASE]);
+
+      const job = await publish([], ALL);
+
+      expect(job?.status).toBe('completed');
+      await expect(read('blog/books.html')).rejects.toThrow();
+      expect(await pageVaultPaths()).toEqual([ALPHA, BETA, HOME]);
+    });
+  });
 });

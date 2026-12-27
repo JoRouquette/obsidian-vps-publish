@@ -18,7 +18,7 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
 
     this.app.vault.getAllLoadedFiles().forEach((file) => {
       if (file instanceof TFolder) {
-        if (!normalized || file.path.toLowerCase().contains(normalized)) {
+        if (!normalized || file.path.toLowerCase().includes(normalized)) {
           folders.push(file);
         }
       }

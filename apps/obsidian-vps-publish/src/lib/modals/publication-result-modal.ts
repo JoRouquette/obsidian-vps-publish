@@ -9,6 +9,7 @@ export type PublicationOutcome =
 
 export class PublicationResultModal extends Modal {
   private readonly t: Translations['publishResult'];
+  private readonly warningsTitle: string;
 
   constructor(
     app: App,
@@ -17,6 +18,7 @@ export class PublicationResultModal extends Modal {
   ) {
     super(app);
     this.t = translations.publishResult;
+    this.warningsTitle = translations.publicationReportNote.baseWarnings;
   }
 
   onOpen(): void {
@@ -72,6 +74,16 @@ export class PublicationResultModal extends Modal {
       }
     }
 
+    if (outcome.warnings?.length) {
+      contentEl.createEl('p', { text: this.warningsTitle });
+      const list = contentEl.createEl('ul');
+      for (const warning of outcome.warnings) {
+        const item = list.createEl('li');
+        item.createEl('strong', { text: warning.fileName });
+        item.createDiv({ text: warning.detail });
+      }
+    }
+
     const counts = contentEl.createEl('ul');
     counts.createEl('li', { text: `${t.notesSent}: ${outcome.counts.notesSent}` });
     counts.createEl('li', { text: `${t.notesDeleted}: ${outcome.counts.notesDeleted}` });
@@ -94,6 +106,8 @@ export class PublicationResultModal extends Modal {
         return this.t.extensionMismatch.replace(/\{extension\}/g, problem.expectedExtension);
       case 'missing':
         return this.t.missing.replace('{note}', () => problem.notePath);
+      case 'base':
+        return this.t.base.replace('{reason}', () => problem.detail);
       case 'rejected':
         return this.t.rejected.replace('{detail}', () => problem.detail);
     }

@@ -13,6 +13,7 @@ import { defaultSanitizationRules } from '../../utils/create-default-folder-conf
 import type { SettingsViewContext } from '../context';
 import { setFieldError } from '../field-error.util';
 import { createDefaultRootRoute } from '../normalize-settings';
+import { renderVpsBases } from './bases-section';
 
 /**
  * Helper to get nested translation value from a key like "settings.cleanupRules.removeCodeBlocks.name"
@@ -216,6 +217,8 @@ export function renderVpsDetails(
 
         new FileSuggest(ctx.app, text.inputEl);
       });
+
+    renderVpsBases(vpsFieldset, vps, ctx);
 
     // VPS Actions (Test Connection & Upload)
     renderVpsActions(vpsFieldset, vps, ctx);

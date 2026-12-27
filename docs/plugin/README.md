@@ -18,6 +18,7 @@ Le plugin Obsidian :
 
 - **[Chunked Upload](./chunked-upload.md)** - Système d'upload par morceaux pour gros fichiers
 - **[Syntaxes supportées](./syntaxes.md)** - Syntaxes Obsidian supportées (wikilinks, footnotes, callouts, etc.)
+- **[Bases](./bases.md)** - Publication des fichiers `.base` : réglages, contenu des pages, limites, dépannage
 - **[Folders Settings UI](./folders-settings-ui.md)** - Configuration des dossiers de publication améliorée
 - **[Testing Strategy](./testing-strategy.md)** - Stratégie de tests (unit + integration) pour la gestion des routes
 
