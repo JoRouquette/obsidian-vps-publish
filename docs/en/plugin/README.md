@@ -18,6 +18,10 @@ The Obsidian plugin:
 
 See French documentation for chunked upload and supported syntaxes details.
 
+## 🗂️ Bases
+
+Listed `.base` files are published as pages, one table per table view, with published notes only. It requires Obsidian 1.16.2 or later, the Bases core plugin and the **Publish bases** setting (off by default). A formula that reads another note or an excluded property can expose a value, and rolling back to an earlier revision can bring back data that has since become private. Details (French): [Bases](../../plugin/bases.md).
+
 ## 🚀 Installation
 
 ### Via GitHub Release

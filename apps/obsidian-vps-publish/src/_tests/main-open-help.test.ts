@@ -19,6 +19,9 @@ jest.mock('obsidian', () => {
       return { addClass() {}, removeClass() {}, toggleClass() {}, remove() {} };
     }
     addSettingTab() {}
+    registerBasesView() {
+      return true;
+    }
     addStatusBarItem() {
       return {};
     }

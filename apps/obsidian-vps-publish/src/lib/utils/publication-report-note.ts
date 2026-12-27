@@ -2,6 +2,8 @@ import { normalizePropertyKey } from '@core-domain/utils/string.utils';
 
 import { translate } from '../../i18n';
 import type { Translations } from '../../i18n/locales';
+import type { BaseIssue, BaseWarning } from '../bases/build-base-pages';
+import type { BaseFailureReason } from '../bases/extract-base-view';
 import type { FinalizationReport } from '../services/session-api.client';
 import type { MissingAsset, RejectedAsset } from './publication-report';
 
@@ -20,6 +22,9 @@ export interface ReportNoteData extends FinalizationReport {
   missing: readonly MissingAsset[];
   /** Vault paths of the notes left out of the publication. */
   ignored: readonly string[];
+  /** Bases retirées de la publication : chemin et code de raison seulement. */
+  bases?: ReadonlyArray<BaseIssue<BaseFailureReason>>;
+  baseWarnings?: ReadonlyArray<BaseIssue<BaseWarning>>;
 }
 
 /**
@@ -88,6 +93,16 @@ export function buildReportNote(data: ReportNoteData, translations: Translations
     data.missing.map(({ fileName, notePath }) => `${code(fileName)} (${code(notePath)})`)
   );
   section(t.ignoredNotes, data.ignored.map(code));
+  section(
+    t.bases,
+    (data.bases ?? []).map(({ basePath, reason }) => `${code(basePath)} : ${t.baseReasons[reason]}`)
+  );
+  section(
+    t.baseWarnings,
+    (data.baseWarnings ?? []).map(
+      ({ basePath, reason }) => `${code(basePath)} : ${t.baseWarningReasons[reason]}`
+    )
+  );
   section(t.warnings, (data.warnings ?? []).map(code));
   section(
     t.timings,

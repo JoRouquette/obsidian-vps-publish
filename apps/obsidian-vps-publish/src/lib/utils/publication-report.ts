@@ -13,7 +13,8 @@ export interface MissingAsset {
 export type PublicationProblem =
   | { kind: 'extension-mismatch'; fileName: string; expectedExtension: string }
   | { kind: 'rejected'; fileName: string; detail: string }
-  | ({ kind: 'missing' } & MissingAsset);
+  | ({ kind: 'missing' } & MissingAsset)
+  | { kind: 'base'; fileName: string; detail: string };
 
 export interface PublicationCounts {
   notesSent: number;
@@ -26,11 +27,15 @@ export interface PublicationReport {
   status: 'success' | 'issues';
   counts: PublicationCounts;
   problems: PublicationProblem[];
+  /** Bases publiées avec une réserve : ce ne sont pas des problèmes. */
+  warnings?: ReadonlyArray<{ fileName: string; detail: string }>;
 }
 
 export interface PublicationReportInput extends PublicationCounts {
   rejected: readonly RejectedAsset[];
   missing: readonly MissingAsset[];
+  failedBases?: ReadonlyArray<{ fileName: string; detail: string }>;
+  baseWarnings?: ReadonlyArray<{ fileName: string; detail: string }>;
 }
 
 const EXTENSION_MISMATCH = /^Asset extension does not match its content type: (\S+)/;
@@ -59,6 +64,7 @@ export function buildPublicationReport(input: PublicationReportInput): Publicati
   const problems: PublicationProblem[] = [
     ...rejected.map(toProblem),
     ...input.missing.map((item): PublicationProblem => ({ kind: 'missing', ...item })),
+    ...(input.failedBases ?? []).map((item): PublicationProblem => ({ kind: 'base', ...item })),
   ];
 
   return {
@@ -69,5 +75,6 @@ export function buildPublicationReport(input: PublicationReportInput): Publicati
       attachments: Math.max(0, input.attachments - rejected.length),
     },
     problems,
+    ...(input.baseWarnings?.length ? { warnings: input.baseWarnings } : {}),
   };
 }

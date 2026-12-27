@@ -1821,3 +1821,12 @@
   white-space: pre-wrap;
   user-select: text;
 }
+
+/* Vue d'export d'une base : hors écran, mais affichée pour qu'Obsidian l'évalue. */
+.ptpv-base-export-host {
+  position: absolute;
+  top: 0;
+  left: -10000px;
+  width: 1200px;
+  height: 800px;
+}

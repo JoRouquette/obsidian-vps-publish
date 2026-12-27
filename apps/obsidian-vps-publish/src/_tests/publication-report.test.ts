@@ -69,3 +69,20 @@ describe('buildPublicationReport', () => {
     expect(report.counts.attachments).toBe(1);
   });
 });
+
+describe('base warnings', () => {
+  it('are carried apart from the problems', () => {
+    const warnings = [{ fileName: 'pub/l.base', detail: 'skipped' }];
+
+    const report = buildPublicationReport({
+      notesSent: 1,
+      notesDeleted: 0,
+      attachments: 0,
+      rejected: [],
+      missing: [],
+      baseWarnings: warnings,
+    });
+
+    expect(report).toMatchObject({ status: 'success', warnings });
+  });
+});

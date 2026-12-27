@@ -32,6 +32,8 @@ export interface VpsConfig {
    */
   routeTree?: RouteTreeConfig;
 
+  /** Fichiers `.base` à publier en pages. */
+  bases?: string[];
   /**
    * Optional custom root index file path (relative to vault root).
    * This file's content will be used as the root index page (/).

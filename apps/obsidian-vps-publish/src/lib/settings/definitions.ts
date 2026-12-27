@@ -2,6 +2,7 @@ import type { VpsConfig } from '@core-domain/entities/vps-config';
 import type { SettingDefinitionItem, SettingDefinitionPage } from 'obsidian';
 
 import { translate } from '../../i18n';
+import { areBasesSupported } from '../bases/bases-support';
 import type { SettingsViewContext } from './context';
 import { SectionPage, type SectionRenderer } from './section-page';
 import { renderAdvancedContent } from './sections/advanced-section';
@@ -118,6 +119,18 @@ export function buildSettingDefinitions(ctx: SettingsViewContext): SettingDefini
           name: t.settings.vault.publicationReportFolderLabel,
           desc: t.settings.vault.publicationReportFolderDescription,
           control: { type: 'folder', key: 'publicationReportFolder', defaultValue: '' },
+        },
+        {
+          name: t.settings.bases.toggle,
+          desc: areBasesSupported()
+            ? t.settings.bases.toggleDescription
+            : t.settings.bases.unsupported,
+          control: {
+            type: 'toggle',
+            key: 'enableBases',
+            defaultValue: false,
+            disabled: !areBasesSupported(),
+          },
         },
       ],
     },

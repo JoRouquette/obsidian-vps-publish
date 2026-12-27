@@ -39,6 +39,11 @@ export function normalizeSettings(settings: PluginSettings, logger?: LoggerPort)
     if (!Array.isArray(vps.cleanupRules)) {
       vps.cleanupRules = [];
     }
+    if (vps.bases !== undefined) {
+      vps.bases = Array.isArray(vps.bases)
+        ? vps.bases.filter((path) => typeof path === 'string')
+        : [];
+    }
     // Fix the VPS: at least the root route
     if (!vps.routeTree || !Array.isArray(vps.routeTree.roots) || vps.routeTree.roots.length === 0) {
       vps.routeTree = { roots: [createDefaultRootRoute()] };

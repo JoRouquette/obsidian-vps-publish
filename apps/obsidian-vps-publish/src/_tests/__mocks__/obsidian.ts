@@ -58,3 +58,47 @@ export const Platform = {
   isMobile: false,
   isMobileApp: false,
 };
+
+// Valeurs des Bases : même hiérarchie que l'API, `toString` rend le texte fourni.
+export class Value {
+  constructor(readonly text: string = '') {}
+  toString() {
+    return this.text;
+  }
+}
+export class NullValue extends Value {}
+export class NotNullValue extends Value {}
+export class PrimitiveValue extends NotNullValue {}
+export class BooleanValue extends PrimitiveValue {}
+export class NumberValue extends PrimitiveValue {}
+export class StringValue extends PrimitiveValue {}
+export class HTMLValue extends StringValue {}
+export class IconValue extends StringValue {}
+export class ImageValue extends StringValue {}
+export class LinkValue extends StringValue {}
+export class TagValue extends StringValue {}
+export class UrlValue extends StringValue {}
+export class DateValue extends NotNullValue {}
+export class RelativeDateValue extends DateValue {}
+export class DurationValue extends NotNullValue {}
+export class FileValue extends NotNullValue {}
+export class ObjectValue extends NotNullValue {}
+export class RegExpValue extends NotNullValue {}
+export class ListValue extends NotNullValue {
+  constructor(private readonly items: Value[]) {
+    super();
+  }
+  length() {
+    return this.items.length;
+  }
+  get(index: number) {
+    return this.items[index];
+  }
+}
+
+export const apiVersion = '1.16.2';
+export const requireApiVersion = jest.fn((_version: string): boolean => true);
+
+export class BasesView {}
+
+export const stringifyYaml = (value: unknown): string => JSON.stringify(value);

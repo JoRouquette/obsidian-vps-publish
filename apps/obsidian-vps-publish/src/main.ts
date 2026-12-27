@@ -35,6 +35,10 @@ import { type DataAdapter, Notice, Plugin, type RequestUrlResponse } from 'obsid
 import { getTranslations, translate } from './i18n';
 import type { Translations } from './i18n/locales';
 import { decryptApiKey, encryptApiKey } from './lib/api-key-crypto';
+import { assemblePages } from './lib/bases/assemble-pages';
+import { basePathsToPublish } from './lib/bases/bases-support';
+import { buildBasePages } from './lib/bases/build-base-pages';
+import { ObsidianBaseHost } from './lib/bases/obsidian-base-host';
 import { DEFAULT_LOGGER_LEVEL } from './lib/constants/default-logger-level.constant';
 import { type DataviewApi, DataviewExecutor } from './lib/dataview/dataview-executor';
 import { processDataviewBlocks } from './lib/dataview/process-dataview-blocks.service';
@@ -113,6 +117,7 @@ const defaultSettings: PluginSettings = {
   enableAssetsVaultFallback: true,
   previewBeforePublishing: false,
   publicationReportFolder: '',
+  enableBases: false,
   frontmatterKeysToExclude: [],
   frontmatterTagsToExclude: [],
   logLevel: DEFAULT_LOGGER_LEVEL,
@@ -234,6 +239,7 @@ const DEFAULT_PUBLISH_OPTIONS: PublishExecutionOptions = {
 // -----------------------------------------------------------------------------
 
 export default class ObsidianVpsPublishPlugin extends Plugin {
+  private baseHost!: ObsidianBaseHost;
   settings!: PluginSettings;
   responseHandler!: HttpResponseHandler<RequestUrlResponse>;
   logger = new ConsoleLoggerAdapter({ plugin: 'ObsidianVpsPublish' });
@@ -255,6 +261,8 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
     );
 
     this.addSettingTab(new ObsidianVpsPublishSettingTab(this.app, this, this.logger));
+    this.baseHost = new ObsidianBaseHost(this.app);
+    this.baseHost.register(this);
 
     // NOTE: Obsidian préfixe déjà l'ID de commande par l'ID du plugin.
     // L'ID complet est donc `vps-publish:publish` (auparavant `vps-publish:vps-publish`).
@@ -929,6 +937,26 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         (note) => !isPublicationReportNote(note, settings.publicationReportFolder ?? '')
       );
       const publishablePaths = new Set(publishables.map((note) => note.vaultPath));
+      // Les pages de bases suivent ensuite le même chemin que les notes.
+      const baseHost = this.baseHost;
+      const bases = await buildBasePages({
+        basePaths: basePathsToPublish(settings, vps),
+        routeTree,
+        vpsId: vps.id,
+        notes: publishables,
+        excludedPropertyKeys: settings.frontmatterKeysToExclude || [],
+        excludedTags: settings.frontmatterTagsToExclude || [],
+        cleanupRules: sessionBootstrapPlan.validCleanupRules,
+        host: baseHost,
+        readBaseDocument: (path) => baseHost.readBaseDocument(path),
+        resolveLink: baseHost.createLinkResolver(),
+        generateId: () => guidGenerator.generateGuid(),
+        logger: runLogger,
+        cancellation,
+      });
+      reportData.bases = bases.failures;
+      reportData.baseWarnings = bases.warnings;
+      const { pages, vaultPaths, nothingToPublish } = assemblePages(publishables, bases);
       reportData.ignored = notes
         .filter((note) => !isPublicationReportNote(note, settings.publicationReportFolder ?? ''))
         .map((note) => note.vaultPath)
@@ -961,28 +989,28 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       const deduplicateSpan = perfTracker.startSpan('deduplicate-notes');
       const dedupStart = performance.now();
 
-      const deduplicated = publishables;
+      const deduplicated = pages;
 
       perfTracker.endSpan(deduplicateSpan, {
-        inputCount: publishables.length,
+        inputCount: pages.length,
         outputCount: deduplicated.length,
-        duplicatesRemoved: publishables.length - deduplicated.length,
+        duplicatesRemoved: pages.length - deduplicated.length,
       });
       trace.recordMetric('dedup_duration_ms', performance.now() - dedupStart, {
-        inputCount: publishables.length,
+        inputCount: pages.length,
         outputCount: deduplicated.length,
       });
 
       trace.endStep('5b-deduplicate-notes', {
-        inputCount: publishables.length,
+        inputCount: pages.length,
         outputCount: deduplicated.length,
       });
 
       if (deduplicationEnabled) {
         scopedLogger.debug('Notes deduplicated', {
-          inputCount: publishables.length,
+          inputCount: pages.length,
           outputCount: deduplicated.length,
-          removed: publishables.length - deduplicated.length,
+          removed: pages.length - deduplicated.length,
         });
       } else {
         scopedLogger.info('Deduplication disabled for this publication', {
@@ -992,7 +1020,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
 
       const publishableCount = deduplicated.length;
       stats.notesEligible = publishableCount;
-      stats.notesIgnored = notes.length - publishableCount;
+      stats.notesIgnored = notes.length - publishables.length;
 
       const notesWithAssets = deduplicated.filter((n) => n.assets && n.assets.length > 0);
       const assetsPlanned = notesWithAssets.reduce(
@@ -1008,7 +1036,7 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
         assetsPlanned,
       });
 
-      if (publishableCount === 0) {
+      if (nothingToPublish) {
         this.logger.warn('No publishable notes after filtering; aborting upload.');
         if (startSessionPromise !== null && sessionClient) {
           try {
@@ -1377,7 +1405,6 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
       // list is taken before filterUnchangedNotes). The server translates these vault paths into
       // routes with its manifests: it keeps the production pages of these notes and deletes the
       // pages of notes that left the vault.
-      const vaultPaths = publishables.map((note) => note.vaultPath);
       if (settings.previewBeforePublishing) {
         const preview = await sessionClient.previewSession(sessionId, vaultPaths);
         if (!(await confirmPublicationPreview(this.app, preview, t))) {
@@ -1546,6 +1573,14 @@ export default class ObsidianVpsPublishPlugin extends Plugin {
             attachments: publishedFileCount,
             rejected: rejectedAssets,
             missing: missingAssets,
+            failedBases: (reportData.bases ?? []).map(({ basePath, reason }) => ({
+              fileName: basePath,
+              detail: t.publicationReportNote.baseReasons[reason],
+            })),
+            baseWarnings: (reportData.baseWarnings ?? []).map(({ basePath, reason }) => ({
+              fileName: basePath,
+              detail: t.publicationReportNote.baseWarningReasons[reason],
+            })),
           }),
           duration: formatDuration(
             stats.completedAt.getTime() - stats.startedAt.getTime(),
