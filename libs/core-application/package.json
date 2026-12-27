@@ -9,6 +9,7 @@
     "test:coverage": "jest --coverage --passWithNoTests"
   },
   "dependencies": {
+    "markdown-it": "^14.1.0",
     "tslib": "^2.3.0"
   },
   "devDependencies": {

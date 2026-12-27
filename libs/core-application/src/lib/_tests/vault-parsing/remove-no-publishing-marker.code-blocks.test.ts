@@ -21,6 +21,10 @@ describe('RemoveNoPublishingMarkerService — code block detection', () => {
     ['fence markers inside an HTML block', note('<div>', '```', '</div>')],
     ['CRLF line endings', note('```x``` intro').replace(/\n/g, '\r\n')],
     ['a lone carriage return before the marker', note('a\rb', '```x``` intro')],
+    ['a fence closed after a lone carriage return', note('```\ncode\r```')],
+    ['lone carriage return between the text and the marker', '## Private\nSECRET\r^no-publishing'],
+    ['lone carriage returns as the only line breaks', '## Private\rSECRET\r^no-publishing'],
+    ['a lone fence line inside a math block', note('$$', '```', '$$')],
   ])('removes the marked section after %s', (_label, content) => {
     const result = run(content);
 
@@ -67,6 +71,15 @@ describe('RemoveNoPublishingMarkerService — code block detection', () => {
       'a rule in raw HTML after inline code',
       '## P\n```x``` y\nSECRET\n</div>\n---\n```\n^no-publishing',
     ],
+    ['lone carriage returns before a fence', '## P\nSECRET\na\r\rb\n```\n# h\n```\n^no-publishing'],
+    ['a heading inside a closed fence', '## P\nSECRET\n```bash\n# install\n```\n^no-publishing'],
+    ['a rule inside a closed fence', '## P\nSECRET\n```\n---\n```\n^no-publishing'],
+    ['a heading inside a math block', '## P\nSECRET\n$$\n# h\n$$\n^no-publishing'],
+    ['a rule inside a math block', '## P\nSECRET\n$$\n---\n$$\n^no-publishing'],
+    [
+      'a heading fenced in HTML after inline code',
+      '```x``` a\n\n## P\nSECRET\n<div>\n```\n# h\n```\n</div>\n^no-publishing',
+    ],
   ])('keeps removing the marked section with %s', (_label, content) => {
     expect(run(content)).not.toContain('SECRET');
   });
@@ -80,6 +93,12 @@ describe('RemoveNoPublishingMarkerService — code block detection', () => {
     expect(result).toContain('public text');
     expect(result).toContain(before[0]);
     expect(result).not.toContain('SECRET');
+  });
+
+  it('keeps a marker written inside a fence closed by a lone carriage return', () => {
+    const content = 'KEPT\r```\r^no-publishing\r```';
+
+    expect(run(content)).toBe(content);
   });
 
   it('honours the marker after a closed fence', () => {

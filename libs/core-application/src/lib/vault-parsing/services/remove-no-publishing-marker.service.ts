@@ -3,6 +3,7 @@ import type { PublishableNote } from '@core-domain/entities/publishable-note';
 import MarkdownIt from 'markdown-it';
 
 import type { BaseService } from '../../common/base-service';
+import { registerMathBlockRule } from '../utils/math-block.rule';
 
 /**
  * Result type for delimiter detection to avoid ambiguity.
@@ -18,13 +19,13 @@ type DelimiterResult = {
 
 type CodeLines = {
   /** Lines where a ^no-publishing marker is not honoured. */
-  marker: ReadonlySet<number>;
+  ignoredMarker: ReadonlySet<number>;
   /** Lines that can never delimit a marked section. */
-  delimiter: ReadonlySet<number>;
+  nonDelimiter: ReadonlySet<number>;
   /** Same, for a marker the renderer reads as code: the line by line scan is added. */
-  delimiterOfDisputedMarker: ReadonlySet<number>;
+  disputedNonDelimiter: ReadonlySet<number>;
   /** Fenced lines according to the renderer. */
-  rendered: ReadonlySet<number>;
+  rendererFenced: ReadonlySet<number>;
 };
 
 /**
@@ -87,10 +88,15 @@ export class RemoveNoPublishingMarkerService implements BaseService {
   private readonly fencedCodePattern = /^ {0,3}(`{3,}|~{3,})/;
   private readonly indentedCodePattern = /^(?: {4,}|\t+)/;
   private readonly markerPresencePattern = /\^no-publishing/i;
-  // Same block grammar as the site renderer.
+  private readonly lineBreakPattern = /\r\n|\r|\n/;
+  // Only the block structure is read, with the math rule of the site renderer. Its footnote rule
+  // is not registered.
   private readonly markdown = new MarkdownIt({ html: true });
 
-  constructor(private readonly logger?: LoggerPort) {}
+  constructor(private readonly logger?: LoggerPort) {
+    registerMathBlockRule(this.markdown);
+    this.markdown.core.ruler.disable(['inline']);
+  }
 
   process(notes: PublishableNote[]): PublishableNote[] {
     return notes.map((note) => {
@@ -117,17 +123,18 @@ export class RemoveNoPublishingMarkerService implements BaseService {
     }
 
     const eol = this.detectLineEnding(content);
-    const lines = content.split(/\r?\n/);
+    // The renderer also ends a line on a lone `\r`.
+    const lines = content.split(this.lineBreakPattern);
     const codeLines = this.findCodeLines(lines);
     const toRemove: Array<{ start: number; end: number }> = [];
 
     // Find all ^no-publishing markers
     for (let i = 0; i < lines.length; i++) {
-      if (!codeLines.marker.has(i) && this.markerPattern.test(lines[i])) {
+      if (!codeLines.ignoredMarker.has(i) && this.markerPattern.test(lines[i])) {
         // Find the delimiter (horizontal rule or header)
         const delimiter = this.findDelimiter(
           lines,
-          codeLines.rendered.has(i) ? codeLines.delimiterOfDisputedMarker : codeLines.delimiter,
+          codeLines.rendererFenced.has(i) ? codeLines.disputedNonDelimiter : codeLines.nonDelimiter,
           i
         );
 
@@ -142,7 +149,6 @@ export class RemoveNoPublishingMarkerService implements BaseService {
           markerLine: i,
           delimiterLine: delimiter.index,
           delimiterType: delimiter.type,
-          removed: lines.slice(delimiter.index, i + 1).join('\n'),
         });
       }
     }
@@ -197,7 +203,7 @@ export class RemoveNoPublishingMarkerService implements BaseService {
    */
   private findDelimiter(
     lines: string[],
-    codeLines: ReadonlySet<number>,
+    nonDelimiterLines: ReadonlySet<number>,
     fromIndex: number
   ): DelimiterResult {
     let lastHeaderIndex = -1;
@@ -206,11 +212,11 @@ export class RemoveNoPublishingMarkerService implements BaseService {
     for (let i = fromIndex - 1; i >= 0; i--) {
       const line = lines[i];
 
-      if (codeLines.has(i)) {
+      if (nonDelimiterLines.has(i)) {
         continue;
       }
 
-      const setextHeadingStart = this.getSetextHeadingStart(lines, codeLines, i);
+      const setextHeadingStart = this.getSetextHeadingStart(lines, nonDelimiterLines, i);
       if (setextHeadingStart !== undefined) {
         if (lastHeaderIndex === -1) {
           lastHeaderIndex = setextHeadingStart;
@@ -247,25 +253,22 @@ export class RemoveNoPublishingMarkerService implements BaseService {
    * Two readings of the fenced blocks are combined, and every disagreement removes more:
    * the site renderer and a line by line scan. A marker is ignored only when both see code,
    * so a fence misread by either one cannot publish a marked section. A heading or a rule
-   * seen as code by the renderer, or fenced inside raw HTML, never shortens the section.
-   * The scan alone does not hide delimiters: it mistakes inline code such as ```x``` for a
-   * fence, and would then remove public text. It does when the renderer reads the marker
-   * itself as code, since only the scan honours that marker.
+   * seen as code or math by the renderer, or fenced inside raw HTML, never shortens the
+   * section. The scan alone does not hide delimiters: it mistakes inline code such as ```x```
+   * for a fence, and would then remove public text. It does when the renderer reads the
+   * marker itself as code, since only the scan honours that marker.
    * Lines indented by four spaces or a tab count as code for both.
    */
   private findCodeLines(lines: string[]): CodeLines {
     const indented = lines.flatMap((line, index) =>
       this.indentedCodePattern.test(line) ? [index] : []
     );
-    const marker = new Set<number>(indented);
-    const delimiter = new Set<number>(indented);
-    const rendered = new Set<number>();
+    const ignoredMarker = new Set<number>(indented);
+    const nonDelimiter = new Set<number>(indented);
+    const rendererFenced = new Set<number>();
     const scanned = this.scanFencedLines(lines);
 
-    // markdown-it also breaks lines on a lone `\r`, which would shift its line numbers.
-    const source = lines.map((line) => line.replace(/\r/g, ' ')).join('\n');
-
-    for (const token of this.markdown.parse(source, {})) {
+    for (const token of this.markdown.parse(lines.join('\n'), {})) {
       if (!token.map) {
         continue;
       }
@@ -273,30 +276,34 @@ export class RemoveNoPublishingMarkerService implements BaseService {
       const [start, end] = token.map;
       if (token.type === 'fence') {
         for (let line = start; line < end; line++) {
-          delimiter.add(line);
-          rendered.add(line);
+          nonDelimiter.add(line);
+          rendererFenced.add(line);
           if (scanned.has(line)) {
-            marker.add(line);
+            ignoredMarker.add(line);
           }
+        }
+      } else if (token.type === 'math_block') {
+        for (let line = start; line < end; line++) {
+          nonDelimiter.add(line);
         }
       } else if (token.type === 'html_block') {
         for (const line of this.scanFencedLines(lines.slice(start, end))) {
-          delimiter.add(start + line);
+          nonDelimiter.add(start + line);
         }
         // A rule or a heading in raw HTML is not rendered as one: the scan applies there too.
         for (let line = start; line < end; line++) {
           if (scanned.has(line)) {
-            delimiter.add(line);
+            nonDelimiter.add(line);
           }
         }
       }
     }
 
     return {
-      marker,
-      delimiter,
-      delimiterOfDisputedMarker: new Set([...delimiter, ...scanned]),
-      rendered,
+      ignoredMarker,
+      nonDelimiter,
+      disputedNonDelimiter: new Set([...nonDelimiter, ...scanned]),
+      rendererFenced,
     };
   }
 
@@ -327,7 +334,7 @@ export class RemoveNoPublishingMarkerService implements BaseService {
 
   private getSetextHeadingStart(
     lines: string[],
-    codeLines: ReadonlySet<number>,
+    nonDelimiterLines: ReadonlySet<number>,
     underlineIndex: number
   ): number | undefined {
     if (!this.setextUnderlinePattern.test(lines[underlineIndex])) {
@@ -340,7 +347,7 @@ export class RemoveNoPublishingMarkerService implements BaseService {
     }
 
     const headingLine = lines[headingIndex];
-    if (headingLine.trim() === '' || codeLines.has(headingIndex)) {
+    if (headingLine.trim() === '' || nonDelimiterLines.has(headingIndex)) {
       return undefined;
     }
 

@@ -17,3 +17,4 @@ export * from './services/render-inline-dataview.service';
 export * from './services/resolve-custom-index.service';
 export * from './services/resolve-wikilinks.service';
 export * from './utils/frontmatter-strings.util';
+export * from './utils/math-block.rule';
