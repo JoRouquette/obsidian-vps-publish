@@ -1,9 +1,9 @@
+import { registerMathBlockRule } from '@core-application';
 import type { KatexOptions } from 'katex';
 import katex from 'katex';
 import type MarkdownIt from 'markdown-it';
 
 type InlineState = MarkdownIt.StateInline;
-type BlockState = MarkdownIt.StateBlock;
 
 function isValidDollarDelimiter(
   state: InlineState,
@@ -71,10 +71,6 @@ function findClosingInlineDollar(state: InlineState, start: number): number {
   return -1;
 }
 
-function hasTrimmedContent(value: string): boolean {
-  return value.trim().length > 0;
-}
-
 function mathInline(state: InlineState, silent: boolean): boolean {
   if (state.src[state.pos] !== '$') {
     return false;
@@ -111,65 +107,6 @@ function mathInline(state: InlineState, silent: boolean): boolean {
   return true;
 }
 
-function mathBlock(state: BlockState, start: number, end: number, silent: boolean): boolean {
-  let pos = state.bMarks[start] + state.tShift[start];
-  let max = state.eMarks[start];
-
-  if (pos + 2 > max || state.src.slice(pos, pos + 2) !== '$$') {
-    return false;
-  }
-
-  pos += 2;
-  let firstLine = state.src.slice(pos, max);
-  let lastLine = '';
-  let next = start;
-  let found = false;
-
-  if (silent) {
-    return true;
-  }
-
-  const firstLineTrimmed = firstLine.trim();
-  if (firstLineTrimmed.endsWith('$$')) {
-    firstLine = firstLineTrimmed.slice(0, -2);
-    found = true;
-  }
-
-  while (!found) {
-    next += 1;
-
-    if (next >= end) {
-      break;
-    }
-
-    pos = state.bMarks[next] + state.tShift[next];
-    max = state.eMarks[next];
-
-    if (pos < max && state.tShift[next] < state.blkIndent) {
-      break;
-    }
-
-    if (state.src.slice(pos, max).trim().endsWith('$$')) {
-      const lastDelimiter = state.src.slice(0, max).lastIndexOf('$$');
-      lastLine = state.src.slice(pos, lastDelimiter);
-      found = true;
-    }
-  }
-
-  state.line = next + 1;
-
-  const token = state.push('math_block', 'math', 0);
-  token.block = true;
-  const firstLineContent = hasTrimmedContent(firstLine) ? `${firstLine}\n` : '';
-  const lastLineContent = hasTrimmedContent(lastLine) ? lastLine : '';
-  token.content =
-    firstLineContent + state.getLines(start + 1, next, state.tShift[start], true) + lastLineContent;
-  token.map = [start, state.line];
-  token.markup = '$$';
-
-  return true;
-}
-
 function renderMath(content: string, displayMode: boolean, options: KatexOptions): string {
   return (
     katex.renderToString(content, {
@@ -184,9 +121,7 @@ function renderMath(content: string, displayMode: boolean, options: KatexOptions
 
 export function registerKatexRenderer(md: MarkdownIt, options: KatexOptions = {}): void {
   md.inline.ruler.after('escape', 'math_inline', mathInline);
-  md.block.ruler.after('blockquote', 'math_block', mathBlock, {
-    alt: ['paragraph', 'reference', 'blockquote', 'list'],
-  });
+  registerMathBlockRule(md);
 
   md.renderer.rules['math_inline'] = (tokens, idx) =>
     renderMath(tokens[idx].content, false, options);

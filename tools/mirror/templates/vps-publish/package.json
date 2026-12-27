@@ -11,9 +11,11 @@
     "test:coverage": "jest --coverage --passWithNoTests"
   },
   "dependencies": {
+    "markdown-it": "^14.1.0",
     "tslib": "2.8.1"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
     "esbuild": "^0.19.2",
     "obsidian": "^1.13.1",
     "typescript": "^5.9.2",
